@@ -97,6 +97,24 @@ allocations. Retained memory can speed up repeated allocations, but other
 programs on the GPU cannot use it while the pool holds it.
 See [CUDA memory allocation](memory_allocation.md#release-threshold).
 
+## Block contraction packing
+
+`RuntimeConfig::contraction_pack_bytes` limits the combined A, B and C
+matrices, including alignment, for one local
+[charge-packed contraction](../../linalg/tensor_contraction.md#cuda-block-products-by-coupled-charge).
+An explicit value wins. If unset, initialization reads
+`UNI20_CUDA_CONTRACTION_PACK_BYTES` as a nonnegative decimal byte count
+and defaults to 512 MiB when absent. Zero disables this path. The budget
+is independent of pool retention, copy descriptors and provider workspaces.
+
+Each call allocates enough space for its largest group on the operation
+stream and releases it after the last scatter. An oversized charge splits at
+row or column block boundaries, keeping the entire reduction dimension.
+If a single bound output block and its two input panels still exceed the
+budget, only that charge returns to ordinary per-product dispatch. The
+budget is per invocation, so concurrent calls may use more in total.
+Actual allocation failures propagate as CUDA errors.
+
 ## Peer Access
 
 By default, initialization grants direct peer access between every ordered pair
@@ -232,6 +250,38 @@ In both cases, `std::move(pending).record()` publishes the reserved stream's
 tail. If
 recording fails, the submitter discards the event and synchronizes the stream
 before releasing its buffers.
+
+### Repeated waits on one stream
+
+An allocation-wide operation can publish the same completion to thousands of
+[disjoint logical buffers](buffers.md#disjoint-logical-buffers). Each later
+guard still acquires its own ledger. Once a consumer stream has enqueued a
+wait for the recording, all subsequent work on that stream is ordered after
+it. The stream can skip another wait for that recording. The allocation
+reclaimer applies the same rule on its own stream under its existing mutex.
+
+Each recording has a unique 64-bit ticket shared by all copies of its
+`Completion`. A stream remembers the last four tickets for which it submitted
+a wait successfully. Holding just the numbers lets the event return to its
+pool immediately after the last token goes away. Reusing an event or a state
+address gives the next recording a fresh ticket. Only equality matters.
+Ticket order says nothing about the order of operations on different streams.
+
+The history and a separate stream identity follow the native stream resource
+through moves and successive leases. Returning the stream to the pool drains
+earlier work, so a match across leases remains valid. A newly created stream
+starts with an empty history even if CUDA reuses the handle. A recording
+prepared through `Stream::prepare_completion()` carries the producing stream's
+identity. That stream already orders later work after the recording.
+Reservations made through raw native handles have no such identity.
+
+Application threads and scheduler workers can submit through copies of a
+lease concurrently. A successful CUDA wait publishes its ticket with release
+ordering. A lookup that observes it with acquire ordering can rely on that
+submission. Concurrent misses or eviction can cause a redundant wait. A
+failed submission publishes nothing. This reasoning assumes ordinary stream
+execution. [CUDA Graph capture](kernel_dispatch.md#cuda-graph-capture) is
+outside this contract.
 
 ## Actually-Idle Stream Pool
 

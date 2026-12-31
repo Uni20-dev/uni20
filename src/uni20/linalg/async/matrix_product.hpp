@@ -56,14 +56,16 @@ async::AsyncTask co_assign_product(BackendSelector const selector, async::WriteB
   auto const& alpha_value = std::get<3>(awaited);
 
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
-  scalar_type const alpha_scalar = static_cast<scalar_type>(alpha_value);
   auto lhs_descriptor = uni20::mdspec_of(lhs_value);
   auto rhs_descriptor = uni20::mdspec_of(rhs_value);
   auto p = requested ? *requested : common_default_precision(lhs_value, rhs_value);
   require_precision<scalar_type>(p);
+  uni20::detail::require_stored_precision<LhsTensor, RhsTensor>(p);
+  auto const alpha_scalar = product_coefficient<scalar_type>(alpha_value, p);
 #if UNI20_HAS_MPREAL
   if constexpr (has_runtime_precision_v<scalar_type>)
   {
+    if (!requested) require_coefficient_precision(alpha_scalar, p, "assign_product alpha");
     if constexpr (async::is_async_alias_v<OutputTensor>)
     {
       auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
@@ -108,8 +110,8 @@ async::AsyncTask co_gemm(BackendSelector const selector, async::WriteBuffer<Outp
   auto const shape = matrix_product_shape(lhs_value, rhs_value);
   uni20::require_output(output_value, shape);
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
-  scalar_type const alpha_scalar = static_cast<scalar_type>(alpha_value);
-  scalar_type const beta_scalar = static_cast<scalar_type>(beta_value);
+  auto const alpha_scalar = product_argument<scalar_type>(alpha_value);
+  auto const beta_scalar = product_argument<scalar_type>(beta_value);
   if (requested) require_precision<scalar_type>(*requested);
   auto output_span = uni20::mdspec_of(output_value);
   auto lhs_span = uni20::mdspec_of(lhs_value);
@@ -161,8 +163,8 @@ template <class BackendSelector, uni20::MutableRankedTensorView<2> OutputTensor,
           uni20::RankedTensorView<2> RhsTensor, class Alpha, class Beta>
   requires uni20::AsyncTensorOutput<OutputTensor> &&
            detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
-           AsyncOperationScalar<Beta, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
+           AsyncProductScalar<Beta, uni20::tensor_element_t<OutputTensor>>
 void gemm(BackendSelector selector, async::Async<OutputTensor>& output, Alpha&& alpha,
           async::Async<LhsTensor> const& lhs, async::Async<RhsTensor> const& rhs, Beta&& beta,
           std::optional<Precision> p = {})
@@ -176,8 +178,8 @@ template <uni20::MutableRankedTensorView<2> OutputTensor, uni20::RankedTensorVie
           uni20::RankedTensorView<2> RhsTensor, class Alpha, class Beta>
   requires uni20::AsyncTensorOutput<OutputTensor> &&
            detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
-           AsyncOperationScalar<Beta, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
+           AsyncProductScalar<Beta, uni20::tensor_element_t<OutputTensor>>
 void gemm(async::Async<OutputTensor>& output, Alpha&& alpha, async::Async<LhsTensor> const& lhs,
           async::Async<RhsTensor> const& rhs, Beta&& beta, std::optional<Precision> p = {})
 {
@@ -198,7 +200,7 @@ template <class BackendSelector, uni20::MutableRankedTensorView<2> OutputTensor,
           uni20::RankedTensorView<2> RhsTensor, class Alpha = uni20::tensor_element_t<OutputTensor>>
   requires uni20::AsyncTensorOutput<OutputTensor> &&
            detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
 void assign_product(BackendSelector selector, async::Async<OutputTensor>& output, async::Async<LhsTensor> const& lhs,
                     async::Async<RhsTensor> const& rhs, Alpha&& alpha, std::optional<Precision> p = {})
 {
@@ -215,7 +217,7 @@ template <uni20::MutableRankedTensorView<2> OutputTensor, uni20::RankedTensorVie
           uni20::RankedTensorView<2> RhsTensor, class Alpha = uni20::tensor_element_t<OutputTensor>>
   requires uni20::AsyncTensorOutput<OutputTensor> &&
            detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
 void assign_product(async::Async<OutputTensor>& output, async::Async<LhsTensor> const& lhs,
                     async::Async<RhsTensor> const& rhs, Alpha&& alpha, std::optional<Precision> p = {})
 {
@@ -234,7 +236,7 @@ template <class BackendSelector, uni20::MutableRankedTensorView<2> OutputTensor,
           uni20::RankedTensorView<2> RhsTensor, class Alpha = uni20::tensor_element_t<OutputTensor>>
   requires uni20::AsyncTensorOutput<OutputTensor> &&
            detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
 void add_product(BackendSelector selector, async::Async<OutputTensor>& output, async::Async<LhsTensor> const& lhs,
                  async::Async<RhsTensor> const& rhs, Alpha&& alpha, std::optional<Precision> p = {})
 {
@@ -250,7 +252,7 @@ template <uni20::MutableRankedTensorView<2> OutputTensor, uni20::RankedTensorVie
           uni20::RankedTensorView<2> RhsTensor, class Alpha = uni20::tensor_element_t<OutputTensor>>
   requires uni20::AsyncTensorOutput<OutputTensor> &&
            detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>>
 void add_product(async::Async<OutputTensor>& output, async::Async<LhsTensor> const& lhs,
                  async::Async<RhsTensor> const& rhs, Alpha&& alpha, std::optional<Precision> p = {})
 {

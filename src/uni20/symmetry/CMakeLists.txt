@@ -9,3 +9,7 @@ target_link_libraries(uni20_symmetry
         uni20_core
         uni20_linalg
 )
+
+if(UNI20_BACKEND_CUBLAS AND NOT UNI20_DOCS_WEB)
+  target_sources(uni20_symmetry PRIVATE cuda_block_contraction.cpp)
+endif()

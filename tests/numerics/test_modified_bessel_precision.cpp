@@ -34,22 +34,39 @@ UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselIdentities)
   std::array<R, 97> values;
   EXPECT_THROW(math::bessel_i_scaled_sequence(97, one, values), std::invalid_argument);
   EXPECT_THROW(math::bessel_i_scaled_sequence(-1, one, values), std::invalid_argument);
+  R const relative = 64 * C::epsilon();
   for (auto const& x : {one / 4, C::real(4), C::real(200), C::real(10000)})
   {
+    SCOPED_TRACE("x=" + format_scalar(x));
+    auto tolerance = [&](R const& value, int recurrence_order = 0) {
+      if constexpr (!C::runtime)
+      {
+        // Allow half a subnormal step per rounded term. The recurrence
+        // weights the middle term by 2k/x, so the three halves sum to
+        // (1 + k/x) steps. The two scalar/sequence terms need one step.
+        if (value < numeric_limits<R>::min()) return math::next_up(zero) * (one + C::real(recurrence_order) / x);
+      }
+      return relative * value;
+    };
     values.back() = -one;
     math::bessel_i_scaled_sequence(95, x, values);
     EXPECT_EQ(values.back(), -one);
-    for (int k = 1; k < 63; ++k)
+    for (int k = 1; k < 95; ++k)
     {
+      SCOPED_TRACE(k);
       auto expected = values[k + 1] + (C::real(2 * k) / x) * values[k];
-      expect_error_at_most(values[k - 1], expected, 64 * C::epsilon() * values[0]);
+      expect_error_at_most(values[k - 1], expected, tolerance(values[k - 1], k));
     }
-    for (int k : {0, 1, 8, 31})
+    for (int k : {0, 1, 8, 20, 31, 63, 64, 95})
     {
+      SCOPED_TRACE(k);
       C::expect_precision(values[k]);
+      // Scalar calls share the magnitude calculation. The sequence can round differently.
+      auto positive = math::bessel_i_scaled(k, x);
       auto signed_value = math::bessel_i_scaled(-k, -x);
+      expect_equal(signed_value, k % 2 ? -positive : positive);
       auto expected = k % 2 ? -values[k] : values[k];
-      expect_error_at_most(signed_value, expected, 64 * C::epsilon() * values[0]);
+      expect_error_at_most(signed_value, expected, tolerance(values[k]));
     }
     if (x <= 4)
     {

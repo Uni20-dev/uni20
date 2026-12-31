@@ -209,6 +209,38 @@ available path when complex eigenpairs are required.
 `extract_complex_arnoldi_ritz(factorization)` deduces it from the factorization.
 Both calls allow the real-valued tolerance and scale arguments to be omitted.
 When specifying a template argument explicitly, use the complex scalar type.
+The threshold is the pair tolerance times the larger of the projected scale
+and the Ritz magnitude. A standalone call defaults to the Ritz magnitude.
+This keeps a small imaginary pair distinguishable from a real eigenvalue
+when the whole spectrum is small.
+
+### Scale of the native eigenproblem
+
+Lanczos and Arnoldi track a running magnitude `S` across restart cycles.
+Lanczos uses the largest action norm in the recurrence, diagonal magnitude
+or residual norm seen so far. Arnoldi uses the largest magnitude among its
+projected coefficients and residual row. Both include retained couplings
+in operator units. These estimates reuse the projection without another
+matrix-vector product.
+
+A numerical breakdown stops basis growth. Ritz acceptance is a separate
+decision using the measured residual. At zero scale an exact zero residual
+suffices. For nonzero scale, the floor near a zero Ritz value scales with
+`S`, so changing units preserves the test. A positive `breakdown_tolerance`
+is relative to `S` during expansion, including below unit scale.
+
+At a restart the retained vectors can converge while the next direction
+is still usable. Lanczos checks the compressed residual for cancellation
+relative to the larger of its norm and the magnitude of the trailing
+coupling. Ritz acceptance still uses `S`. Arnoldi stops if the whole
+retained coupling row is zero. Otherwise it tests the norm of the
+unweighted residual against `breakdown_tolerance * S`, since that is the
+vector it normalizes for expansion.
+
+Arnoldi keeps the residual row even when the next vector would be too small
+to normalize. Its bound is the magnitude of that row applied to a normalized
+projected eigenvector. Immediately after Schur compression the row can have
+several nonzero entries. After expansion only the last coefficient contributes.
 
 ### Krylov Exponential Actions
 
@@ -236,7 +268,61 @@ reference/emergency path, not an automatic fallback from Lanczos or Arnoldi. It
 uses scaled Taylor series steps with a geometric tail estimate and an explicit
 caller-supplied bound for `||A||`. Taylor scaling-step selection and
 tail-error amplification are computed in the solver real scalar type, so
-extended-precision real types are not silently rounded through `long double`.
+extended-precision real types retain their own precision.
+
+For `mpreal` and `uni20::complex<mpreal>`, pass a finite working precision
+after the options. The vector operations and input vector must use that
+precision. The time and operator norm bound must be exact or have at
+least the working precision, while the tolerance and step limit can have
+any precision. The solver uses the stored values of both limits and
+computes diagnostics at the working precision. The defaults use an exact
+step limit of one half and a truncation budget of 100 times the working
+epsilon. Fixed types can omit the precision or supply their native one.
+
+```cpp
+auto p = uni20::Precision::bits(256);
+auto result = uni20::krylov::taylor_exponential_action<uni20::mpreal>(
+    ops, initial, time, operator_norm_bound, {}, p);
+```
+
+This path uses matrix-vector products and vector algebra. It needs no
+projected eigensolver or matrix exponential.
+
+For adaptive Hermitian actions, automatic unitary acceptance requires an
+exactly zero real part of the time coefficient. Other times require the
+caller to verify nonexpansiveness and set `assume_nonexpansive`. A small
+nonzero Lanczos remainder can matter over a long interval. The solver
+continues when it can normalize a new direction and the target remains unmet.
+At the dimension limit, even a numerical breakdown must pass the same
+estimate test. A zero remainder gives a zero defect. The test controls
+the estimated projection error and excludes dense solver roundoff.
+
+Both fixed and adaptive projections use the same [integrated defect](exponential_estimators.md#defect-integral-stopping-rule).
+For real time of either sign, the projected corner keeps one sign. Its
+integral is a corner of the projected `phi_1` function. The estimate adds
+an allowance for rounding in the eigenvector components. A nonzero
+imaginary part requires quadrature, even for a decaying action. A coarse
+grid can reject a projection. Acceptance requires a resolved grid or
+a sufficiently small spectral bound. The solver checks the grid spacing
+against both the relative phase and the real exponent.
+
+Taylor estimates roundoff as `epsilon * scaling_steps * peak_norm`. The peak
+includes the initial vector and each completed step, at a cost of one extra
+vector norm per step. This is a heuristic. It cannot bound cancellation or
+errors in a user-supplied matrix-vector product. If the state has little
+overlap with a growing eigenvector, roundoff along that direction can grow
+rapidly while the state norm stays small. The action can then report
+convergence even when the actual error exceeds the target.
+
+An explicit absolute tolerance covers both truncation and roundoff. Taylor
+reserves half the tolerance for truncation to leave room for rounding.
+The default instead targets `100 * epsilon` for truncation and adds the
+roundoff estimate to the diagnostic tolerance. Both modes divide the
+truncation budget equally among the scaled steps. Each step compares its
+estimated tail after amplification by `exp(remaining_steps * step_norm_bound)`
+with its share. The sum of those amplified tails and estimated roundoff
+must be finite and within the reported tolerance.
+
 `examples/krylov/krylov_exponential_probe_example.cpp` compares Lanczos, Taylor,
 and exact diagonal exponential actions on deliberately awkward spectra. It
 reports both an example-local full-reorthogonalized Lanczos recurrence,
@@ -277,9 +363,11 @@ harmonic-oscillator fixture in `tests/krylov/matrix_market/tdvp_lanczos/`, with
 the initial vector from the same directory and the old problematic coefficient
 `t = -0.1968473663975394 i`. In `complex<double>`, the default run shows the
 old raw projected-tail indicator falling below `1e-8` while the independent
-Taylor reference action error is still above `1e-8`. This example is a
-convergence diagnostic and benchmark aid; it is not an automatic fallback
-policy.
+Taylor reference action error is still above `1e-8`. The Taylor reference
+uses the default tolerance. The probe reports its effective absolute
+target, including the roundoff allowance, as `reference tol`. This probe
+is a convergence diagnostic and benchmark aid. The library never switches
+to the Taylor reference automatically.
 
 Real vector spaces accept real time/coefficient values. Complex vector spaces
 also accept complex time values, so unitary actions such as `exp(-i t H) v` can
@@ -331,7 +419,7 @@ benchmarking repository rather than in core Uni20.
 | `krylov_dimension` | `0` | all symmetric paths | Lanczos subspace dimension, `ncv`; zero selects the default policy. |
 | `max_iterations` | `300` | restarted native paths | Restart-cycle budget. |
 | `tolerance` | `0` | all symmetric paths | Ritz convergence tolerance; zero selects `100 * epsilon`. |
-| `breakdown_tolerance` | `0` | native symmetric paths | Internal invariant-subspace threshold; zero selects `10 * epsilon` scaled by the local action/recurrence scale. |
+| `breakdown_tolerance` | `0` | native symmetric paths | Relative breakdown threshold. Zero selects `10 * epsilon`. |
 | `spectrum` | `LargestMagnitude` | all symmetric paths | Wanted part of the spectrum. |
 | `compute_eigenvectors` | `true` | all symmetric paths | Whether to return Ritz vector approximations. |
 | `early_convergence_check` | `false` | restarted native paths | Check wanted Ritz residuals after each eligible expansion step. |
@@ -388,7 +476,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `minimum_krylov_dimension` | `0` | Hermitian adaptive exponential action | Minimum projection dimension before relative-tolerance acceptance; zero selects `1`. |
 | `relative_tolerance` | `0` | Hermitian adaptive exponential action | Relative error target for unitary/nonexpansive Hermitian actions; zero keeps fixed-dimension mode. |
 | `estimate_safety_factor` | `1` | Hermitian adaptive exponential action | Multiplier applied to the direct defect-integral estimate before comparing with `relative_tolerance * ||v||`. |
-| `breakdown_tolerance` | `0` | Hermitian and nonsymmetric exponential actions | Internal invariant-subspace threshold; zero selects `10 * epsilon`. |
+| `breakdown_tolerance` | `0` | Hermitian and nonsymmetric exponential actions | Absolute Hermitian threshold or the threshold passed to `arnoldi_factorize`. Zero selects `10 * epsilon`. |
 | `assume_nonexpansive` | `false` | Hermitian adaptive exponential action | Allows adaptive acceptance when the caller has verified nonexpansiveness but the time coefficient is not automatically recognized as unitary. |
 | `throw_on_nonconvergence` | `true` | Hermitian adaptive exponential action | Throw if the adaptive cap is reached before satisfying `relative_tolerance`. |
 | `diagnostics` | `None` | Hermitian and nonsymmetric exponential actions | Optional projected-dimension, residual, and matvec diagnostics. |
@@ -397,12 +485,12 @@ Algebraic and both-ends selectors are symmetric-only.
 
 | parameter | default | applies to | meaning |
 | --- | --- | --- | --- |
-| `tolerance` | `0` | Taylor exponential action | Absolute action tolerance; zero selects `100 * epsilon`. |
+| `tolerance` | `0` | Taylor exponential action | Absolute action tolerance including roundoff. Zero selects `100 * epsilon` plus the estimated roundoff. |
 | `step_norm_limit` | `0.5` | Taylor exponential action | Target upper bound for `||h A||` in each scaled Taylor step. |
 | `max_taylor_degree` | `200` | Taylor exponential action | Maximum Taylor degree within one scaled step. |
 | `max_scaling_steps` | `100000` | Taylor exponential action | Maximum number of scaled Taylor steps. |
-| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if any scaled step cannot satisfy the tail bound. |
-| `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, and tail-estimate diagnostics. |
+| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a step exceeds its share or the accumulated estimate exceeds the tolerance. |
+| `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, target and error diagnostics. |
 
 ## Default Dimension Policy
 
@@ -443,20 +531,21 @@ and should be changed deliberately.
 | tuning value | current value | applies to | purpose |
 | --- | --- | --- | --- |
 | Effective Ritz tolerance when user tolerance is zero | `100 * epsilon` | symmetric and nonsymmetric | ARPACK-style automatic tolerance floor. |
-| Residual convergence scale | `tol * max(epsilon^(2/3), abs(theta))` | symmetric and nonsymmetric | Avoids impossible absolute accuracy near zero Ritz values. |
-| Symmetric/Lanczos happy-breakdown threshold | `breakdown_tolerance * max(1, local action/recurrence scale)`; default `10 * epsilon` | symmetric Lanczos | Treats a tiny residual expansion vector as invariant-subspace breakdown independently of Ritz convergence tolerance. |
-| Arnoldi happy-breakdown threshold | `breakdown_tolerance * max(1, local Arnoldi relation scale)`; default `10 * epsilon` | nonsymmetric Arnoldi | Treats a tiny residual expansion vector as invariant-subspace breakdown. |
+| Residual convergence scale | `tol * max(epsilon^(2/3) * S, abs(theta))` | symmetric and nonsymmetric | The near-zero allowance follows the projected operator scale. |
+| Symmetric/Lanczos happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | symmetric Lanczos | Immediately after compression the local residual scale replaces `S` for this test. |
+| Arnoldi happy-breakdown threshold | `breakdown_tolerance * S`, default `10 * epsilon * S` | nonsymmetric Arnoldi | Tests the direction to normalize and retains the measured residual row. |
 | Arnoldi orthogonalization passes | one pass, with a second DGKS-style pass after a `0.717` shrink test | nonsymmetric Arnoldi | Keeps full reorthogonalization when needed without unconditionally doubling the orthogonalization work. |
 | Lanczos residual reorthogonalization threshold | `0.717` shrink test | symmetric Lanczos | Controls whether an additional reorthogonalization pass is taken. |
 | Symmetric implicit QR deflation threshold | `epsilon * (abs(d_i) + abs(d_{i+1}))` | symmetric restart | Splits negligible tridiagonal subdiagonal entries. |
 | Default complex-pair tolerance | `sqrt(epsilon)` | real nonsymmetric classification | Classifies nearly real Ritz values. |
 | Ambiguous complex-pair band | `10 * complex_pair_tolerance` | real nonsymmetric classification | Separates numerically real, ambiguous, and complex Ritz values. |
 | Symmetric restart shift count | `order - retained_count` | symmetric restart | Number of unwanted Ritz values used as implicit shifts. |
-| Exponential action breakdown threshold | `10 * epsilon` | exponential actions | Treats a tiny expansion residual as invariant-subspace breakdown. |
+| Exponential action breakdown threshold | `10 * epsilon` by default | exponential actions | Absolute for Hermitian projection, relative to the projected scale for Arnoldi. |
 | Hermitian exponential adaptive acceptance | direct defect integral `<= relative_tolerance * ||v|| / estimate_safety_factor` | unitary/nonexpansive Hermitian exponential action | Stops at the first projected dimension satisfying the Jawecki-Auzinger-Koch defect-integral bound. |
-| Hermitian defect-integral quadrature | 1024-panel Simpson rule over the projected scalar defect | unitary/nonexpansive Hermitian exponential action | Deterministic projected-space integral; cheap relative to matrix-free tensor-network matvecs. |
+| Hermitian defect integral for real time | Projected `phi_1` corner plus a rounding allowance | Fixed and adaptive Hermitian actions | Applies whenever the imaginary part of the time coefficient is zero. |
+| Hermitian defect-integral quadrature | 1024 Simpson panels, doubling up to 65536 for confirmation | Time with a nonzero imaginary part | A resolved panel spans at most one radian of relative phase and one unit of real exponent. Beyond the cap use the [spectral bound](exponential_estimators.md#time-with-a-nonzero-imaginary-part). |
 | Taylor action step norm limit | `0.5` | Taylor exponential action | Keeps each scaled Taylor step in the monotone tail-bound regime. |
-| Taylor action default tolerance | `100 * epsilon` | Taylor exponential action | Absolute tail tolerance when the user does not request one. |
+| Taylor default truncation budget | `100 * epsilon` | Taylor exponential action | The default total target also includes the roundoff estimate. |
 
 The symmetric restart planner also protects numerically exact invariant
 directions: unwanted Ritz values with zero residual bounds may force a larger
@@ -485,8 +574,9 @@ Exponential action results report the action vector, projected dimension,
 matvec count, initial norm, final Krylov residual norm, a top-level
 `error_estimate`, endpoint defect estimate, Hermitian defect-integral estimate,
 target error, convergence state, happy-breakdown state, and optional summary
-diagnostics. For Hermitian actions, `error_estimate` is the direct defect
-integral. For nonsymmetric Arnoldi actions, it is currently the endpoint defect
+diagnostics. For Hermitian actions, `error_estimate` is the defect integral
+estimated by the real-time formula, quadrature or the spectral bound.
+For nonsymmetric Arnoldi actions, it is currently the endpoint defect
 estimate. A future Arnoldi defect-integral rule must include a nonexpansive or
 semigroup-growth bound; the projected scalar defect integral alone is only a
 diagnostic for general non-Hermitian operators. Hermitian exponential diagnostics
@@ -494,9 +584,9 @@ additionally include final-basis Gram defects and reorthogonalization correction
 metrics when diagnostics are enabled.
 
 Taylor exponential action results report the action vector, scaling step count,
-maximum Taylor degree used, matvec count, estimated tail error, convergence
-state, and optional diagnostics containing the supplied operator-norm bound and
-final step tail estimate.
+maximum Taylor degree used, matvec count, estimated total error, convergence
+state, and optional diagnostics containing the effective tolerance, supplied
+operator-norm bound and final step tail estimate.
 
 ## Known Gaps
 

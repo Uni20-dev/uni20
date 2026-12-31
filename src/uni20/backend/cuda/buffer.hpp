@@ -761,12 +761,12 @@ class PartitionedCudaBuffer {
     [[nodiscard]] Device device() const { return this->resources().device(); }
 
     /// \brief Acquire read access to the complete contiguous allocation.
-    /// \details The access waits on every child ledger and publishes one shared
+    /// \details The guard acquires every child ledger and publishes one shared
     ///          completion to all children on release.
     [[nodiscard]] auto read_synchronized_with(Stream const& stream) const -> PartitionedReadAccess<T>;
 
     /// \brief Acquire write access to the complete contiguous allocation.
-    /// \details The access waits on every child ledger and publishes one shared
+    /// \details The guard acquires every child ledger and publishes one shared
     ///          completion to all children on release.
     [[nodiscard]] auto write_synchronized_with(Stream const& stream) -> PartitionedWriteAccess<T>;
 
@@ -975,7 +975,8 @@ template <typename T> class WriteAccess {
 };
 
 /// \brief Scoped read access to every child of one partitioned CUDA allocation.
-/// \details Construction installs predecessor waits for every logical child.
+/// \details Construction acquires each child on one stream. The stream can
+///          skip repeated waits for the same completion.
 ///          Release records one completion and publishes the shared token to
 ///          every child ledger.
 template <typename T> class PartitionedReadAccess {
@@ -1068,7 +1069,8 @@ template <typename T> class PartitionedReadAccess {
 };
 
 /// \brief Scoped write access to every child of one partitioned CUDA allocation.
-/// \details Construction installs predecessor waits for every logical child.
+/// \details Construction acquires each child on one stream. The stream can
+///          skip repeated waits for the same completion.
 ///          Release records one completion and publishes the shared token to
 ///          every child ledger.
 template <typename T> class PartitionedWriteAccess {

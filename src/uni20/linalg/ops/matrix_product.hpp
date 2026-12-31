@@ -48,10 +48,11 @@ concept CompatibleMatrixProductTensors =
 /// \brief Overwrite a resizable or already-compatible output with alpha * a * b.
 /// \details An omitted precision infers participating tensor defaults. An explicit
 ///          precision must match fixed result types; runtime values convert in the kernel.
+///          A coefficient below the inferred finite precision is rejected before resizing.
 /// \pre Output storage does not overlap either input.
 template <KernelBackendSelector Selector, MutableRankedTensorView<2> Output, RankedTensorView<2> A,
           RankedTensorView<2> B, class Alpha>
-  requires detail::CompatibleMatrixProductTensors<Output, A, B> && OperationScalar<Alpha, tensor_element_t<Output>>
+  requires detail::CompatibleMatrixProductTensors<Output, A, B> && ProductScalar<Alpha, tensor_element_t<Output>>
 void assign_product(Selector&& selector, Output&& output, A const& a, B const& b, Alpha const& alpha,
                     std::optional<Precision> requested = {})
 {
@@ -63,7 +64,9 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
   {
     // Read the coefficient before the output is prepared: it may refer to an element of the
     // output, which preparation can reset or free.
-    S const coefficient(alpha);
+    uni20::detail::require_stored_precision<A, B>(p);
+    S const coefficient = detail::product_coefficient<S>(alpha, p);
+    if (!requested) detail::require_coefficient_precision(coefficient, p, "assign_product alpha");
     prepare_output(output, detail::matrix_product_shape(a, b), p);
     gemm(std::forward<Selector>(selector), output, coefficient, a, b, S{}, p);
   }
@@ -71,13 +74,14 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
   {
     auto ad = mdspec_of(a);
     auto bd = mdspec_of(b);
-    dispatch_kernel(std::forward<Selector>(selector), assign_product_op{}, output, S(alpha), ad, bd);
+    dispatch_kernel(std::forward<Selector>(selector), assign_product_op{}, output,
+                    detail::product_coefficient<S>(alpha, p), ad, bd);
   }
 }
 
 /// \brief Apply assign_product using the storage-selected backend.
 template <MutableRankedTensorView<2> Output, RankedTensorView<2> A, RankedTensorView<2> B, class Alpha>
-  requires detail::CompatibleMatrixProductTensors<Output, A, B> && OperationScalar<Alpha, tensor_element_t<Output>>
+  requires detail::CompatibleMatrixProductTensors<Output, A, B> && ProductScalar<Alpha, tensor_element_t<Output>>
 void assign_product(Output&& output, A const& a, B const& b, Alpha const& alpha, std::optional<Precision> p = {})
 {
   assign_product(select_backend(assign_product_op{}, output, a, b), std::forward<Output>(output), a, b, alpha, p);
@@ -107,19 +111,19 @@ void assign_product(Output&& output, A const& a, B const& b, std::optional<Preci
 /// \pre Output storage does not overlap either input.
 template <KernelBackendSelector Selector, MutableRankedTensorView<2> Output, RankedTensorView<2> A,
           RankedTensorView<2> B, class Alpha>
-  requires detail::CompatibleMatrixProductTensors<Output, A, B> && OperationScalar<Alpha, tensor_element_t<Output>>
+  requires detail::CompatibleMatrixProductTensors<Output, A, B> && ProductScalar<Alpha, tensor_element_t<Output>>
 void add_product(Selector&& selector, Output&& output, A const& a, B const& b, Alpha const& alpha,
                  std::optional<Precision> requested = {})
 {
   using S = tensor_element_t<Output>;
   detail::validate_matrix_product_aliasing(output, a, b);
   require_output(output, detail::matrix_product_shape(a, b));
-  gemm(std::forward<Selector>(selector), std::forward<Output>(output), S(alpha), a, b, S{1}, requested);
+  gemm(std::forward<Selector>(selector), std::forward<Output>(output), alpha, a, b, S{1}, requested);
 }
 
 /// \brief Apply add_product using the storage-selected backend.
 template <MutableRankedTensorView<2> Output, RankedTensorView<2> A, RankedTensorView<2> B, class Alpha>
-  requires detail::CompatibleMatrixProductTensors<Output, A, B> && OperationScalar<Alpha, tensor_element_t<Output>>
+  requires detail::CompatibleMatrixProductTensors<Output, A, B> && ProductScalar<Alpha, tensor_element_t<Output>>
 void add_product(Output&& output, A const& a, B const& b, Alpha const& alpha, std::optional<Precision> p = {})
 {
   add_product(select_backend(gemm_op{}, output, a, b), std::forward<Output>(output), a, b, alpha, p);

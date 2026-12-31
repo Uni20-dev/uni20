@@ -37,6 +37,7 @@ kernels operate on resolved mdspans.
   [`linalg/async/`](../linalg/async/).
 - `concepts.hpp`: tensor views and their immediate, mutable, owning, strided,
   and rank-constrained refinements.
+- `assume_exact.hpp`: borrow a read-only runtime tensor to [use its stored digits](../../../docs/tensor/mpreal.md#using-stored-digits) at a chosen precision.
 - `precision_source.hpp`: live tensor precision bindings retained by copied descriptors and block views.
 - `output.hpp`: fixed-output validation, resizable-output shape preparation, and giving an
   output the operation precision before an operation writes.

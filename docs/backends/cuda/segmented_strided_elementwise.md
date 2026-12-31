@@ -66,9 +66,8 @@ tables after use. The device tables use stream-ordered temporary storage
 with the runtime's blocking fallback on devices without memory pools.
 
 The copy builds its tables per submission. Layout caching, adjacent segment
-fusion, shared predecessor wait deduplication and the precomputed chunk
-index below remain design options. Existing block operations still choose
-their own paths.
+fusion and the precomputed chunk index below remain design options. Existing
+block operations still choose their own paths.
 
 ## Problem
 
@@ -122,13 +121,12 @@ block puts the launch cost on the tail.
 
 Ledger traffic is a second cost. Packed CUDA storage gives every block its own
 `CudaBuffer` child with its own completion ledger, so independent blocks can be
-scheduled on different streams. Acquiring a child installs one
-`cudaStreamWaitEvent` per outstanding predecessor completion, and
-`Stream::wait_on` does not deduplicate. After an allocation-wide operation
-publishes one shared completion to all N children, the next allocation-wide
-acquisition issues N waits on that same event. A segmented submission that
-acquires children the same way would inherit this cost, so acquisition is part
-of this design (see [Submission](#submission)).
+scheduled on different streams. When an allocation-wide operation publishes
+one completion to all children, `Stream::wait_on` skips repeated waits for
+that recording while it remains in the consumer stream's history. See
+[Repeated waits on one stream](runtime.md#repeated-waits-on-one-stream).
+A [segmented submission](#submission) still acquires each touched child's
+ledger once. Write access also prunes completed readers from that ledger.
 
 ## The Primitive
 
@@ -312,18 +310,13 @@ One segmented operation is one submission:
 
 1. Acquire one stream on the output's device. Operands on another device
    decline with `incompatible_devices`, as the single-view path does.
-2. Collect the distinct child buffers the segments touch. Take write access to
-   every child written and read access to every child that is only read. A child
-   that is both read and written, as in an in-place update, takes one write
-   access, because `CudaBuffer` rejects a live read and write access together.
-   Untouched children are not acquired, so unrelated blocks stay free for
-   block-local work on other streams.
-3. Install predecessor waits once per distinct completion. After a previous
-   segmented or allocation-wide operation, every child carries the same
-   completion, so this is one `cudaStreamWaitEvent` instead of one per block.
-   This needs a ledger interface that collects predecessors separately from
-   installing waits. `PartitionedReadAccess` and `PartitionedWriteAccess`
-   should use it too, since they currently wait once per child.
+2. Collect the distinct child buffers the segments touch. Leave untouched
+   children free for block-local work on other streams.
+3. Acquire each child on the selected stream. Take write access if any segment
+   writes the child and read access otherwise. This gives an in-place update
+   a single write guard, as `CudaBuffer` requires. The guards pass predecessor
+   completions to `Stream::wait_on`, which skips repeated waits on that stream
+   just as it does for `PartitionedReadAccess` and `PartitionedWriteAccess`.
 4. Upload the descriptors for a multi-segment plan and launch once per
    operation form.
 5. Record one completion through `AccessCompletion` and publish it to every
@@ -408,17 +401,17 @@ and against a loop over the segments' mdspans. They should cover:
 
 Benchmarks compare the segmented path with the per-block fallback on block-size
 distributions from real DMRG runs, using the calibrated R/A/B/C data where
-possible. An Nsight Systems trace should show one stream wait for a segmented
-operation that follows an allocation-wide one. The tiled transpose, the chunk
-size, size classes, inline descriptors and plan caching all need these
-measurements.
+possible. For a segmented operation following an allocation-wide one, measure
+the cost of acquiring child ledgers and pruning readers separately from the
+number of `cudaStreamWaitEvent` calls. The tiled transpose, the chunk size,
+size classes, inline descriptors and plan caching all need these measurements.
 
 ## Proposed First Implementation
 
 1. A backend-neutral plan builder: segments from block view tuples, empty-segment
    removal, fusion, index-kind selection, and the host executor.
-2. Ledger acquisition over a set of children with one wait per distinct
-   completion, also used by the partitioned access guards.
+2. Acquire each touched child once using the same access guards as segmented
+   copy.
 3. One CUDA load-balanced kernel, with descriptors uploaded per call.
 4. Route the elementwise operations in `block_tensor_linear.hpp` and the
    contraction zero fill through the segmented path. The unpadded same-layout

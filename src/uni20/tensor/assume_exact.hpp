@@ -1,0 +1,93 @@
+#pragma once
+
+#include <uni20/core/assume_exact.hpp>
+#include <uni20/mdspan/transform_view.hpp>
+#include <uni20/tensor/conjugate.hpp>
+#include <uni20/tensor/mdspec_tensor_view.hpp>
+
+namespace uni20
+{
+namespace detail
+{
+// Keep the marker in the accessor so that permutations retain it. Preserve
+// references to storage, but own any computed value (e.g. conjugation).
+struct stored_digits
+{
+    template <class V> UNI20_HOST_DEVICE constexpr V operator()(V&& value) const { return std::forward<V>(value); }
+};
+
+template <class A> inline constexpr bool reads_stored_digits = false;
+template <class Span> inline constexpr bool reads_stored_digits<unary_transform_accessor<stored_digits, Span>> = true;
+template <class A> inline constexpr bool reads_stored_digits<conjugated_accessor<A>> = reads_stored_digits<A>;
+
+template <class T>
+concept AssumedExactTensor = TensorView<T> && reads_stored_digits<typename tensor_mdspec_t<T>::accessor_type>;
+
+struct exact_default
+{
+    constexpr std::optional<Precision> default_precision_if_set() const { return Precision::exact(); }
+};
+inline constexpr exact_default stored_precision{};
+
+template <class T, class Span> auto stored_view(T const& input, Span span)
+{
+  using selector = std::remove_cvref_t<decltype(input.backend_selector())>;
+  return MdspecTensorView<Span, Span, tensor_storage_policy_t<T>, selector>{
+      span, span, precision_source<tensor_element_t<T>>{stored_precision}, input.backend_selector()};
+}
+
+template <class T> inline constexpr bool borrowed_conjugate = false;
+template <class T> inline constexpr bool borrowed_conjugate<ConjugatedTensorView<T>> = true;
+template <class T> inline constexpr bool borrowed_conjugate<ConstTensorView<T>> = true;
+
+template <class T>
+concept BorrowableTensor = std::is_lvalue_reference_v<T&&> || borrowed_conjugate<std::remove_cvref_t<T>> ||
+                           requires { typename std::remove_cvref_t<T>::borrowed_tensor_view_tag; };
+
+template <class... Inputs> void require_stored_precision(Precision p)
+{
+  if constexpr ((AssumedExactTensor<Inputs> || ...))
+    if (p.is_exact()) throw std::invalid_argument("assume_exact: pass a finite precision for stored tensor values");
+}
+
+// Resolve only after precision inference. Packing and generic kernels see
+// ordinary logical values at p, even if they cannot widen unmarked elements.
+template <class S> struct convert_stored_digits
+{
+    Precision precision;
+    UNI20_HOST_DEVICE S operator()(S const& value) const { return stored_at_precision<S>(value, precision); }
+};
+
+template <TensorView T> auto operand_at_precision(T const& input, Precision p)
+{
+  if constexpr (AssumedExactTensor<T>)
+  {
+    require_stored_precision<T>(p);
+    return transform_view(convert_stored_digits<tensor_element_t<T>>{p}, mdspec_of(input));
+  }
+  else
+    return mdspec_of(input);
+}
+} // namespace detail
+
+/// \brief Borrow a read-only tensor whose stored values may be used at any finite precision.
+/// \pre The source storage must remain valid for the lifetime of the returned descriptor.
+template <ImmediateTensorView T>
+  requires has_runtime_precision_v<tensor_element_t<T>> && detail::BorrowableTensor<T>
+[[nodiscard]] auto assume_exact(T&& input)
+{
+  auto span = mdspec_of(std::as_const(input));
+  if constexpr (detail::AssumedExactTensor<T>)
+    return detail::stored_view(input, span);
+  else
+    return detail::stored_view(input, transform_view(detail::stored_digits{}, span));
+}
+
+/// \brief Conjugate a temporary marked descriptor without borrowing the descriptor itself.
+template <detail::AssumedExactTensor T>
+  requires(!std::is_lvalue_reference_v<T> && requires { typename T::borrowed_tensor_view_tag; })
+[[nodiscard]] auto conj(T&& input)
+{
+  return detail::stored_view(input, uni20::conj(mdspec_of(std::as_const(input))));
+}
+} // namespace uni20

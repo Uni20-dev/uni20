@@ -61,7 +61,6 @@ endif()
 if(UNI20_HAS_MPLAPACK_FLOAT128)
   add_executable(uni20_krylov_mplapack_binary128_tests
     test_mplapack_binary128_dense_subspace.cpp
-    test_mplapack_binary128_krylov_solvers.cpp
     "${PROJECT_SOURCE_DIR}/tests/uni20_tests_main.cpp"
   )
   target_link_libraries(uni20_krylov_mplapack_binary128_tests

@@ -2,7 +2,7 @@
 #include <uni20/krylov/symmetric_lanczos.hpp>
 #include <uni20/tensor/tensor.hpp>
 
-#include "krylov_test_types.hpp"
+#include "krylov_precision.hpp"
 
 #include <gtest/gtest.h>
 
@@ -16,45 +16,33 @@
 namespace
 {
 
-template <typename Scalar> class KrylovMatrixFreeInterfaceRealTypedTest : public ::testing::Test {};
-
-using RealTypes = uni20::krylov::test::KrylovRealTestTypes;
-TYPED_TEST_SUITE(KrylovMatrixFreeInterfaceRealTypedTest, RealTypes);
-
-template <typename Scalar> double scalar_tolerance()
+TEST(KrylovCoverage, RegisteredProbesMatchDeclaredMatrix)
 {
-  if constexpr (std::is_same_v<Scalar, float>)
-  {
-    return 1.0e-4;
-  }
-  else
-  {
-    return 1.0e-12;
-  }
+  uni20::test::record_krylov_matrix();
 }
 
-class VectorOnlyOps {
+template <class S> class VectorOnlyOps {
   public:
     explicit VectorOnlyOps(std::size_t dimension) : dimension_(dimension) {}
 
     [[nodiscard]] std::size_t problem_dimension() const noexcept { return dimension_; }
 
-    [[nodiscard]] std::size_t vector_dimension(uni20::krylov::DenseHostVector<double> const& x) const noexcept
+    [[nodiscard]] std::size_t vector_dimension(uni20::krylov::DenseHostVector<S> const& x) const noexcept
     {
       return x.values.size();
     }
 
-    [[nodiscard]] uni20::krylov::DenseHostVector<double> allocate_like(uni20::krylov::DenseHostVector<double> const& x)
+    [[nodiscard]] uni20::krylov::DenseHostVector<S> allocate_like(uni20::krylov::DenseHostVector<S> const& x)
     {
-      return uni20::krylov::DenseHostVector<double>{std::vector<double>(x.values.size())};
+      return uni20::krylov::DenseHostVector<S>{std::vector<S>(x.values.size())};
     }
 
-    void copy(uni20::krylov::DenseHostVector<double>& dst, uni20::krylov::DenseHostVector<double> const& src)
+    void copy(uni20::krylov::DenseHostVector<S>& dst, uni20::krylov::DenseHostVector<S> const& src)
     {
       dst.values = src.values;
     }
 
-    void axpy(uni20::krylov::DenseHostVector<double>& y, double alpha, uni20::krylov::DenseHostVector<double> const& x)
+    void axpy(uni20::krylov::DenseHostVector<S>& y, S alpha, uni20::krylov::DenseHostVector<S> const& x)
     {
       for (std::size_t i = 0; i < y.values.size(); ++i)
       {
@@ -62,29 +50,29 @@ class VectorOnlyOps {
       }
     }
 
-    void scal(uni20::krylov::DenseHostVector<double>& x, double alpha)
+    void scal(uni20::krylov::DenseHostVector<S>& x, S alpha)
     {
-      for (double& value : x.values)
+      for (S& value : x.values)
       {
         value *= alpha;
       }
     }
 
-    void set_zero(uni20::krylov::DenseHostVector<double>& x)
+    void set_zero(uni20::krylov::DenseHostVector<S>& x)
     {
-      for (double& value : x.values)
+      for (S& value : x.values)
       {
-        value = 0.0;
+        value = S{};
       }
     }
 
-    [[nodiscard]] double inner_product(uni20::krylov::DenseHostVector<double> const& x,
-                                       uni20::krylov::DenseHostVector<double> const& y)
+    [[nodiscard]] S inner_product(uni20::krylov::DenseHostVector<S> const& x,
+                                  uni20::krylov::DenseHostVector<S> const& y)
     {
-      double result = 0.0;
+      S result = S{};
       for (std::size_t i = 0; i < x.values.size(); ++i)
       {
-        result += x.values[i] * y.values[i];
+        result += uni20::conj(x.values[i]) * y.values[i];
       }
       return result;
     }
@@ -93,28 +81,31 @@ class VectorOnlyOps {
     std::size_t dimension_ = 0;
 };
 
-static_assert(uni20::krylov::KrylovVectorOps<VectorOnlyOps, uni20::krylov::DenseHostVector<double>, double>);
-static_assert(!uni20::krylov::KrylovOperator<VectorOnlyOps, uni20::krylov::DenseHostVector<double>>);
-static_assert(!uni20::krylov::KrylovMatrixFreeOperator<VectorOnlyOps, uni20::krylov::DenseHostVector<double>, double>);
+static_assert(uni20::krylov::KrylovVectorOps<VectorOnlyOps<double>, uni20::krylov::DenseHostVector<double>, double>);
+static_assert(!uni20::krylov::KrylovOperator<VectorOnlyOps<double>, uni20::krylov::DenseHostVector<double>>);
+static_assert(
+    !uni20::krylov::KrylovMatrixFreeOperator<VectorOnlyOps<double>, uni20::krylov::DenseHostVector<double>, double>);
 
-TEST(KrylovMatrixFreeInterface, DenseHostOpsUseDeclaredOperations)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, DenseHostOpsUseDeclaredOperations, KrylovCases::All)
 {
+  using C = TypeParam;
+  using S = typename C::scalar_type;
   using uni20::krylov::DenseHostVector;
   using uni20::krylov::DenseHostVectorOps;
 
-  DenseHostVectorOps<double> ops(3, {
-                                        2.0,
-                                        0.0,
-                                        0.0,
-                                        0.0,
-                                        3.0,
-                                        0.0,
-                                        0.0,
-                                        0.0,
-                                        5.0,
-                                    });
+  DenseHostVectorOps<S> ops(3, {
+                                   C::scalar(2),
+                                   C::scalar(0),
+                                   C::scalar(0),
+                                   C::scalar(0),
+                                   C::scalar(3),
+                                   C::scalar(0),
+                                   C::scalar(0),
+                                   C::scalar(0),
+                                   C::scalar(5),
+                               });
 
-  DenseHostVector<double> x{{1.0, 2.0, 3.0}};
+  DenseHostVector<S> x{{C::scalar(1), C::scalar(2), C::scalar(3)}};
   auto y = ops.allocate_like(x);
 
   EXPECT_EQ(ops.problem_dimension(), 3);
@@ -122,21 +113,22 @@ TEST(KrylovMatrixFreeInterface, DenseHostOpsUseDeclaredOperations)
 
   ops.set_zero(y);
   ops.matvec(y, x);
-  EXPECT_EQ(y.values, (std::vector<double>{2.0, 6.0, 15.0}));
+  EXPECT_TRUE(y.values == (std::vector<S>{C::scalar(2), C::scalar(6), C::scalar(15)}));
 
-  ops.axpy(y, -1.0, x);
-  EXPECT_EQ(y.values, (std::vector<double>{1.0, 4.0, 12.0}));
+  ops.axpy(y, C::scalar(-1), x);
+  EXPECT_TRUE(y.values == (std::vector<S>{C::scalar(1), C::scalar(4), C::scalar(12)}));
 
-  ops.scal(y, 0.5);
-  EXPECT_EQ(y.values, (std::vector<double>{0.5, 2.0, 6.0}));
+  ops.scal(y, C::scalar(C::real(1) / C::real(2), C::real(0)));
+  EXPECT_TRUE(y.values == (std::vector<S>{C::scalar(C::real(1) / C::real(2), C::real(0)), C::scalar(2), C::scalar(6)}));
 
-  EXPECT_DOUBLE_EQ(ops.inner_product(x, y), 22.5);
-  EXPECT_DOUBLE_EQ(ops.norm(x), std::sqrt(14.0));
-  EXPECT_DOUBLE_EQ(uni20::krylov::norm_or_inner_product<double>(ops, x), std::sqrt(14.0));
+  expect_equal(ops.inner_product(x, y), C::scalar(C::real(45) / C::real(2), C::real(0)));
+  expect_error_at_most(ops.norm(x), uni20::math::sqrt(C::real(14)), C::real(8) * C::epsilon());
+  expect_error_at_most(uni20::krylov::norm_or_inner_product<S>(ops, x), uni20::math::sqrt(C::real(14)),
+                       C::real(8) * C::epsilon());
 
   auto z = ops.allocate_like(x);
   ops.copy(z, y);
-  EXPECT_EQ(z.values, y.values);
+  EXPECT_TRUE(z.values == y.values);
 
   EXPECT_EQ(ops.allocation_count(), 2);
   EXPECT_EQ(ops.copy_count(), 1);
@@ -148,13 +140,15 @@ TEST(KrylovMatrixFreeInterface, DenseHostOpsUseDeclaredOperations)
   EXPECT_EQ(ops.matvec_count(), 1);
 }
 
-TEST(KrylovMatrixFreeInterface, NormHelperFallsBackToInnerProduct)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, NormHelperFallsBackToInnerProduct, KrylovCases::All)
 {
-  VectorOnlyOps ops(3);
-  uni20::krylov::DenseHostVector<double> x{{2.0, -3.0, 6.0}};
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  VectorOnlyOps<S> ops(3);
+  uni20::krylov::DenseHostVector<S> x{{C::scalar(2), C::scalar(-3), C::scalar(6)}};
 
-  static_assert(!uni20::krylov::KrylovNorm<VectorOnlyOps, uni20::krylov::DenseHostVector<double>, double>);
-  EXPECT_DOUBLE_EQ(uni20::krylov::norm_or_inner_product<double>(ops, x), 7.0);
+  static_assert(!uni20::krylov::KrylovNorm<VectorOnlyOps<S>, uni20::krylov::DenseHostVector<S>, S>);
+  expect_equal(uni20::krylov::norm_or_inner_product<S>(ops, x), C::real(7));
 }
 
 TEST(KrylovMatrixFreeInterface, NonsymmetricDefaultsUseRealFirstPolicy)
@@ -208,39 +202,34 @@ TEST(KrylovMatrixFreeInterface, ComputesNonsymmetricDefaultRestartDimensions)
   EXPECT_EQ(uni20::krylov::effective_nonsymmetric_retained_ritz_count(params, 12), 3);
 }
 
-TEST(KrylovMatrixFreeInterface, ClassifiesRealArnoldiRitzRealityWithScaleAwareTolerance)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, ClassifiesRealArnoldiRitzRealityWithScaleAwareTolerance,
+                         KrylovCases::Complex)
 {
+  using C = TypeParam;
   using uni20::krylov::RitzReality;
-
-  EXPECT_EQ((uni20::krylov::classify_ritz_reality(uni20::complex<double>{2.0, 1.0e-13}, 1.0e-12, 2.0)),
-            RitzReality::Real);
-  EXPECT_EQ((uni20::krylov::classify_ritz_reality(uni20::complex<double>{2.0, 5.0e-12}, 1.0e-12, 2.0)),
-            RitzReality::Ambiguous);
-  EXPECT_EQ((uni20::krylov::classify_ritz_reality(uni20::complex<double>{2.0, 5.0e-10}, 1.0e-12, 2.0)),
-            RitzReality::Complex);
+  auto const tol = C::real(32) * C::epsilon();
+  auto classify = [&](int multiple) {
+    return uni20::krylov::classify_ritz_reality(C::scalar(C::real(2), C::real(multiple) * tol), tol, C::real(2));
+  };
+  EXPECT_EQ(classify(1), RitzReality::Real);
+  EXPECT_EQ(classify(5), RitzReality::Ambiguous);
+  EXPECT_EQ(classify(50), RitzReality::Complex);
 }
 
-TEST(KrylovMatrixFreeInterface, RitzRealityDefaultToleranceScalesWithPrecision)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, RitzRealityDefaultToleranceScalesWithPrecision,
+                         KrylovCases::Complex)
 {
+  using C = TypeParam;
   using uni20::krylov::RitzReality;
-
-  double const double_tol = static_cast<double>(uni20::krylov::default_complex_pair_tolerance<double>());
-  double const float_tol = static_cast<double>(uni20::krylov::default_complex_pair_tolerance<float>());
-
-  EXPECT_LT(double_tol, 1.0e-7);
-  EXPECT_GT(float_tol, double_tol);
-  auto check = []<class Real>() {
-    Real const tolerance = uni20::krylov::default_complex_pair_tolerance<Real>();
-    EXPECT_EQ((uni20::krylov::classify_ritz_reality(uni20::complex<Real>{Real{1}, Real{0.5} * tolerance})),
-              RitzReality::Real);
-    EXPECT_EQ((uni20::krylov::classify_ritz_reality(uni20::complex<Real>{Real{1}, Real{5} * tolerance})),
-              RitzReality::Ambiguous);
-    EXPECT_EQ((uni20::krylov::classify_ritz_reality(uni20::complex<Real>{Real{1}, Real{20} * tolerance})),
-              RitzReality::Complex);
+  auto const tolerance = uni20::krylov::default_complex_pair_tolerance(C::real(1));
+  C::expect_precision(tolerance);
+  expect_equal(tolerance, uni20::math::sqrt(C::epsilon()));
+  auto classify = [&](auto imaginary) {
+    return uni20::krylov::classify_ritz_reality(C::scalar(C::real(1), imaginary));
   };
-  check.operator()<float>();
-  check.operator()<double>();
-  check.operator()<long double>();
+  EXPECT_EQ(classify(tolerance / C::real(2)), RitzReality::Real);
+  EXPECT_EQ(classify(C::real(5) * tolerance), RitzReality::Ambiguous);
+  EXPECT_EQ(classify(C::real(20) * tolerance), RitzReality::Complex);
 }
 
 template <typename Scalar> class CountingMetricOps {
@@ -270,38 +259,41 @@ template <typename Scalar> class CountingMetricOps {
     int metric_inner_product_count_ = 0;
 };
 
-TYPED_TEST(KrylovMatrixFreeInterfaceRealTypedTest, MetricInnerProductCustomizationBypassesDefaultBApply)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, MetricInnerProductCustomizationBypassesDefaultBApply,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Scalar = typename C::scalar_type;
   using uni20::krylov::DenseHostVector;
   using uni20::krylov::DenseHostVectorOps;
   using uni20::krylov::SymmetricSpectralTransform;
   using uni20::krylov::SymmetricSpectralTransformOptions;
 
   DenseHostVectorOps<Scalar> op_ops(3, {
-                                           Scalar{2.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{3.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{5.0},
+                                           Scalar{2},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{3},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{5},
                                        });
   DenseHostVectorOps<Scalar> b_ops(3, {
-                                          Scalar{1.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{1.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{1.0},
+                                          Scalar{1},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{1},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{1},
                                       });
   CountingMetricOps<Scalar> metric_ops(3);
-  DenseHostVector<Scalar> initial{{Scalar{1.0}, Scalar{1.0}, Scalar{1.0}}};
+  DenseHostVector<Scalar> initial{{Scalar{1}, Scalar{1}, Scalar{1}}};
 
   uni20::krylov::SymmetricEigenParams<Scalar> params;
   params.eigenvalue_count = 1;
@@ -316,42 +308,45 @@ TYPED_TEST(KrylovMatrixFreeInterfaceRealTypedTest, MetricInnerProductCustomizati
 
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.eigenvalues.size(), 1);
-  EXPECT_NEAR(static_cast<double>(result.eigenvalues[0]), 5.0, scalar_tolerance<Scalar>());
+  expect_error_at_most(result.eigenvalues[0], R{5}, R{64} * C::epsilon());
   EXPECT_GT(metric_ops.metric_inner_product_count(), 0);
   EXPECT_EQ(b_ops.matvec_count(), 0);
 }
 
-TYPED_TEST(KrylovMatrixFreeInterfaceRealTypedTest, GeneralizedMetricFallbackAppliesBIntoScratch)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, GeneralizedMetricFallbackAppliesBIntoScratch,
+                         KrylovCases::ProjectedReal)
 {
-  using Scalar = TypeParam;
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Scalar = typename C::scalar_type;
   using uni20::krylov::DenseHostVector;
   using uni20::krylov::DenseHostVectorOps;
   using uni20::krylov::SymmetricSpectralTransform;
   using uni20::krylov::SymmetricSpectralTransformOptions;
 
   DenseHostVectorOps<Scalar> op_ops(3, {
-                                           Scalar{2.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{3.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{0.0},
-                                           Scalar{5.0},
+                                           Scalar{2},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{3},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{0},
+                                           Scalar{5},
                                        });
   DenseHostVectorOps<Scalar> b_ops(3, {
-                                          Scalar{1.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{1.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{0.0},
-                                          Scalar{1.0},
+                                          Scalar{1},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{1},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{0},
+                                          Scalar{1},
                                       });
-  DenseHostVector<Scalar> initial{{Scalar{1.0}, Scalar{1.0}, Scalar{1.0}}};
+  DenseHostVector<Scalar> initial{{Scalar{1}, Scalar{1}, Scalar{1}}};
 
   uni20::krylov::SymmetricEigenParams<Scalar> params;
   params.eigenvalue_count = 1;
@@ -366,13 +361,13 @@ TYPED_TEST(KrylovMatrixFreeInterfaceRealTypedTest, GeneralizedMetricFallbackAppl
 
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.eigenvalues.size(), 1);
-  EXPECT_NEAR(static_cast<double>(result.eigenvalues[0]), 5.0, scalar_tolerance<Scalar>());
+  expect_error_at_most(result.eigenvalues[0], R{5}, R{64} * C::epsilon());
   EXPECT_GT(b_ops.matvec_count(), 0);
 }
 
-class NestedSolveMatvecOps {
+template <class R> class NestedSolveMatvecOps {
   public:
-    NestedSolveMatvecOps(std::size_t dimension, std::vector<double> matrix)
+    NestedSolveMatvecOps(std::size_t dimension, std::vector<R> matrix)
         : dimension_(dimension), matrix_(std::move(matrix))
     {
       if (matrix_.size() != dimension_ * dimension_)
@@ -383,7 +378,7 @@ class NestedSolveMatvecOps {
 
     [[nodiscard]] std::size_t problem_dimension() const noexcept { return dimension_; }
 
-    [[nodiscard]] std::size_t vector_dimension(uni20::krylov::DenseHostVector<double> const& x) const noexcept
+    [[nodiscard]] std::size_t vector_dimension(uni20::krylov::DenseHostVector<R> const& x) const noexcept
     {
       return x.values.size();
     }
@@ -391,18 +386,18 @@ class NestedSolveMatvecOps {
     [[nodiscard]] int matvec_count() const noexcept { return matvec_count_; }
     [[nodiscard]] bool nested_solve_ran() const noexcept { return nested_solve_ran_; }
 
-    [[nodiscard]] uni20::krylov::DenseHostVector<double> allocate_like(uni20::krylov::DenseHostVector<double> const& x)
+    [[nodiscard]] uni20::krylov::DenseHostVector<R> allocate_like(uni20::krylov::DenseHostVector<R> const& x)
     {
-      return uni20::krylov::DenseHostVector<double>{std::vector<double>(x.values.size())};
+      return uni20::krylov::DenseHostVector<R>{std::vector<R>(x.values.size())};
     }
 
-    void copy(uni20::krylov::DenseHostVector<double>& dst, uni20::krylov::DenseHostVector<double> const& src)
+    void copy(uni20::krylov::DenseHostVector<R>& dst, uni20::krylov::DenseHostVector<R> const& src)
     {
       require_same_size(dst, src);
       dst.values = src.values;
     }
 
-    void axpy(uni20::krylov::DenseHostVector<double>& y, double alpha, uni20::krylov::DenseHostVector<double> const& x)
+    void axpy(uni20::krylov::DenseHostVector<R>& y, R alpha, uni20::krylov::DenseHostVector<R> const& x)
     {
       require_same_size(y, x);
       for (std::size_t i = 0; i < y.values.size(); ++i)
@@ -411,27 +406,27 @@ class NestedSolveMatvecOps {
       }
     }
 
-    void scal(uni20::krylov::DenseHostVector<double>& x, double alpha)
+    void scal(uni20::krylov::DenseHostVector<R>& x, R alpha)
     {
-      for (double& value : x.values)
+      for (R& value : x.values)
       {
         value *= alpha;
       }
     }
 
-    void set_zero(uni20::krylov::DenseHostVector<double>& x)
+    void set_zero(uni20::krylov::DenseHostVector<R>& x)
     {
-      for (double& value : x.values)
+      for (R& value : x.values)
       {
-        value = 0.0;
+        value = R{0};
       }
     }
 
-    [[nodiscard]] double inner_product(uni20::krylov::DenseHostVector<double> const& x,
-                                       uni20::krylov::DenseHostVector<double> const& y)
+    [[nodiscard]] R inner_product(uni20::krylov::DenseHostVector<R> const& x,
+                                  uni20::krylov::DenseHostVector<R> const& y)
     {
       require_same_size(x, y);
-      double result = 0.0;
+      R result = R{0};
       for (std::size_t i = 0; i < x.values.size(); ++i)
       {
         result += x.values[i] * y.values[i];
@@ -439,32 +434,32 @@ class NestedSolveMatvecOps {
       return result;
     }
 
-    void matvec(uni20::krylov::DenseHostVector<double>& y, uni20::krylov::DenseHostVector<double> const& x)
+    void matvec(uni20::krylov::DenseHostVector<R>& y, uni20::krylov::DenseHostVector<R> const& x)
     {
       if (!nested_solve_ran_)
       {
         nested_solve_ran_ = true;
-        uni20::krylov::DenseHostVectorOps<double> inner_ops(3, {
-                                                                   2.0,
-                                                                   0.0,
-                                                                   0.0,
-                                                                   0.0,
-                                                                   3.0,
-                                                                   0.0,
-                                                                   0.0,
-                                                                   0.0,
-                                                                   5.0,
-                                                               });
-        uni20::krylov::DenseHostVector<double> inner_initial{{1.0, 1.0, 1.0}};
-        uni20::krylov::SymmetricEigenParams<double> inner_params;
+        uni20::krylov::DenseHostVectorOps<R> inner_ops(3, {
+                                                              R{2},
+                                                              R{0},
+                                                              R{0},
+                                                              R{0},
+                                                              R{3},
+                                                              R{0},
+                                                              R{0},
+                                                              R{0},
+                                                              R{5},
+                                                          });
+        uni20::krylov::DenseHostVector<R> inner_initial{{R{1}, R{1}, R{1}}};
+        uni20::krylov::SymmetricEigenParams<R> inner_params;
         inner_params.eigenvalue_count = 1;
         inner_params.krylov_dimension = 3;
         inner_params.spectrum = uni20::krylov::SpectrumPart::LargestAlgebraic;
         inner_params.compute_eigenvectors = false;
 
-        auto inner_result = uni20::krylov::symmetric_lanczos_standard<double>(inner_ops, inner_initial, inner_params);
+        auto inner_result = uni20::krylov::symmetric_lanczos_standard<R>(inner_ops, inner_initial, inner_params);
         if (inner_result.status != 0 || inner_result.eigenvalues.empty() ||
-            std::abs(inner_result.eigenvalues[0] - 5.0) > 1.0e-12)
+            uni20::math::abs(inner_result.eigenvalues[0] - R{5}) > R{64} * uni20::numeric_limits<R>::epsilon())
         {
           throw std::runtime_error("nested native Krylov solve failed");
         }
@@ -478,7 +473,7 @@ class NestedSolveMatvecOps {
       ++matvec_count_;
       for (std::size_t row = 0; row < dimension_; ++row)
       {
-        double value = 0.0;
+        R value = R{0};
         for (std::size_t col = 0; col < dimension_; ++col)
         {
           value += matrix_[row * dimension_ + col] * x.values[col];
@@ -488,8 +483,8 @@ class NestedSolveMatvecOps {
     }
 
   private:
-    static void require_same_size(uni20::krylov::DenseHostVector<double> const& lhs,
-                                  uni20::krylov::DenseHostVector<double> const& rhs)
+    static void require_same_size(uni20::krylov::DenseHostVector<R> const& lhs,
+                                  uni20::krylov::DenseHostVector<R> const& rhs)
     {
       if (lhs.values.size() != rhs.values.size())
       {
@@ -498,51 +493,54 @@ class NestedSolveMatvecOps {
     }
 
     std::size_t dimension_ = 0;
-    std::vector<double> matrix_;
+    std::vector<R> matrix_;
     int matvec_count_ = 0;
     bool nested_solve_ran_ = false;
 };
 
-static_assert(
-    uni20::krylov::KrylovMatrixFreeOperator<NestedSolveMatvecOps, uni20::krylov::DenseHostVector<double>, double>);
+static_assert(uni20::krylov::KrylovMatrixFreeOperator<NestedSolveMatvecOps<double>,
+                                                      uni20::krylov::DenseHostVector<double>, double>);
 
-TEST(KrylovMatrixFreeInterface, NativeSolveCanBeReenteredFromMatvecCallback)
+UNI20_PRECISION_TEST_FOR(KrylovMatrixFreeInterface, NativeSolveCanBeReenteredFromMatvecCallback,
+                         KrylovCases::ProjectedReal)
 {
+  using C = TypeParam;
+  using R = typename C::real_type;
   using uni20::krylov::DenseHostVector;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  NestedSolveMatvecOps ops(4, {
-                                  1.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  2.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  4.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  0.0,
-                                  8.0,
-                              });
-  DenseHostVector<double> initial{{1.0, 1.0, 1.0, 1.0}};
+  NestedSolveMatvecOps<R> ops(4, {
+                                     R{1},
+                                     R{0},
+                                     R{0},
+                                     R{0},
+                                     R{0},
+                                     R{2},
+                                     R{0},
+                                     R{0},
+                                     R{0},
+                                     R{0},
+                                     R{4},
+                                     R{0},
+                                     R{0},
+                                     R{0},
+                                     R{0},
+                                     R{8},
+                                 });
+  DenseHostVector<R> initial{{R{1}, R{1}, R{1}, R{1}}};
 
-  SymmetricEigenParams<double> params;
+  SymmetricEigenParams<R> params;
   params.eigenvalue_count = 1;
   params.krylov_dimension = 4;
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<double>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
 
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.eigenvalues.size(), 1);
-  EXPECT_NEAR(result.eigenvalues[0], 8.0, 1.0e-12);
+  expect_error_at_most(result.eigenvalues[0], R{8}, R{64} * C::epsilon());
   EXPECT_TRUE(ops.nested_solve_ran());
   EXPECT_EQ(ops.matvec_count(), 4);
 }

@@ -46,4 +46,11 @@ concept AsyncOperationScalar = async::TaskAwaitable<detail::async_operation_scal
                                  requires OperationScalar<decltype(awaiter.await_resume()), Scalar>;
                                };
 
+/// \brief Immediate or awaited coefficient of a precision-aware product.
+template <class Value, class Scalar>
+concept AsyncProductScalar = async::TaskAwaitable<detail::async_operation_scalar_awaiter_t<Value>> &&
+                             requires(detail::async_operation_scalar_awaiter_t<Value>& awaiter) {
+                               requires ProductScalar<decltype(awaiter.await_resume()), Scalar>;
+                             };
+
 } // namespace uni20::linalg

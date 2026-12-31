@@ -105,6 +105,8 @@ enum class PrecisionProbe
   DecompositionSpectrum,
   DecompositionAccuracyImprovesWithPrecision,
   ProjectedTridiagonalResolvesGap,
+  ScaledEigenpairs,
+  ProjectedScaleAtBreakdown,
   LanczosResolvesGapAndResidual,
   ArnoldiResolvesGap,
   ExponentialActionRetainsIncrement,
@@ -219,6 +221,8 @@ inline constexpr std::array precision_probes{
     ProbeDescription{"NumericalLinalg", "DecompositionSpectrum", "lapack"},
     ProbeDescription{"NumericalLinalg", "DecompositionAccuracyImprovesWithPrecision", "lapack"},
     ProbeDescription{"NumericalKrylov", "ProjectedTridiagonalResolvesGap", "projected_lapack"},
+    ProbeDescription{"NumericalKrylov", "ScaledEigenpairs", "native_krylov_projected_lapack"},
+    ProbeDescription{"NumericalKrylov", "ProjectedScaleAtBreakdown", "native_krylov_projected_lapack"},
     ProbeDescription{"NumericalKrylov", "LanczosResolvesGapAndResidual", "native_krylov_projected_lapack"},
     ProbeDescription{"NumericalKrylov", "ArnoldiResolvesGap", "native_krylov_projected_lapack"},
     ProbeDescription{"NumericalKrylov", "ExponentialActionRetainsIncrement", "native_krylov_projected_lapack"},
@@ -445,6 +449,8 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
       case ProjectedTridiagonalResolvesGap:
         if constexpr (C::is_complex) return {"not_applicable", "Hermitian tridiagonal projection is real"};
         [[fallthrough]];
+      case ScaledEigenpairs:
+      case ProjectedScaleAtBreakdown:
       case LanczosResolvesGapAndResidual:
       case ArnoldiResolvesGap:
       case ExponentialActionRetainsIncrement:
@@ -468,16 +474,20 @@ template <class... Cases, class Action> void for_each_precision_case(testing::Ty
   (action.template operator()<Cases>(), ...);
 }
 
-template <PrecisionProbe Probe, template <class> class Test> bool register_precision_probe(char const* file, int line)
+template <auto Probe, template <class> class Test>
+bool register_precision_probe(char const* group, char const* name, char const* file, int line, char const* domain)
 {
+  // The central probes have an independent inventory in precision_probes.
+  // Algorithm suites declare their inventory at each test definition.
+  if constexpr (!std::same_as<decltype(Probe), PrecisionProbe>) declare_precision_probe(Probe, group, name, domain);
+
   for_each_precision_case(PrecisionCases{}, [&]<class C>() {
     if constexpr (probe_coverage<C>(Probe).state == "ready")
     {
-      constexpr auto description = precision_probes[static_cast<std::size_t>(Probe)];
-      auto suite = std::string(description.suite) + "/" + C::name();
+      auto suite = std::string(group) + "/" + C::name();
       // All probes in a scalar's suite share this fixture type. Google Test
       // owns the returned instance, just as it does for TEST/TYPED_TEST.
-      testing::RegisterTest(suite.c_str(), description.name, nullptr, nullptr, file, line,
+      testing::RegisterTest(suite.c_str(), name, nullptr, nullptr, file, line,
                             []() -> PrecisionTest<C>* { return new Test<C>; });
     }
   });
@@ -489,10 +499,15 @@ template <PrecisionProbe Probe, template <class> class Test> bool register_preci
 #define UNI20_PRECISION_TEST(SUITE, NAME)                                                                              \
   static_assert(std::string_view(precision_probes[static_cast<std::size_t>(PrecisionProbe::NAME)].suite) == #SUITE &&  \
                 std::string_view(precision_probes[static_cast<std::size_t>(PrecisionProbe::NAME)].name) == #NAME);     \
-  template <class TypeParam> class SUITE##_##NAME : public PrecisionTest<TypeParam> {                                  \
+  UNI20_PRECISION_TEST_FOR(SUITE, NAME, ::uni20::test::PrecisionProbe::NAME)
+
+// Algorithm suites can share one declared domain across many regression
+// tests while using the same contexts and registration as individual probes.
+#define UNI20_PRECISION_TEST_FOR(SUITE, NAME, DOMAIN)                                                                  \
+  template <class TypeParam> class SUITE##_##NAME : public ::uni20::test::PrecisionTest<TypeParam> {                   \
       void TestBody() override;                                                                                        \
   };                                                                                                                   \
   [[maybe_unused]] static bool const SUITE##_##NAME##_registered =                                                     \
-      register_precision_probe<PrecisionProbe::NAME, SUITE##_##NAME>(__FILE__, __LINE__);                              \
+      ::uni20::test::register_precision_probe<DOMAIN, SUITE##_##NAME>(#SUITE, #NAME, __FILE__, __LINE__, #DOMAIN);     \
   template <class TypeParam> void SUITE##_##NAME<TypeParam>::TestBody()
 } // namespace uni20::test

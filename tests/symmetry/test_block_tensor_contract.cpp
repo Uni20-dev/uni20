@@ -5,7 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <concepts>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -58,6 +60,93 @@ TEST(BlockTensorContractionDeathTest, MissingWorkItemKeyHasNoStoredBinding)
   EXPECT_DEATH(uni20::detail::stored_key_ordinal(keys, Key{{3}}), "no stored block binding");
 }
 #endif
+
+TEST(BlockTensorContractionTest, WorklistMatchesAllPairsInOrder)
+{
+  auto check = []<std::size_t Count, class Left, class Right>(Left const& left, Right const& right) {
+    using Traits = uni20::detail::PairwiseContractionTraits<Left, Right, Count>;
+    auto work = uni20::detail::make_pairwise_contraction_worklist<Traits>(left, right);
+    std::size_t next = 0;
+    for (auto const& a : left.stored_keys())
+      for (auto const& b : right.stored_keys())
+      {
+        bool match = true;
+        for (std::size_t i = 0; i < Traits::contracted_key_count; ++i)
+          if (a.coordinate(a.size() - Traits::contracted_key_count + i) != b.coordinate(i)) match = false;
+        if (!match) continue;
+        ASSERT_LT(next, work.size());
+        EXPECT_EQ(work[next].left_key, a);
+        EXPECT_EQ(work[next].right_key, b);
+        EXPECT_EQ(work[next].result_key, uni20::detail::make_pairwise_result_key<Traits>(a, b));
+        ++next;
+      }
+    ASSERT_EQ(next, work.size());
+
+    auto const keys = uni20::detail::group_pairwise_contraction_worklist(work);
+    std::size_t groups = 0;
+    for (std::size_t i = 0; i < work.size(); ++i)
+    {
+      auto const& item = work[i];
+      ASSERT_LT(item.left_ordinal, left.stored_block_count());
+      ASSERT_LT(item.right_ordinal, right.stored_block_count());
+      EXPECT_EQ(left.stored_keys()[item.left_ordinal], item.left_key);
+      EXPECT_EQ(right.stored_keys()[item.right_ordinal], item.right_key);
+      bool const first = i == 0 || item.result_key != work[i - 1].result_key;
+      EXPECT_EQ(item.initializes_result, first);
+      if (first)
+      {
+        if (i != 0)
+        {
+          EXPECT_LT(work[i - 1].result_key, item.result_key);
+        }
+        ASSERT_LT(groups, keys.size());
+        EXPECT_EQ(keys[groups++], item.result_key);
+      }
+      else
+      {
+        auto const& prev = work[i - 1];
+        EXPECT_LT(std::pair(prev.left_ordinal, prev.right_ordinal), std::pair(item.left_ordinal, item.right_ordinal));
+      }
+      EXPECT_EQ(item.result_ordinal, groups - 1);
+    }
+    EXPECT_EQ(groups, keys.size());
+  };
+
+  Symmetry const sym{"N:U(1)"};
+  auto const q = QNum::identity(sym);
+  IrregularSpace const leg(sym, {{q, 1}, {make_qnum(sym, {{"N", 1}}), 2}, {q, 3}, {q, 2}});
+  using Storage = PackedSparseBlockStorage<>;
+  using Tensor =
+      BlockTensor<double, Codomain<IrregularSpace, IrregularSpace>, Domain<IrregularSpace, IrregularSpace>, Storage>;
+  Tensor const empty(sym, Codomain{leg, leg}, Domain{leg, leg}, {});
+  Tensor const single(sym, empty.codomain(), empty.domain(), {BlockKey<4>{{0, 0, 0, 0}}});
+  Tensor const other(sym, empty.codomain(), empty.domain(), {BlockKey<4>{{0, 2, 0, 0}}});
+  check.operator()<2>(single, single);
+  check.operator()<2>(single, other);
+  check.operator()<2>(empty, single);
+  check.operator()<2>(single, empty);
+
+  auto keys = empty.legal_block_keys();
+  std::mt19937 generator(455);
+  auto sample = [&](std::size_t n) {
+    std::ranges::shuffle(keys, generator);
+    return Tensor(sym, empty.codomain(), empty.domain(), std::vector(keys.begin(), keys.begin() + n));
+  };
+  for (auto n : {1u, 7u, 32u, 64u})
+  {
+    auto const a = sample(n);
+    auto const b = sample(n + 3);
+    check.operator()<1>(a, b);
+    check.operator()<2>(a, permute<1, 0, 2, 3>(b));
+  }
+
+  // A fixed charge consumes a leg but no key coordinate. Every pair matches.
+  QNumSpace const fixed(q);
+  using Map = BlockTensor<double, Codomain<QNumSpace, IrregularSpace>, Domain<IrregularSpace, QNumSpace>,
+                          PackedCompleteBlockStorage<>>;
+  Map const m(sym, Codomain{fixed, leg}, Domain{leg, fixed});
+  check.operator()<1>(m, m);
+}
 
 template <class LeftStorage, class RightStorage> struct ContractionStoragePair
 {
@@ -558,6 +647,35 @@ TEST(BlockTensorContractionTest, OverwritesFixedOutputAndPreflightsItsSparseStru
   EXPECT_DOUBLE_EQ((incomplete.block(key1)[0, 0]), 23.0);
   EXPECT_THROW((contract<1, 0>(left, left, right)), std::invalid_argument);
   EXPECT_DOUBLE_EQ((left.block(key0)[0, 0]), 2.0);
+}
+
+TEST(BlockTensorContractionTest, PreservesAccumulationOrderAcrossGapsInStoredOutput)
+{
+  Symmetry const sym{"N:U(1)"};
+  auto const q = QNum::identity(sym);
+  IrregularSpace const leg(sym, {{q, 1}, {q, 1}, {q, 1}});
+  using Matrix = BlockTensor<double, Codomain<IrregularSpace>, Domain<IrregularSpace>, PackedSparseBlockStorage<>>;
+  using Key = Matrix::key_type;
+  Matrix left(sym, Codomain{leg}, Domain{leg}, {Key{{1, 0}}, Key{{1, 1}}, Key{{1, 2}}});
+  Matrix right(sym, Codomain{leg}, Domain{leg},
+               {Key{{0, 0}}, Key{{0, 2}}, Key{{1, 0}}, Key{{1, 2}}, Key{{2, 0}}, Key{{2, 2}}});
+  left.block(Key{{1, 0}})[0, 0] = 0x1p54;
+  left.block(Key{{1, 1}})[0, 0] = -0x1p54;
+  left.block(Key{{1, 2}})[0, 0] = 1;
+  for (auto const& key : right.stored_keys())
+    right.block(key)[0, 0] = key.coordinate(1) == 0 ? 1 : 2;
+
+  Matrix output(sym, Codomain{leg}, Domain{leg}, left.legal_block_keys());
+  for (auto const& key : output.stored_keys())
+    output.block(key)[0, 0] = 17;
+  contract_adjacent<1>(output, left, right);
+  auto const complete = contract_adjacent<1, PackedCompleteBlockStorage<>>(left, right);
+  for (auto const& key : output.stored_keys())
+  {
+    auto const expected = key == Key{{1, 0}} ? 1.0 : key == Key{{1, 2}} ? 2.0 : 0.0;
+    EXPECT_EQ((output.block(key)[0, 0]), expected);
+    EXPECT_EQ((complete.block(key)[0, 0]), expected);
+  }
 }
 
 TEST(BlockTensorContractionTest, AsyncStorageSchedulesOneMatrixProductPerDenseBlock)

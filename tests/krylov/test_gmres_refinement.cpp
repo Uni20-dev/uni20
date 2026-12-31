@@ -1,3 +1,4 @@
+#include "krylov_precision.hpp"
 #include <uni20/krylov/dense_host_vector.hpp>
 #include <uni20/krylov/gmres_refinement.hpp>
 
@@ -21,15 +22,18 @@ static_assert(!CanBindDenseSpace<std::vector<double>>);
 static_assert(CanBindDenseSpace<std::span<double const>>);
 static_assert(CanBindDenseSpace<std::span<double, 2>>);
 
-TEST(GmresRefinement, RetainsTemporaryPrototypeViewsAndAllocatesOwningVectors)
+UNI20_PRECISION_TEST_FOR(GmresRefinement, RetainsTemporaryPrototypeViewsAndAllocatesOwningVectors, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 4});
-  V x{{0, 0}}, b{{1, 1}};
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(4)});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(1)}};
   auto space = [&] {
-    auto view = std::span<double const>(x.values);
-    return krylov_space<double>(ops, view);
+    auto view = std::span<S const>(x.values);
+    return krylov_space<S>(ops, view, C::precision());
   }();
-  static_assert(std::same_as<typename decltype(space)::prototype_type, std::span<double const>>);
+  static_assert(std::same_as<typename decltype(space)::prototype_type, std::span<S const>>);
   static_assert(std::same_as<typename decltype(space)::vector_type, V>);
   EXPECT_EQ(space.prototype.data(), x.values.data());
   EXPECT_EQ(ops.allocation_count(), 0);
@@ -38,124 +42,158 @@ TEST(GmresRefinement, RetainsTemporaryPrototypeViewsAndAllocatesOwningVectors)
   EXPECT_NE(scratch.values.data(), x.values.data());
   IdentityPreconditioner preconditioner{ops};
   DenseHostVectorTransfer transfer;
-  GmresRefinementContext context{space, krylov_space<double>(ops, std::span<double const>(x.values)),
-                                 krylov_space<double>(ops, std::as_const(b)), ops, ops, preconditioner, transfer};
-  auto info = gmres_refine_with_info(context, x, b);
+  GmresRefinementContext context{space,
+                                 krylov_space<S>(ops, std::span<S const>(x.values), C::precision()),
+                                 krylov_space<S>(ops, std::as_const(b), C::precision()),
+                                 ops,
+                                 ops,
+                                 preconditioner,
+                                 transfer};
+  auto info = gmres_refine_with_info(context, x, b, {.max_corrections = 20});
   ASSERT_TRUE(info.succeeded());
-  EXPECT_DOUBLE_EQ(x.values[0], 0.5);
-  EXPECT_DOUBLE_EQ(x.values[1], 0.25);
+  expect_error_at_most(x.values[0], C::scalar(C::real(1) / C::real(2), C::real(0)), C::real(8) * C::epsilon());
+  expect_error_at_most(x.values[1], C::scalar(C::real(1) / C::real(4), C::real(0)), C::real(8) * C::epsilon());
 }
 
-TEST(GmresRefinement, FloatCorrectionsRecoverDoubleAccuracy)
+UNI20_PRECISION_TEST_FOR(GmresRefinement, FloatCorrectionsRecoverWorkingAccuracy, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {3, 1, 1, 2});
-  DenseHostVectorOps<float> inner_ops(2, {3, 1, 1, 2});
-  V x{{0, 0}}, b{{1, 0}};
-  IV inner{{0, 0}};
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using F = typename uni20::test::TestScalar<float, C::is_complex>::type;
+  using IV = DenseHostVector<F>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(3), C::scalar(1), C::scalar(1), C::scalar(2)});
+  DenseHostVectorOps<F> inner_ops(2, {F{3}, F{1}, F{1}, F{2}});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(0)}};
+  IV inner{{F{}, F{}}};
   IdentityPreconditioner preconditioner{inner_ops};
   DenseHostVectorTransfer transfer;
-  GmresRefinementContext context{.working = krylov_space<double>(ops, x),
-                                 .inner = krylov_space<float>(inner_ops, inner),
-                                 .residual = krylov_space<double>(ops, b),
+  GmresRefinementContext context{.working = krylov_space<S>(ops, x, C::precision()),
+                                 .inner = krylov_space<F>(inner_ops, inner),
+                                 .residual = krylov_space<S>(ops, b, C::precision()),
                                  .inner_operator = inner_ops,
                                  .residual_operator = ops,
                                  .preconditioner = preconditioner,
                                  .transfer = transfer};
-  auto info = gmres_refine_with_info(context, x, b);
+  auto info = gmres_refine_with_info(context, x, b, {.max_corrections = 20});
   ASSERT_TRUE(info.succeeded());
-  EXPECT_GT(info.corrections, 1);
-  EXPECT_NEAR(x.values[0], 0.4, 1e-16);
-  EXPECT_NEAR(x.values[1], -0.2, 1e-16);
-  EXPECT_LE(info.residual->norm, numeric_limits<double>::epsilon());
+  if constexpr (C::digits() > 24)
+  {
+    EXPECT_GT(info.corrections, 1);
+  }
+  expect_error_at_most(x.values[0], C::scalar(C::real(2) / C::real(5), C::real(0)), C::real(8) * C::epsilon());
+  expect_error_at_most(x.values[1], C::scalar(C::real(-1) / C::real(5), C::real(0)), C::real(8) * C::epsilon());
+  EXPECT_LE(info.residual->norm, C::epsilon());
 }
 
-TEST(GmresRefinement, NormalizesBeforeNarrowingTinyResidual)
+UNI20_PRECISION_TEST_FOR(GmresRefinement, NormalizesBeforeNarrowingTinyResidual, KrylovCases::Refined)
 {
-  DenseHostVectorOps<double> ops(2, {1, 0, 0, 1});
-  DenseHostVectorOps<float> inner_ops(2, {1, 0, 0, 1});
-  V x{{0, 0}}, b{{1e-300, 2e-300}};
-  IV inner{{0, 0}};
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using F = typename uni20::test::TestScalar<float, C::is_complex>::type;
+  using IV = DenseHostVector<F>;
+  auto const tiny = C::power_of_two(-200);
+  DenseHostVectorOps<S> ops(2, {C::scalar(1), C::scalar(0), C::scalar(0), C::scalar(1)});
+  DenseHostVectorOps<F> inner_ops(2, {F{1}, F{0}, F{0}, F{1}});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(tiny, C::real(0)), C::scalar(tiny * C::real(2), C::real(0))}};
+  IV inner{{F{}, F{}}};
   IdentityPreconditioner preconditioner{inner_ops};
   DenseHostVectorTransfer transfer;
-  GmresRefinementContext context{.working = krylov_space<double>(ops, x),
-                                 .inner = krylov_space<float>(inner_ops, inner),
-                                 .residual = krylov_space<double>(ops, b),
+  GmresRefinementContext context{.working = krylov_space<S>(ops, x, C::precision()),
+                                 .inner = krylov_space<F>(inner_ops, inner),
+                                 .residual = krylov_space<S>(ops, b, C::precision()),
                                  .inner_operator = inner_ops,
                                  .residual_operator = ops,
                                  .preconditioner = preconditioner,
                                  .transfer = transfer};
-  auto info = gmres_refine_with_info(context, x, b);
+  auto info = gmres_refine_with_info(context, x, b, {.max_corrections = 20});
   ASSERT_TRUE(info.succeeded());
-  EXPECT_DOUBLE_EQ(x.values[0], b.values[0]);
-  EXPECT_DOUBLE_EQ(x.values[1], b.values[1]);
+  for (std::size_t i = 0; i < b.values.size(); ++i)
+    expect_error_at_most(x.values[i], b.values[i], C::real(8) * C::epsilon() * math::abs(b.values[i]));
   EXPECT_GT(info.corrections, 0);
 }
 
-TEST(GmresRefinement, InitialGuessAndInnerFailureAreDistinct)
+UNI20_PRECISION_TEST_FOR(GmresRefinement, InitialGuessAndInnerFailureAreDistinct, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 4});
-  DenseHostVectorOps<float> inner_ops(2, {2, 0, 0, 4});
-  V x{{0.5, 0.25}}, b{{1, 1}};
-  IV inner{{0, 0}};
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using F = typename uni20::test::TestScalar<float, C::is_complex>::type;
+  using IV = DenseHostVector<F>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(4)});
+  DenseHostVectorOps<F> inner_ops(2, {F{2}, F{0}, F{0}, F{4}});
+  V x{{C::scalar(C::real(1) / C::real(2), C::real(0)), C::scalar(C::real(1) / C::real(4), C::real(0))}},
+      b{{C::scalar(1), C::scalar(1)}};
+  IV inner{{F{}, F{}}};
   IdentityPreconditioner preconditioner{inner_ops};
   DenseHostVectorTransfer transfer;
-  GmresRefinementContext context{.working = krylov_space<double>(ops, x),
-                                 .inner = krylov_space<float>(inner_ops, inner),
-                                 .residual = krylov_space<double>(ops, b),
+  GmresRefinementContext context{.working = krylov_space<S>(ops, x, C::precision()),
+                                 .inner = krylov_space<F>(inner_ops, inner),
+                                 .residual = krylov_space<S>(ops, b, C::precision()),
                                  .inner_operator = inner_ops,
                                  .residual_operator = ops,
                                  .preconditioner = preconditioner,
                                  .transfer = transfer};
-  auto info = gmres_refine_with_info(context, x, b);
+  auto info = gmres_refine_with_info(context, x, b, {.max_corrections = 20});
   EXPECT_TRUE(info.succeeded());
   EXPECT_EQ(info.corrections, 0);
   EXPECT_FALSE(info.last_inner);
-  x.values = {0.4, 0.25};
+  x.values = {C::scalar(C::real(2) / C::real(5), C::real(0)), C::scalar(C::real(1) / C::real(4), C::real(0))};
   info = gmres_refine_with_info(context, x, b, {.inner = {.max_iterations = 0}});
   EXPECT_EQ(info.status, GmresRefinementStatus::inner_failed);
   ASSERT_TRUE(info.last_inner);
   EXPECT_EQ(info.last_inner->status, GmresStatus::iteration_limit);
-  EXPECT_EQ(x.values, (std::vector<double>{0.4, 0.25}));
-  EXPECT_NEAR(info.residual->norm, 0.2, 1e-15);
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(C::real(2) / C::real(5), C::real(0)),
+                                          C::scalar(C::real(1) / C::real(4), C::real(0))}));
+  expect_error_at_most(info.residual->norm, C::real(1) / C::real(5), C::real(8) * C::epsilon());
 }
 
-TEST(GmresRefinement, ResidualFailureDoesNotPublishCandidate)
+UNI20_PRECISION_TEST_FOR(GmresRefinement, ResidualFailureDoesNotPublishCandidate, KrylovCases::All)
 {
-  DenseHostVectorOps<double> ops(2, {2, 0, 0, 4});
-  DenseHostVectorOps<float> inner_ops(2, {2, 0, 0, 4});
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using F = typename uni20::test::TestScalar<float, C::is_complex>::type;
+  using IV = DenseHostVector<F>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(2), C::scalar(0), C::scalar(0), C::scalar(4)});
+  DenseHostVectorOps<F> inner_ops(2, {F{2}, F{0}, F{0}, F{4}});
   struct FailingOperator
   {
-      DenseHostVectorOps<double>& ops;
+      DenseHostVectorOps<S>& ops;
       int calls = 0;
       void matvec(V& out, V const& in)
       {
         if (++calls == 2)
-          out.values = {numeric_limits<double>::quiet_NaN(), 0};
+          out.values = {C::scalar(quiet_nan<C>(), C::real(0)), C::scalar(0)};
         else
           ops.matvec(out, in);
       }
   } residual_op{ops};
-  V x{{0.4, 0.25}}, b{{1, 1}};
-  IV inner{{0, 0}};
+  V x{{C::scalar(C::real(2) / C::real(5), C::real(0)), C::scalar(C::real(1) / C::real(4), C::real(0))}},
+      b{{C::scalar(1), C::scalar(1)}};
+  IV inner{{F{}, F{}}};
   IdentityPreconditioner preconditioner{inner_ops};
   DenseHostVectorTransfer transfer;
-  GmresRefinementContext context{.working = krylov_space<double>(ops, x),
-                                 .inner = krylov_space<float>(inner_ops, inner),
-                                 .residual = krylov_space<double>(ops, b),
+  GmresRefinementContext context{.working = krylov_space<S>(ops, x, C::precision()),
+                                 .inner = krylov_space<F>(inner_ops, inner),
+                                 .residual = krylov_space<S>(ops, b, C::precision()),
                                  .inner_operator = inner_ops,
                                  .residual_operator = residual_op,
                                  .preconditioner = preconditioner,
                                  .transfer = transfer};
-  auto info = gmres_refine_with_info(context, x, b,
-                                     {.operator_estimates = {.norm = GmresOperatorEstimate<double>{4},
-                                                             .inverse_norm = GmresOperatorEstimate<double>{0.5}}});
+  auto info = gmres_refine_with_info(
+      context, x, b,
+      {.operator_estimates = {.norm = GmresOperatorEstimate<typename C::real_type>{C::real(4)},
+                              .inverse_norm = GmresOperatorEstimate<typename C::real_type>{C::real(1) / C::real(2)}}});
   EXPECT_EQ(info.status, GmresRefinementStatus::nonfinite_result);
   ASSERT_TRUE(info.last_inner->succeeded());
-  EXPECT_EQ(x.values, (std::vector<double>{0.4, 0.25}));
-  EXPECT_NEAR(info.residual->norm, 0.2, 1e-15);
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(C::real(2) / C::real(5), C::real(0)),
+                                          C::scalar(C::real(1) / C::real(4), C::real(0))}));
+  expect_error_at_most(info.residual->norm, C::real(1) / C::real(5), C::real(8) * C::epsilon());
   ASSERT_TRUE(info.errors);
-  EXPECT_NEAR(*info.errors->absolute_solution_error, 0.1, 1e-15);
-  EXPECT_NEAR(info.residual->solution_norm, std::hypot(0.4, 0.25), 1e-15);
+  expect_error_at_most(*info.errors->absolute_solution_error, C::real(1) / C::real(10), C::real(8) * C::epsilon());
+  expect_error_at_most(info.residual->solution_norm, math::sqrt(C::real(89)) / C::real(20), C::real(8) * C::epsilon());
 }
 
 TEST(GmresRefinement, InvalidInnerOptionsFailBeforeAnAlreadySolvedGuess)
@@ -176,17 +214,22 @@ TEST(GmresRefinement, InvalidInnerOptionsFailBeforeAnAlreadySolvedGuess)
   EXPECT_EQ(x.values[0], 0.5);
 }
 
-TEST(GmresRefinement, OuterLimitRetainsItsOwnResidualAndLastIterate)
+UNI20_PRECISION_TEST_FOR(GmresRefinement, OuterLimitRetainsItsOwnResidualAndLastIterate, KrylovCases::Refined)
 {
-  DenseHostVectorOps<double> ops(2, {3, 1, 1, 2});
-  DenseHostVectorOps<float> inner_ops(2, {3, 1, 1, 2});
-  V x{{0, 0}}, b{{1, 0}};
-  IV inner{{0, 0}};
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  using F = typename uni20::test::TestScalar<float, C::is_complex>::type;
+  using IV = DenseHostVector<F>;
+  DenseHostVectorOps<S> ops(2, {C::scalar(3), C::scalar(1), C::scalar(1), C::scalar(2)});
+  DenseHostVectorOps<F> inner_ops(2, {F{3}, F{1}, F{1}, F{2}});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(1), C::scalar(0)}};
+  IV inner{{F{}, F{}}};
   IdentityPreconditioner preconditioner{inner_ops};
   DenseHostVectorTransfer transfer;
-  GmresRefinementContext context{.working = krylov_space<double>(ops, x),
-                                 .inner = krylov_space<float>(inner_ops, inner),
-                                 .residual = krylov_space<double>(ops, b),
+  GmresRefinementContext context{.working = krylov_space<S>(ops, x, C::precision()),
+                                 .inner = krylov_space<F>(inner_ops, inner),
+                                 .residual = krylov_space<S>(ops, b, C::precision()),
                                  .inner_operator = inner_ops,
                                  .residual_operator = ops,
                                  .preconditioner = preconditioner,
@@ -195,14 +238,16 @@ TEST(GmresRefinement, OuterLimitRetainsItsOwnResidualAndLastIterate)
   EXPECT_EQ(info.status, GmresRefinementStatus::iteration_limit);
   EXPECT_FALSE(info.last_inner);
   EXPECT_EQ(info.residual->norm, 1);
-  EXPECT_EQ(x.values, (std::vector<double>{0, 0}));
+  EXPECT_TRUE(x.values == (std::vector<S>{C::scalar(0), C::scalar(0)}));
   info = gmres_refine_with_info(context, x, b, {.max_corrections = 1});
   EXPECT_EQ(info.status, GmresRefinementStatus::iteration_limit);
   ASSERT_TRUE(info.last_inner);
   EXPECT_TRUE(info.last_inner->succeeded());
-  EXPECT_GT(info.residual->norm, numeric_limits<double>::epsilon());
-  EXPECT_LT(info.residual->norm, 1e-6);
-  EXPECT_NEAR(x.values[0], 0.4, 1e-7);
+  EXPECT_GT(info.residual->norm, C::epsilon());
+  // One correction only. Compare against the float inner precision.
+  auto const inner_epsilon = C::power_of_two(1 - numeric_limits<float>::digits());
+  EXPECT_LT(info.residual->norm, C::real(8) * inner_epsilon);
+  expect_error_at_most(x.values[0], C::scalar(C::real(2) / C::real(5), C::real(0)), C::real(2) * inner_epsilon);
 }
 
 #if UNI20_HAS_MPREAL

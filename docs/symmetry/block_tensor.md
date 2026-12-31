@@ -453,7 +453,10 @@ and shares the owner's numerical payload. When several contracted axes split
 across strides, [grouped host packing](../linalg/tensor_contraction.md#grouped-host-block-products)
 can share a packed block across products and scatter a completed output block
 once. The owning layout and the order of contributions to each block stay
-the same.
+the same. On CUDA, [packing by coupled charge](../linalg/tensor_contraction.md#cuda-block-products-by-coupled-charge)
+can combine many products into one GEMM per charge or, under a tight memory
+budget, per piece of a charge. The full coordinate tuples still distinguish
+all row, column and contracted slices.
 
 The planar operations that compute a new tensor follow the same rule.
 
@@ -565,8 +568,8 @@ cuBLAS reduction directly, so concurrent streams can affect the result.
 [CUDA provider replay settings](../architecture/reproducibility.md)
 
 The first per-block async lowering uses `AsyncSeparateSparseBlockStorage`. The
-planner still produces a symmetry-keyed logical worklist, then storage lowering
-binds each item to stable input and output ordinals. Rank-two dense blocks lower
+planner records the input ordinals alongside the logical keys and groups
+products stably by result key to assign output ordinals. Rank-two dense blocks lower
 through the existing async matrix-product dispatch. Distinct output blocks have
 independent timelines; repeated contributions to one output block use its
 ordered writer epochs. The operation returns an immediate `BlockTensor` whose

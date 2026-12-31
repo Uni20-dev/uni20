@@ -49,8 +49,8 @@ async::AsyncTask co_contract(BackendSelector const selector, async::WriteBuffer<
   auto const& lhs_value = std::get<1>(awaited);
   auto const& rhs_value = std::get<2>(awaited);
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
-  scalar_type const alpha_value = static_cast<scalar_type>(std::get<3>(awaited));
-  scalar_type const beta_value = static_cast<scalar_type>(std::get<4>(awaited));
+  auto const alpha_value = product_argument<scalar_type>(std::get<3>(awaited));
+  auto const beta_value = product_argument<scalar_type>(std::get<4>(awaited));
 
   auto const required_extents = contraction_output_extents(lhs_value, rhs_value, axes);
   uni20::require_output(output_value, required_extents);
@@ -97,8 +97,8 @@ template <KernelBackendSelector BackendSelector, uni20::AsyncTensorOutput Output
            uni20::MutableRankedTensorView<OutputTensor,
                                           ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> &&
            uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
-           AsyncOperationScalar<Beta, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
+           AsyncProductScalar<Beta, uni20::tensor_element_t<OutputTensor>>
 void contract(BackendSelector selector, async::Async<OutputTensor>& output, Alpha&& alpha,
               async::Async<LhsTensor> const& lhs, async::Async<RhsTensor> const& rhs,
               ContractionAxes<LhsRank, RhsRank, ContractedRank> axes, Beta&& beta,
@@ -115,8 +115,8 @@ template <uni20::AsyncTensorOutput OutputTensor, uni20::TensorView LhsTensor, un
            uni20::MutableRankedTensorView<OutputTensor,
                                           ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> &&
            uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank> &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
-           AsyncOperationScalar<Beta, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
+           AsyncProductScalar<Beta, uni20::tensor_element_t<OutputTensor>>
 void contract(async::Async<OutputTensor>& output, Alpha&& alpha, async::Async<LhsTensor> const& lhs,
               async::Async<RhsTensor> const& rhs, ContractionAxes<LhsRank, RhsRank, ContractedRank> axes, Beta&& beta,
               std::optional<Precision> requested = {})
@@ -136,8 +136,8 @@ template <KernelBackendSelector BackendSelector, uni20::AsyncTensorOutput Output
            (uni20::tensor_mdspec_t<OutputTensor>::rank() == uni20::tensor_mdspec_t<LhsTensor>::rank() +
                                                                 uni20::tensor_mdspec_t<RhsTensor>::rank() -
                                                                 2 * ContractedRank) &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
-           AsyncOperationScalar<Beta, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
+           AsyncProductScalar<Beta, uni20::tensor_element_t<OutputTensor>>
 void contract(BackendSelector selector, async::Async<OutputTensor>& output, Alpha&& alpha,
               async::Async<LhsTensor> const& lhs, async::Async<RhsTensor> const& rhs,
               std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes, Beta&& beta,
@@ -159,8 +159,8 @@ template <uni20::AsyncTensorOutput OutputTensor, uni20::TensorView LhsTensor, un
            (uni20::tensor_mdspec_t<OutputTensor>::rank() == uni20::tensor_mdspec_t<LhsTensor>::rank() +
                                                                 uni20::tensor_mdspec_t<RhsTensor>::rank() -
                                                                 2 * ContractedRank) &&
-           AsyncOperationScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
-           AsyncOperationScalar<Beta, uni20::tensor_element_t<OutputTensor>>
+           AsyncProductScalar<Alpha, uni20::tensor_element_t<OutputTensor>> &&
+           AsyncProductScalar<Beta, uni20::tensor_element_t<OutputTensor>>
 void contract(async::Async<OutputTensor>& output, Alpha&& alpha, async::Async<LhsTensor> const& lhs,
               async::Async<RhsTensor> const& rhs,
               std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes, Beta&& beta,

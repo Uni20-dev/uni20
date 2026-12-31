@@ -5,9 +5,11 @@
 #include <uni20/common/trace.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -17,6 +19,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -29,19 +32,51 @@ namespace
 
 std::atomic<Runtime*> active_runtime = nullptr;
 
+// The event handle and State address can both be recycled. Assign a one-shot
+// identity instead. Zero denotes an empty entry or an unknown producer.
+using Ticket = std::uint64_t;
+Ticket next_ticket() noexcept
+{
+  static std::atomic<Ticket> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Copies of one Stream can submit concurrently. Racing misses may enqueue
+// extra waits. Only publish a hit after successful submission to this stream.
+class RecentWaits {
+  public:
+    bool contains(Ticket id) const noexcept
+    {
+      for (auto const& entry : entries_)
+        if (entry.load(std::memory_order_acquire) == id) return true;
+      return false;
+    }
+
+    void remember(Ticket id) noexcept
+    {
+      auto const i = cursor_.fetch_add(1, std::memory_order_relaxed) % capacity;
+      entries_[i].store(id, std::memory_order_release);
+    }
+
+  private:
+    static constexpr std::size_t capacity = 4;
+    std::array<std::atomic<Ticket>, capacity> entries_{};
+    std::atomic<std::size_t> cursor_ = 0;
+};
+
 using detail::check_cleanup;
 
-std::size_t pool_retained_bytes(RuntimeConfig const& config)
+std::size_t configured_bytes(std::optional<std::size_t> setting, char const* name, std::size_t fallback)
 {
-  if (config.pool_retained_bytes) return *config.pool_retained_bytes;
-  char const* value = std::getenv("UNI20_CUDA_POOL_RETAINED_BYTES");
-  if (!value) return 256 * 1024 * 1024;
+  if (setting) return *setting;
+  char const* value = std::getenv(name);
+  if (!value) return fallback;
 
   auto const end = value + std::strlen(value);
   std::size_t bytes{};
   auto const [ptr, ec] = std::from_chars(value, end, bytes);
   if (ec != std::errc{} || ptr != end)
-    throw std::invalid_argument("UNI20_CUDA_POOL_RETAINED_BYTES must be a nonnegative decimal byte count");
+    throw std::invalid_argument(std::string(name) + " must be a nonnegative decimal byte count");
   return bytes;
 }
 
@@ -181,6 +216,9 @@ class Completion::State {
 
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] cudaEvent_t native_handle() const noexcept { return event_; }
+    Ticket ticket() const noexcept { return ticket_; }
+    Ticket producer() const noexcept { return producer_; }
+    void set_producer(Ticket id) noexcept { producer_ = id; }
 
     void record(cudaStream_t stream)
     {
@@ -216,6 +254,8 @@ class Completion::State {
     int device_;
     std::shared_ptr<detail::CompletionEventPool> pool_;
     cudaEvent_t event_;
+    Ticket const ticket_ = next_ticket();
+    Ticket producer_ = 0;
 };
 
 namespace detail
@@ -246,12 +286,14 @@ class AllocationReclaimer {
     {
       if (detail::fatal_error_latched(device_)) return;
       std::lock_guard lock(mutex_);
-      CleanupDeviceGuard guard(device_);
+      std::optional<CleanupDeviceGuard> guard;
       for (Completion const& completion : completions)
       {
-        if (!completion) continue;
+        if (!completion || waits_.contains(completion.state_->ticket())) continue;
+        if (!guard) guard.emplace(device_);
         check_cleanup(cudaStreamWaitEvent(stream_, completion.state_->native_handle()),
                       "cudaStreamWaitEvent allocation reclaimer", device_);
+        waits_.remember(completion.state_->ticket());
       }
     }
 
@@ -276,6 +318,7 @@ class AllocationReclaimer {
     int device_;
     cudaStream_t stream_ = nullptr;
     std::mutex mutex_;
+    RecentWaits waits_;
 };
 
 } // namespace detail
@@ -293,7 +336,8 @@ class StreamResource {
 
     StreamResource(StreamResource const&) = delete;
     StreamResource& operator=(StreamResource const&) = delete;
-    StreamResource(StreamResource&& other) noexcept : device_(other.device_), stream_(other.stream_)
+    StreamResource(StreamResource&& other) noexcept
+        : device_(other.device_), stream_(other.stream_), history_(std::move(other.history_))
     {
       other.device_ = -1;
       other.stream_ = nullptr;
@@ -306,6 +350,7 @@ class StreamResource {
         this->reset();
         device_ = other.device_;
         stream_ = other.stream_;
+        history_ = std::move(other.history_);
         other.device_ = -1;
         other.stream_ = nullptr;
       }
@@ -316,6 +361,8 @@ class StreamResource {
 
     [[nodiscard]] int device() const noexcept { return device_; }
     [[nodiscard]] cudaStream_t native_handle() const noexcept { return stream_; }
+    Ticket identity() const noexcept { return history_->identity; }
+    RecentWaits& waits() noexcept { return history_->waits; }
 
     void synchronize() const
     {
@@ -325,8 +372,15 @@ class StreamResource {
     }
 
   private:
+    // History follows the native stream across lease returns and moves.
+    struct History
+    {
+        Ticket identity = next_ticket();
+        RecentWaits waits;
+    };
     int device_ = -1;
     cudaStream_t stream_ = nullptr;
+    std::unique_ptr<History> history_ = std::make_unique<History>();
 
     void reset() noexcept
     {
@@ -779,20 +833,27 @@ void Stream::State::synchronize() const { pool_->stream(slot_).synchronize(); }
 
 PreparedCompletion Stream::State::prepare_completion() const
 {
-  return PreparedCompletion(pool_->device(), this->native_handle(), pool_->events());
+  auto const& selected = pool_->stream(slot_);
+  PreparedCompletion pending(pool_->device(), selected.native_handle(), pool_->events());
+  pending.state_->set_producer(selected.identity());
+  return pending;
 }
 
 void Stream::State::wait_on(Completion const& completion) const
 {
   CHECK(completion.state_ != nullptr);
-  StreamResource const& selected = pool_->stream(slot_);
+  auto& selected = pool_->stream(slot_);
+  auto const& token = *completion.state_;
+  if (token.producer() && token.producer() == selected.identity()) return;
+  if (selected.waits().contains(token.ticket())) return;
   ScopedDevice guard(selected.device());
-  check(cudaStreamWaitEvent(selected.native_handle(), completion.state_->native_handle()), "cudaStreamWaitEvent",
-        selected.device());
+  check(cudaStreamWaitEvent(selected.native_handle(), token.native_handle()), "cudaStreamWaitEvent", selected.device());
+  selected.waits().remember(token.ticket());
 }
 
 DeviceResources::DeviceResources(Config config)
     : device_(config.device), max_cutensornet_handles_(config.max_cutensornet_handles),
+      contraction_pack_bytes_(config.contraction_pack_bytes),
       completion_events_(
           std::make_shared<detail::CompletionEventPool>(config.device.ordinal(), config.max_idle_completion_events)),
       streams_(
@@ -879,7 +940,10 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
   if (config.max_cutensornet_handles_per_device == 0)
     throw std::invalid_argument("cuTensorNet handle limit must be positive");
 
-  auto const retained_bytes = pool_retained_bytes(config);
+  auto const retained_bytes =
+      configured_bytes(config.pool_retained_bytes, "UNI20_CUDA_POOL_RETAINED_BYTES", 256 * 1024 * 1024);
+  auto const pack_bytes = configured_bytes(config.contraction_pack_bytes, "UNI20_CUDA_CONTRACTION_PACK_BYTES",
+                                           detail::default_contraction_pack_bytes);
   std::vector<Device> devices;
   if (config.device_ordinals.empty())
   {
@@ -904,7 +968,8 @@ Runtime::Runtime(RuntimeConfig config, construction_key)
                                 .stream_count = config.streams_per_device,
                                 .stream_flags = config.stream_flags,
                                 .max_cutensornet_handles = config.max_cutensornet_handles_per_device,
-                                .max_idle_completion_events = config.max_idle_completion_events_per_device}));
+                                .max_idle_completion_events = config.max_idle_completion_events_per_device,
+                                .contraction_pack_bytes = pack_bytes}));
   }
 
   if (config.default_device)

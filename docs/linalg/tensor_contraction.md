@@ -67,10 +67,13 @@ precision, independently of input types. For runtime results without an override
 the precisions of the inputs select the operation precision, including that of
 the output when `beta != 0`.
 Exact tensors are neutral; different finite precisions require an explicit
-override. A fixed result type requires its native precision. Runtime inputs and
-coefficients are converted inside the selected provider. An owning output takes
-the operation precision before the provider writes: its values are discarded
-when `beta == 0` and converted when `beta != 0`, like any other input. A
+override. A fixed result type requires its native precision. With inferred
+finite runtime precision, `alpha` and `beta` must be exact or have at least
+that precision. A lower-precision coefficient throws `std::invalid_argument`
+before preparing the output. The provider converts accepted runtime inputs
+and coefficients. An owning output takes the operation precision before the
+provider writes. Its values are discarded when `beta == 0` and converted
+when `beta != 0`, like any other input. A
 structural output view cannot change the precision of its tensor, so it must
 already have the operation precision. This preparation is not undone if the
 call then fails; see [tensor precision](../tensor/mpreal.md#operations). Async
@@ -403,6 +406,47 @@ storage finishes the isolated packing batch before distributing independent
 groups over disjoint workspaces. A fixed configuration retains a deterministic
 reduction order. Accumulating inside BLAS can round differently from adding
 each temporary product in a separate pass.
+
+### CUDA block products by coupled charge
+
+A local BlockTensor worklist can use one ordinary cuBLAS GEMM per coupled
+charge. The planner visits the bound products in stable result order.
+It adds the charges on the contracted prefix of the right codomain, including
+fixed factors and duals. Within each charge it assigns rows, columns and
+inner slices by the **full** left-open, right-open and contracted coordinate
+tuples respectively. Repeated charges keep distinct slices. Coordinate-only
+factors select slices without adding a dense axis.
+
+The planner runs on each call, before acquiring an execution stream. It
+requires unique fusion, bosonic braiding, a contracted block coordinate,
+one CUDA resource set, forward strided blocks and one common cuBLAS scalar
+type. Raw CUDA views and conjugated inputs are supported. A user contraction
+selector takes precedence. Before any budget splits, combining products by
+charge must save at least 64 products relative to the bound worklist, and
+the sum of `M*N*K` over charges must be at most 1.25 times the corresponding
+sum over the original block products. A single block, a short list, strongly
+sparse inputs and dimensions outside the cuBLAS integer range retain
+ordinary dispatch.
+
+Charges are grouped in first-encounter order under the
+[CUDA matrix budget](../backends/cuda/runtime.md#block-contraction-packing).
+When a charge exceeds the budget, the planner cuts the longer of M and N
+at the block boundary nearest its midpoint, using the other axis if needed.
+It repeats until each piece fits. Each piece keeps the full K range, so
+one GEMM computes every contribution to each of its output blocks. A row
+cut repacks B for both pieces and a column cut repacks A. If even a single
+bound row and column slice cannot fit together with their inputs, all
+outputs of that charge use ordinary dispatch. Other charges keep their plans.
+
+Each group uses one [segmented copy](../backends/cuda/segmented_strided_elementwise.md#implemented-copy)
+to pack its inputs and a second copy to scatter only bound outputs through
+their actual layouts. Packing treats absent blocks as numerical zeros, so
+an infinity or NaN can propagate to other result blocks of the same charge
+through products that ordinary dispatch omits. The owner, allowed keys and
+placement stay unchanged. Matrix scratch is reused in stream order, with
+one completion for the packed work. A fixed configuration uses a fixed
+inner order. A single GEMM can round differently from accumulating separate
+products.
 
 ### Backend selection
 

@@ -278,10 +278,14 @@ jobs:
       - name: Test numerical precision matrix
         run: |
           build/tests/numerics/uni20_numerical_precision_tests --gtest_output=xml:build/precision.xml
+          build/tests/krylov/uni20_krylov_tests --gtest_output=xml:build/precision-krylov.xml
+          build/tests/krylov/uni20_krylov_block_tensor_tests --gtest_output=xml:build/precision-dmrg.xml
 
       - name: Report numerical precision coverage
         if: always()
-        run: python3 scripts/report-numerical-precision.py build/precision.xml --output build/precision.md
+        run: |
+          python3 scripts/report-numerical-precision.py build/precision.xml build/precision-krylov.xml \
+            build/precision-dmrg.xml --output build/precision.md
 
       - name: Upload numerical precision coverage
         if: always()
@@ -290,6 +294,8 @@ jobs:
           name: numerical-precision-mplapack-${{ matrix.mplapack }}
           path: |
             build/precision.xml
+            build/precision-krylov.xml
+            build/precision-dmrg.xml
             build/precision.md
 
   ubuntu-clang-debug:

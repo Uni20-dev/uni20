@@ -18,6 +18,7 @@
 #include <uni20/linalg/backends/looped_gemm/contract.hpp>
 #include <uni20/linalg/backends/packed_gemm/contract.hpp>
 #include <uni20/linalg/contraction_axes.hpp>
+#include <uni20/linalg/detail/operand_precision.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/linalg/precision.hpp>
@@ -134,6 +135,11 @@ template <class OutputTensor, class InputTensor>
   return false;
 }
 
+// Keep the implicit conversions of the original scalar parameters. GEMM
+// additionally accepts explicit construction from exact literals.
+template <class V, class S>
+concept ContractionCoefficient = std::convertible_to<V, S> || (AssumedExactScalar<V> && ProductScalar<V, S>);
+
 template <class OutputTensor, class LhsTensor, class RhsTensor>
 concept CompatibleContractionTensors =
     uni20::MutableTensorView<OutputTensor> && uni20::TensorView<LhsTensor> && uni20::TensorView<RhsTensor> &&
@@ -188,59 +194,64 @@ void validate_contraction_aliasing(OutputTensor& output, LhsTensor const& lhs, R
 ///          Surviving left axes precede surviving right axes in their original
 ///          order. Backend selection occurs before operands are normalized to
 ///          mdspec values. Runtime precision is explicit or inferred from input defaults,
-///          including output when beta is nonzero. Fixed results use their native
-///          precision; runtime precision is forwarded to nested GEMM dispatch.
+///          including output when beta is nonzero. Coefficients below an inferred
+///          finite precision are rejected before output preparation. Fixed results use
+///          native precision. Runtime precision is forwarded to nested GEMM dispatch.
 /// \pre Output storage does not overlap either input, beyond the cheap
 ///      same-object aliases rejected by this front end.
 template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsTensor, std::size_t LhsRank,
-          std::size_t RhsRank, std::size_t ContractedRank>
+          std::size_t RhsRank, std::size_t ContractedRank, class Alpha = tensor_element_t<OutputTensor>,
+          class Beta = tensor_element_t<OutputTensor>>
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
+           detail::ContractionCoefficient<Alpha, tensor_element_t<OutputTensor>> &&
+           detail::ContractionCoefficient<Beta, tensor_element_t<OutputTensor>> &&
            uni20::MutableRankedTensorView<OutputTensor,
                                           ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> &&
            uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank> &&
            (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank,
                                                   BackendSelector>())
-void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha,
-              LhsTensor const& lhs, RhsTensor const& rhs, ContractionAxes<LhsRank, RhsRank, ContractedRank> axes,
-              uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})
+void contract(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTensor const& lhs,
+              RhsTensor const& rhs, ContractionAxes<LhsRank, RhsRank, ContractedRank> axes, Beta beta,
+              std::optional<Precision> requested = {})
 {
   detail::validate_contraction_aliasing(output, lhs, rhs);
   auto const required_extents = contraction_output_extents(lhs, rhs, axes);
   uni20::require_output(output, required_extents);
 
   auto output_descriptor = uni20::mdspec_of(output);
-  auto lhs_descriptor = uni20::mdspec_of(lhs);
-  auto rhs_descriptor = uni20::mdspec_of(rhs);
   auto operation = contract_op<LhsRank, RhsRank, ContractedRank>{.axes = std::move(axes)};
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
-  auto const p = [&] {
+  auto p = [&] {
     if (requested) return *requested;
     if constexpr (has_runtime_precision_v<scalar_type>)
-    {
-      auto inferred = common_default_precision(lhs, rhs);
-      if (beta != scalar_type{}) inferred = common_precision(inferred, precision_of(output));
-      return inferred;
-    }
+      return common_default_precision(lhs, rhs);
     else
       return native_precision<scalar_type>();
   }();
+  auto [alpha_scalar, beta_scalar] =
+      detail::product_coefficients(output, alpha, beta, p, !requested, "contract alpha", "contract beta");
+  auto lhs_descriptor = uni20::detail::operand_at_precision(lhs, p);
+  auto rhs_descriptor = uni20::detail::operand_at_precision(rhs, p);
   uni20::detail::declare_output_precision(
-      output, p, beta == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
+      output, p, beta_scalar == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
   detail::dispatch_at_precision<scalar_type>(std::forward<BackendSelector>(selector), operation, p, output_descriptor,
-                                             alpha, lhs_descriptor, rhs_descriptor, beta);
+                                             alpha_scalar, lhs_descriptor, rhs_descriptor, beta_scalar);
 }
 
 /// \brief Contract two tensors using their default backend selector.
 template <class OutputTensor, class LhsTensor, class RhsTensor, std::size_t LhsRank, std::size_t RhsRank,
-          std::size_t ContractedRank>
+          std::size_t ContractedRank, class Alpha = tensor_element_t<OutputTensor>,
+          class Beta = tensor_element_t<OutputTensor>>
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
+           detail::ContractionCoefficient<Alpha, tensor_element_t<OutputTensor>> &&
+           detail::ContractionCoefficient<Beta, tensor_element_t<OutputTensor>> &&
            uni20::MutableRankedTensorView<OutputTensor,
                                           ContractionAxes<LhsRank, RhsRank, ContractedRank>::output_rank> &&
            uni20::RankedTensorView<LhsTensor, LhsRank> && uni20::RankedTensorView<RhsTensor, RhsRank> &&
            (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank>())
-void contract(OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha, LhsTensor const& lhs,
-              RhsTensor const& rhs, ContractionAxes<LhsRank, RhsRank, ContractedRank> axes,
-              uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})
+void contract(OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs,
+              ContractionAxes<LhsRank, RhsRank, ContractedRank> axes, Beta beta,
+              std::optional<Precision> requested = {})
 {
   auto operation = contract_op<LhsRank, RhsRank, ContractedRank>{.axes = axes};
   auto selector = select_backend(operation, output, lhs, rhs);
@@ -248,8 +259,11 @@ void contract(OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha
 }
 
 /// \brief Contract two tensors using an explicit selector and raw axis pairs.
-template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsTensor, std::size_t ContractedRank>
+template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsTensor, std::size_t ContractedRank,
+          class Alpha = tensor_element_t<OutputTensor>, class Beta = tensor_element_t<OutputTensor>>
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
+           detail::ContractionCoefficient<Alpha, tensor_element_t<OutputTensor>> &&
+           detail::ContractionCoefficient<Beta, tensor_element_t<OutputTensor>> &&
            (ContractedRank <= uni20::tensor_mdspec_t<LhsTensor>::rank()) &&
            (ContractedRank <= uni20::tensor_mdspec_t<RhsTensor>::rank()) &&
            (uni20::tensor_mdspec_t<OutputTensor>::rank() == uni20::tensor_mdspec_t<LhsTensor>::rank() +
@@ -257,10 +271,9 @@ template <class BackendSelector, class OutputTensor, class LhsTensor, class RhsT
                                                                 2 * ContractedRank) &&
            (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank,
                                                   BackendSelector>())
-void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha,
-              LhsTensor const& lhs, RhsTensor const& rhs,
-              std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes,
-              uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})
+void contract(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTensor const& lhs,
+              RhsTensor const& rhs, std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes,
+              Beta beta, std::optional<Precision> requested = {})
 {
   constexpr std::size_t lhs_rank = uni20::tensor_mdspec_t<LhsTensor>::rank();
   constexpr std::size_t rhs_rank = uni20::tensor_mdspec_t<RhsTensor>::rank();
@@ -270,17 +283,20 @@ void contract(BackendSelector&& selector, OutputTensor&& output, uni20::tensor_e
 }
 
 /// \brief Contract two tensors using storage policy and raw axis pairs.
-template <class OutputTensor, class LhsTensor, class RhsTensor, std::size_t ContractedRank>
+template <class OutputTensor, class LhsTensor, class RhsTensor, std::size_t ContractedRank,
+          class Alpha = tensor_element_t<OutputTensor>, class Beta = tensor_element_t<OutputTensor>>
   requires detail::CompatibleContractionTensors<OutputTensor, LhsTensor, RhsTensor> &&
+           detail::ContractionCoefficient<Alpha, tensor_element_t<OutputTensor>> &&
+           detail::ContractionCoefficient<Beta, tensor_element_t<OutputTensor>> &&
            (ContractedRank <= uni20::tensor_mdspec_t<LhsTensor>::rank()) &&
            (ContractedRank <= uni20::tensor_mdspec_t<RhsTensor>::rank()) &&
            (uni20::tensor_mdspec_t<OutputTensor>::rank() == uni20::tensor_mdspec_t<LhsTensor>::rank() +
                                                                 uni20::tensor_mdspec_t<RhsTensor>::rank() -
                                                                 2 * ContractedRank) &&
            (detail::supports_diagonal_contraction<OutputTensor, LhsTensor, RhsTensor, ContractedRank>())
-void contract(OutputTensor&& output, uni20::tensor_element_t<OutputTensor> alpha, LhsTensor const& lhs,
-              RhsTensor const& rhs, std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes,
-              uni20::tensor_element_t<OutputTensor> beta, std::optional<Precision> requested = {})
+void contract(OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs,
+              std::array<std::pair<std::size_t, std::size_t>, ContractedRank> requested_axes, Beta beta,
+              std::optional<Precision> requested = {})
 {
   constexpr std::size_t lhs_rank = uni20::tensor_mdspec_t<LhsTensor>::rank();
   constexpr std::size_t rhs_rank = uni20::tensor_mdspec_t<RhsTensor>::rank();

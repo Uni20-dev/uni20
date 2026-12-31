@@ -8,6 +8,7 @@
 
 #include <uni20/async/async.hpp>
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/tensor/assume_exact.hpp>
 #include <uni20/tensor/conjugate.hpp>
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/permute.hpp>
@@ -20,6 +21,51 @@
 
 namespace uni20
 {
+namespace detail
+{
+// The parent may still be unconstructed when the alias is created. Resolve
+// it only under the parent read epoch, as for async conjugation.
+template <class T> class StoredTensorAlias : public ConstTensorView<T> {
+  public:
+    using ConstTensorView<T>::ConstTensorView;
+    auto mdspec() const { return uni20::assume_exact(this->base()).mdspec(); }
+    auto mdspan() const { return this->mdspec(); }
+    auto precision_source() const { return detail::precision_source<tensor_element_t<T>>{stored_precision}; }
+    Precision default_precision() const { return Precision::exact(); }
+    std::optional<Precision> default_precision_if_set() const { return Precision::exact(); }
+};
+
+template <class S> class StoredScalarAlias {
+  public:
+    using async_alias_tag = void;
+    using assumed_scalar_type = S;
+    explicit StoredScalarAlias(S const* value) : value_(value) {}
+    S const& value() const { return *std::launder(value_); }
+    static constexpr Precision precision() { return Precision::exact(); }
+    S at(Precision p) const { return stored_at_precision<S>(this->value(), p); }
+
+  private:
+    S const* value_;
+};
+} // namespace detail
+
+/// \brief Mark an asynchronous input while retaining its storage and dependency queue.
+/// \details Only aliases can be marked again. Copying an independent Async value
+///          would schedule a snapshot on a new queue.
+template <class T>
+  requires(Scalar<T> || AssumedExactScalar<T> ||
+           (ImmediateTensorView<T> && has_runtime_precision_v<tensor_element_t<T>>)) &&
+          (async::is_async_alias_v<T> || !(AssumedExactScalar<T> || detail::AssumedExactTensor<T>))
+[[nodiscard]] auto assume_exact(async::Async<T> const& input)
+{
+  if constexpr (AssumedExactScalar<T> || detail::AssumedExactTensor<T>)
+    return input;
+  else if constexpr (Scalar<T>)
+    return async::make_async_alias_from_parent<detail::StoredScalarAlias<T>>(input);
+  else
+    return async::make_async_alias_from_parent<detail::StoredTensorAlias<T>>(input);
+}
+
 /// \brief Indirect permutation descriptor for an owner-retaining async tensor alias.
 /// \details Resolves metadata only after the shared parent epoch is readable.
 ///          Living in `uni20` makes the tensor `assign_through` customization
