@@ -205,6 +205,49 @@ TEST(BlockTensorConversion, LinearOperationsUseOutputOrUnmarkedSource)
   check.template operator()<PackedDiagonalBlockStorage<>>();
 }
 
+TEST(BlockTensorConversion, LinearOperationsWithUnlabelledBlocks)
+{
+  Spaces g;
+  auto const p = Precision::bits(128), q = Precision::bits(256);
+  auto check = [&]<class S, class Storage>() {
+    using M = Matrix<S, Storage>;
+    M high(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, q);
+    high.block(g.k00)[0, 0] = S{2};
+    high.block(g.k11)[0, 0] = S{3};
+    M work(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11});
+    copy(work, high);
+    EXPECT_FALSE(work.default_precision_if_set());
+    EXPECT_EQ((work.block(g.k00)[0, 0].precision()), q);
+    EXPECT_EQ(inner_product_host(work, high), S{13});
+
+    // Without a declared precision each element keeps its own precision.
+    M mixed(uninitialized, g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11});
+    mixed.block(g.k00)[0, 0] = S{exact_rational("1/3"), q};
+    mixed.block(g.k11)[0, 0] = S{1, p};
+    auto sum = add(mixed, mixed);
+    EXPECT_FALSE(sum.default_precision_if_set());
+    EXPECT_EQ((sum.block(g.k00)[0, 0].precision()), q);
+    EXPECT_EQ((sum.block(g.k11)[0, 0].precision()), p);
+    EXPECT_EQ((sum.block(g.k11)[0, 0]), S{2});
+    EXPECT_THROW((void)add(work, mixed), std::invalid_argument);
+    EXPECT_THROW((void)inner_product_host(work, mixed), std::invalid_argument);
+
+    // An output label rounds wider entries and rejects a narrower second
+    // block before the first block is overwritten.
+    M low(g.sym, Codomain{g.two}, Domain{g.two}, {g.k00, g.k11}, p);
+    low.block(g.k00)[0, 0] = S{exact_rational("-1/3"), p};
+    axpy(low, 1, mixed);
+    EXPECT_EQ((low.block(g.k00)[0, 0]), S{0});
+    EXPECT_EQ((low.block(g.k11)[0, 0]), S{1});
+    EXPECT_THROW(copy(high, mixed), std::invalid_argument);
+    EXPECT_EQ((high.block(g.k00)[0, 0]), S{2});
+    EXPECT_EQ((high.block(g.k11)[0, 0]), S{3});
+  };
+  check.template operator()<mpreal, PackedSparseBlockStorage<>>();
+  check.template operator()<mpreal, SeparateSparseBlockStorage<>>();
+  check.template operator()<complex<mpreal>, PackedSparseBlockStorage<>>();
+}
+
 TEST(BlockTensorConversion, NormUsesTheSourcePrecisionThroughMarkedViews)
 {
   Spaces g;

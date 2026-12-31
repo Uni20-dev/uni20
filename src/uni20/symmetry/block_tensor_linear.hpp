@@ -291,7 +291,7 @@ void execute_linear_input_batch(Policy policy, std::size_t size, std::optional<P
                 !(AssumedExactTensor<block_tensor_const_block_t<Inputs>> || ...))
   {
     if constexpr (has_runtime_precision_v<S>)
-      if (!p || ((common_precision_label(inputs) != p) || ...)) return run(convert);
+      if (p && ((common_precision_label(inputs) != p) || ...)) return run(convert);
     run([](auto const& input, std::size_t i) { return input.block_by_ordinal(i); });
   }
   else
