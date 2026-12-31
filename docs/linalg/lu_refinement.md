@@ -46,7 +46,9 @@ converted separately for each role. For a nonempty solve, both `A` and `B` must
 supply at least `p.working` bits, including when reusing a factorization.
 [Mark the inputs](../tensor/precision_policy.md) if their stored digits are the
 intended data. The method uses those digits directly at `p.residual`, which may
-be higher than the input precision.
+be higher than the input precision. Likewise, `p.factor` may exceed both
+the data precision and `p.working`. The extra digits are used to factor
+the stored matrix.
 
 `Precision` specifies a significand size, not an exponent range. The caller
 selects the arithmetic by its scalar type. Precision ordering is not enforced;
