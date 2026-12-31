@@ -71,9 +71,9 @@ auto nan = uni20::numeric_limits<Real>::quiet_NaN(p);
 
 The infinity and quiet NaN queries take a finite precision. Native real
 types require their own precision and also accept a call without arguments.
-Runtime scalar conversions allow a nonfinite component at any finite
-precision. See the [rounding policy](precision_policy.md) for the checks on
-finite components and tensors.
+Construct these values at the precision the operation needs. The
+[rounding policy](precision_policy.md) checks the precision of each
+component even when its value is infinity or NaN.
 
 For native real or complex values, `precision_of` returns the significand size of
 the real component type. `native_precision<T>()` is its `constexpr`, type-only
@@ -100,7 +100,7 @@ result precision: native results must match their type, while runtime conversion
 happens inside the backend. Approximation-only operations require finite precision.
 Dense async operations infer defaults after awaiting their readable inputs.
 
-Under the [precision policy](precision_policy.md), a finite input with fewer bits
+Under the [precision policy](precision_policy.md), an input with fewer bits
 than the operation precision causes `std::invalid_argument` before output
 preparation. Wider inputs are rounded silently and exact inputs are accepted.
 This covers product coefficients, an accumulation's old output and a
@@ -182,7 +182,7 @@ For a `double` tensor, `fill(a, 0.1f)` would preserve a binary32 approximation.
 Use `fill(a, 0.1_mp)` for the decimal value or `fill(a, assume_exact(x))`
 if the bits of a stored `float x` are the intended input. For an `mpreal x`,
 `fill(a, x)` checks the [precision of the value](precision_policy.md)
-before writing or scheduling the fill. A finite 24-bit `x` throws
+before writing or scheduling the fill. A 24-bit `x` throws
 `std::invalid_argument`. At 53 bits or more the conversion succeeds.
 A contraction into the same output checks both runtime-precision tensors
 against 53 bits even when the caller omits the precision argument.

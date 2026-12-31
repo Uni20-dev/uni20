@@ -14,8 +14,7 @@ must be requested, and `assume_exact` is the only way to do it.**
 |---|---|
 | More bits than the operation uses | It is rounded once, to nearest. |
 | The same number of bits | It is used unchanged. |
-| Fewer bits in a finite value | It is an error, including for zero. |
-| Infinity and NaN | They have no digits and fit every floating-point precision. In generic code use `numeric_limits<S>::infinity(p)` or `numeric_limits<S>::quiet_NaN(p)`. |
+| Fewer bits than the operation uses | It is an error, including for zero, infinity and NaN. |
 | No limit: integers, exact fractions, `0.1_mp`, `assume_exact(x)` | It fits every precision and is rounded once if necessary. |
 
 "The operation uses" means the precision that you pass, or the precision of the
@@ -23,16 +22,16 @@ tensors if you pass none. For built-in types it is the scalar type. An error
 for a built-in type appears when you compile. An error for a runtime precision
 is a `std::invalid_argument`, thrown before any output changes.
 
-Runtime scalar conversions check complex components separately. A finite
-component needs enough bits even when the other is infinite or NaN. A
-tensor with a declared precision is checked once against that precision.
-For a tensor without one the rule applies to each element. For fixed input
-and result types the compiler sees only the types, so construct infinity
-and NaN directly in the destination type.
+The check uses the input precision regardless of the value. A 128-bit
+operation rejects the `double` values `0.0`, `0.5` and `1.0` even though
+each is exactly representable. Each complex component must have enough bits.
+A tensor with a declared precision is checked once. Without a declaration,
+each element is checked.
 
-For finite numbers the rule concerns the precision of the stored number. A `double`
-that contains `0.5` is refused by a 128-bit operation, although 0.5 needs only
-one bit. The program cannot know whether such a number is meant exactly.
+An infinity can come from overflow. For example, `std::exp(720.0)` overflows
+in `double`. Accepting that result in `1 / mpreal(std::exp(720.0), p)` would
+silently give zero. At 256 bits, `exp(mpreal(720, p))` is about
+$4.92 \times 10^{312}$ and its reciprocal is positive.
 
 The [precision example](../../examples/common/precision_policy_example.cpp)
 shows rounding, rejected conversions and a residual computed from stored values.
@@ -65,6 +64,7 @@ wider type.
 | A fraction | `1_mp / 3_mp`, or divide in the scalar type: `S(1) / S(3)` |
 | π and other constants | `uni20::pi<Real>`, for `mpreal`: `uni20::pi<mpreal>.at(p)` |
 | Zero, one, a small integer | The integer itself: `scale(x, 2)` |
+| Infinity or a quiet NaN | `numeric_limits<S>::infinity(p)` or `numeric_limits<S>::quiet_NaN(p)` |
 | A value with fewer bits | `x.at(p)` or `at_precision(tensor, p)` |
 | A stored value, used as if it were exact | `assume_exact(x)` |
 

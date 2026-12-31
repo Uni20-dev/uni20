@@ -79,7 +79,7 @@ concept FixedFloating =
 template <class From, class To>
 concept ScalarCastableTo = requires(From const& value) { static_cast<To>(value); };
 
-// Keep the remedy in the diagnostic when a finite source would gain bits.
+// Keep the remedy in the diagnostic when a source would gain bits.
 template <class From, class To>
 concept use_integer_or_mp_literal_or_assume_exact_or_destination_type =
     !FixedFloating<From> || !FixedFloating<To> ||
@@ -87,7 +87,7 @@ concept use_integer_or_mp_literal_or_assume_exact_or_destination_type =
 } // namespace detail
 
 /// \brief Round a scalar to the requested precision.
-/// \throws std::invalid_argument If a finite input has fewer digits than requested.
+/// \throws std::invalid_argument If the input has fewer bits of precision than requested.
 template <class S, class V>
   requires detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<V, S> &&
            ((requires { native_precision<S>(); } && detail::ScalarCastableTo<V, S>) ||

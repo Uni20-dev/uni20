@@ -142,7 +142,7 @@ class mpreal {
     /// \pre value points to an initialized MPFR object during this call.
     explicit mpreal(mpfr_srcptr value, Precision p) : mpreal(p)
     {
-      detail::require_rounding(Precision::bits(mpfr_get_prec(value)), p, "input", [&] { return mpfr_number_p(value); });
+      detail::require_rounding(Precision::bits(mpfr_get_prec(value)), p);
       mpfr_set(this->approximate(), value, MPFR_RNDN);
     }
     /// \brief Round a native floating value to at most its significand precision.
@@ -154,9 +154,7 @@ class mpreal {
                )
     mpreal(F value, Precision p) : mpreal(p)
     {
-      // Include native binary128 even when std::isfinite has no overload for it.
-      detail::require_rounding(Precision::bits(uni20::numeric_limits<F>::digits()), p, "input",
-                               [&] { return __builtin_isfinite(value); });
+      detail::require_rounding(Precision::bits(uni20::numeric_limits<F>::digits()), p);
       this->import_native(value);
     }
     /// \brief Convert to finite precision, or retain an already-exact value in exact mode.

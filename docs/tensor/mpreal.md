@@ -196,11 +196,13 @@ Two consequences need care:
 Binary arithmetic between approximate `mpreal` values, including compound
 assignment, requires equal finite precision. A mismatch throws
 `std::invalid_argument` before modifying either operand. Use
-`x.at(p)` to round to fewer bits. Requesting more bits than a finite input
-has throws, even for zero. The constructors `mpreal{x, p}` and
-`mpcomplex{x, p}` follow the same [precision policy](precision_policy.md). With one
-exact operand, basic `+`, `-`, `*` and `/` retain its rational value until the
-result is rounded at the approximate operand's precision. For example, at three
+`x.at(p)` to round to fewer bits. If `p` exceeds the precision of `x`,
+`x.at(p)` throws even for zero, infinity and NaN. The constructors
+`mpreal{x, p}` and `mpcomplex{x, p}` follow the same
+[precision policy](precision_policy.md).
+
+With one exact operand, basic `+`, `-`, `*` and `/` retain its rational value
+until the result is rounded at the approximate operand's precision. For example, at three
 bits `mpreal(1, p) - mpreal{9.0_mp / 8_mp}` gives `-1/8`, rather than zero.
 For finite operands and a nonzero divisor, the result is correctly rounded;
 complex results round each component once. With two exact operands, supported
@@ -684,8 +686,8 @@ An element is a value whose precision is the tensor's, so the rules of
 | Assigned value | Result |
 |---|---|
 | Exact | Rounded once, to nearest, into the tensor's precision |
-| Finite, at the tensor's precision | Stored |
-| Finite, at any other precision | `std::invalid_argument`; supply a value at `p` |
+| Approximate, at the tensor's precision | Stored |
+| Approximate, at any other precision | `std::invalid_argument`; supply a value at `p` |
 | Any approximation, into an exact tensor | `std::invalid_argument` |
 | Unset | The element becomes unset and keeps its precision |
 
@@ -711,15 +713,16 @@ uninitialized allocation creates unset objects, without skipping their C++
 lifetimes.
 
 There is no setter. `at_precision(tensor, p)` builds another tensor with every
-element rounded. It rejects unset source elements and finite inputs below
+element rounded. It rejects unset source elements and inputs below
 `p`. Use `at_precision(assume_exact(tensor), p)` to reuse the stored values
 with more bits. This cannot recover lost digits.
 
-A tensor built without a `Precision` has none. Each of its elements takes the
-precision of the first finite value assigned to it, nothing guarantees that
-they agree, and operations on it need an explicit precision. Ordinary nonempty zero construction without a
-precision throws. `reset_shape(uninitialized, extents)` preserves a precision or
-its absence; allocating unset scalar objects does not require one.
+A tensor built without a `Precision` has none. Each element takes the
+precision of the first approximation assigned to it. These precisions can
+differ, so operations need an explicit precision. Ordinary nonempty zero
+construction without a precision throws. `reset_shape(uninitialized, extents)`
+preserves the presence or absence of a precision. Allocating unset scalar
+objects does not require one.
 
 The same constructor syntax, `precision_of(tensor)`, and `at_precision(tensor, p)`
 also work for fixed scalars, provided `p` matches their native precision; those
@@ -751,9 +754,9 @@ unless the caller supplies a finite operation precision.
 For `gemm`, `contract`, `assign_product` and `add_product`, tensor defaults
 select the precision, including the output when its old value participates.
 A trailing precision selects the arithmetic and result precision. With
-either choice, an ordinary finite input or coefficient with fewer bits
+either choice, an input or coefficient with fewer bits
 throws `std::invalid_argument` before the output can be resized or changed.
-This includes finite zeros and coefficients of empty products. Exact inputs
+This includes zeros and coefficients of empty products. Exact inputs
 are neutral and wider inputs are rounded. A declared tensor precision is
 checked once. For a tensor without one, the check applies to each logical
 element. Async calls check after awaiting inputs and report the error

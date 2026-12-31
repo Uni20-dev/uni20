@@ -150,6 +150,7 @@ TYPED_TEST(BlockTensorLinearTest, AppliesLinearOperationsWithSparseZeroSemantics
 #if UNI20_HAS_MPREAL
   mpreal const low("0.1", Precision::bits(24));
   EXPECT_THROW(scale(output, low), std::invalid_argument);
+  EXPECT_THROW(scale(output, uni20::numeric_limits<mpreal>::infinity(low.precision())), std::invalid_argument);
   EXPECT_THROW(assign_scale(output, low, lhs), std::invalid_argument);
   EXPECT_THROW(axpy(output, low, lhs), std::invalid_argument);
   EXPECT_DOUBLE_EQ(output.block(key00)[], -0.5);

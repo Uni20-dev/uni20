@@ -136,6 +136,9 @@ TEST(FixedOperands, ChecksRuntimeTensorDigitsBeforeContractingIntoFixedOutput)
   uni20::fill(out, 7);
   EXPECT_THROW(linalg::contract(out, 1, low, a, axes, 0), std::invalid_argument);
   EXPECT_THROW(linalg::contract(out, 1, a, low, axes, 0), std::invalid_argument);
+  DenseMatrix<mpreal> undeclared(uninitialized, 1, 1);
+  undeclared[0, 0] = numeric_limits<mpreal>::infinity(Precision::bits(24));
+  EXPECT_THROW(linalg::contract(out, 1, undeclared, a, axes, 0), std::invalid_argument);
   EXPECT_EQ((out[0, 0]), 7.);
   linalg::contract(out, 1, high, a, axes, 0);
   EXPECT_EQ((out[0, 0]), 0.2);
@@ -160,6 +163,8 @@ TEST(FixedOperands, ChecksRuntimeDigitsBeforeChangingFixedOutput)
   Matrix out(1, 1);
   uni20::fill(out, 7);
   EXPECT_THROW(uni20::fill(out, low), std::invalid_argument);
+  auto const nan = numeric_limits<mpreal>::quiet_NaN(low.precision());
+  EXPECT_THROW(uni20::fill(out, nan), std::invalid_argument);
   EXPECT_EQ((out[0, 0]), 7.);
   uni20::fill(out, assume_exact(low));
   EXPECT_EQ((out[0, 0]), static_cast<double>(0.1f));
@@ -169,6 +174,7 @@ TEST(FixedOperands, ChecksRuntimeDigitsBeforeChangingFixedOutput)
   Matrix a(1, 1);
   uni20::fill(a, 2);
   EXPECT_THROW(linalg::gemm(out, low, a, a, 0), std::invalid_argument);
+  EXPECT_THROW(linalg::gemm(out, numeric_limits<mpreal>::infinity(low.precision()), a, a, 0), std::invalid_argument);
   EXPECT_EQ((out[0, 0]), 0.1);
   linalg::gemm(out, high, a, a, 0);
   EXPECT_EQ((out[0, 0]), 0.4);
@@ -177,6 +183,7 @@ TEST(FixedOperands, ChecksRuntimeDigitsBeforeChangingFixedOutput)
   async::ScopedScheduler scope(&scheduler);
   async::Async<Matrix> result(std::move(out));
   EXPECT_THROW(uni20::fill(result, low), std::invalid_argument);
+  EXPECT_THROW(uni20::fill(result, nan), std::invalid_argument);
   EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.4);
   uni20::fill(result, high);
   EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.1);
