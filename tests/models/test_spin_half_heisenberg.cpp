@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -268,7 +269,14 @@ TEST(SpinHalfHeisenbergModelTest, ComplexSweepStartsTheReturnTripInAZeroMode)
   model::detail::append_sp(terms, 2, 0, -0.5 * uni20::conj(u));
   model::detail::append_sz(terms, 3, 0, S{-1});
   auto const& last = mpo.site(1);
-  mpo.replace_site(1, model::detail::make_mpo_site(local, last.codomain().space<0>(), last.domain().space<1>(), terms));
+  using Site = model::SpinHalfU1Mpo<S>::site_type;
+  std::vector<Site::key_type> keys;
+  for (auto const& term : terms)
+    keys.push_back(term.key);
+  Site closing(local.symmetry, last.codomain(), last.domain(), std::move(keys));
+  for (auto const& term : terms)
+    closing.block(term.key)[] = term.value;
+  mpo.replace_site(1, std::move(closing));
 
   tn::MpoEnvironmentCache cache(mps, mpo, 0, 0);
   tn::TwoSiteDmrgRunOptions<double> options;
