@@ -1,6 +1,8 @@
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/blas/gemm.hpp>
+#include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
+#include <uni20/linalg/ops/matrix_product.hpp>
 #include <uni20/mdspan/mdspan.hpp>
 #include <uni20/mdspan/transform_view.hpp>
 #include <uni20/tensor/generated.hpp>
@@ -1160,6 +1162,116 @@ TEST(LinalgGemmDispatchTest, CpuReferenceContractsBeyondTheOutputIndexRange)
     uni20::linalg::gemm(uni20::linalg::CpuReferenceBackend{}, output, 1.0, lhs, rhs, 0.0);
     EXPECT_DOUBLE_EQ((output[0, 0]), static_cast<double>(inner)) << "contracted extent " << inner;
   }
+}
+
+TEST(LayoutRepairGemm, MixedOperandsRoundBeforeMultiplicationAndShareTheOutputTypeBudget)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using Repair = LayoutRepair<BlasBackend>;
+  constexpr index_type n = 8;
+  DenseMatrix<double> a(n, n), b(n, n);
+  DenseMatrix<float> out(n, n);
+  // The full double dot product would leave a residual of 2^-25.
+  a[0, 0] = 1. + 0x1p-25;
+  a[0, 1] = -1.;
+  b[0, 0] = b[1, 0] = 1.;
+  a[1, 1] = 2.;
+  out[0, 0] = 7.f;
+  auto cs = out.mdspan();
+  auto as = std::as_const(a).mdspan();
+  auto bs = std::as_const(b).mdspan();
+  constexpr std::size_t bytes = n * n * sizeof(float);
+  std::vector<KernelOperandTransfer> transfers;
+  EXPECT_EQ(try_kernel_with_transfers(Repair{.scratch_limit_bytes = 2 * bytes - 1}, gemm_op{}, &transfers, cs, 1.f, as,
+                                      bs, 0.f),
+            KernelAttempt::scratch_limit_exceeded);
+  EXPECT_TRUE(transfers.empty());
+  EXPECT_EQ((out[0, 0]), 7.f);
+  ASSERT_EQ(
+      try_kernel_with_transfers(Repair{.scratch_limit_bytes = 2 * bytes}, gemm_op{}, &transfers, cs, 1.f, as, bs, 0.f),
+      KernelAttempt::success);
+  ASSERT_EQ(transfers.size(), 2u);
+  EXPECT_EQ(transfers[0].operand, "A");
+  EXPECT_EQ(transfers[1].operand, "B");
+  for (auto const& t : transfers)
+  {
+    EXPECT_EQ(t.bytes, bytes);
+    EXPECT_TRUE(t.gathered);
+    EXPECT_FALSE(t.scattered);
+  }
+  EXPECT_EQ((out[0, 0]), 0.f);
+  EXPECT_EQ((out[1, 0]), 2.f);
+  add_product(Repair{}, out, a, b, 3);
+  EXPECT_EQ((out[1, 0]), 8.f);
+
+  dispatch_diagnostics::event event;
+  dispatch_diagnostics::scoped_sink sink([&](auto const& e) { event = e; });
+  out[0, 0] = numeric_limits<float>::quiet_NaN();
+  gemm(out, 1, a, b, 0);
+  EXPECT_EQ((out[0, 0]), 0.f);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  EXPECT_EQ(event.selected_backend(), "layout_repair_blas");
+#endif
+  a[0, 0] = numeric_limits<double>::quiet_NaN();
+  gemm(out, 0, a, b, 3);
+  EXPECT_EQ((out[0, 0]), 0.f);
+  EXPECT_EQ((out[1, 0]), 6.f);
+}
+
+TEST(LayoutRepairGemm, MarkedInputUsesWiderScratchAndDirectContraction)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  using Repair = LayoutRepair<BlasBackend>;
+  constexpr index_type n = 8;
+  DenseMatrix<double> a(n, n), out(n, n);
+  DenseMatrix<float> b(n, n);
+  a[2, 1] = 1. + 0x1p-25;
+  b[1, 3] = 2.f;
+  auto cs = out.mdspan();
+  auto as = std::as_const(a).mdspan();
+  auto bs = std::as_const(b).mdspan();
+  constexpr std::size_t bytes = n * n * sizeof(double);
+  EXPECT_EQ(try_kernel(Repair{.scratch_limit_bytes = bytes - 1}, gemm_op{}, cs, 1., as, bs, 0.),
+            KernelAttempt::scratch_limit_exceeded);
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{1, 0}}};
+  auto const repair = Repair{.scratch_limit_bytes = bytes};
+  contract(DirectGemmContractionBackend{repair}, out, 1, a, assume_exact(b), axes, 0);
+  EXPECT_EQ((out[2, 3]), 2. + 0x1p-24);
+  a[3, 0] = 5.;
+  gemm(repair, out, 2, assume_exact(b), a, 1);
+  EXPECT_EQ((out[1, 0]), 20.);
+  EXPECT_EQ((out[2, 3]), 2. + 0x1p-24);
+}
+
+TEST(LayoutRepairGemm, ConversionReadsConjugatedValuesOnce)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  DenseMatrix<cdouble> a(8, 8);
+  DenseMatrix<cfloat> b(8, 8), out(8, 8);
+  a[0, 2] = cdouble(2., 3.);
+  b[2, 1] = cfloat(1.f, 2.f);
+  gemm(LayoutRepair<BlasBackend>{}, out, 1, uni20::conj(a), b, 0);
+  EXPECT_EQ((out[0, 1]), cfloat(8.f, 1.f));
+}
+
+TEST(LayoutRepairGemm, SmallMixedProductsKeepTheReferencePath)
+{
+  using namespace uni20;
+  using namespace uni20::linalg;
+  DenseMatrix<double> a(4, 4), b(4, 4);
+  DenseMatrix<float> out(4, 4);
+  a[0, 1] = 2.;
+  b[1, 2] = -3.;
+  auto cs = out.mdspan();
+  auto as = std::as_const(a).mdspan();
+  auto bs = std::as_const(b).mdspan();
+  EXPECT_EQ(try_kernel(LayoutRepair<BlasBackend>{}, gemm_op{}, cs, 1.f, as, bs, 0.f),
+            KernelAttempt::unsupported_instance);
+  gemm(out, 1, a, b, 0);
+  EXPECT_EQ((out[0, 2]), -6.f);
 }
 
 TEST(LayoutRepairGemm, GeneratedIdentityFallsBackToCpuReference)

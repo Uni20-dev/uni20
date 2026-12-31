@@ -55,10 +55,12 @@ no axes produces an outer product.
 
 The fixed output determines the arithmetic scalar type. The CPU reference
 backend accepts inputs convertible to that type and reads them through
-their accessors. Providers may require identical scalar types. On the host,
-a mixed `float`/`double` contraction into `double` can use reference arithmetic
-without allocating converted inputs. This fixed-output API does not
-infer an output type. The allocating BlockTensor API selects its result scalar
+their accessors. For a direct host GEMM, [layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair)
+can gather inputs of another BLAS scalar type into compact storage of the
+output type. For example, a marked `float` input and a `double` input
+contracted into `double` need at most one conversion per `float` entry
+in that GEMM. Small products can use the reference loop without scratch.
+This fixed-output API does not infer an output type. The allocating BlockTensor API selects its result scalar
 from the input scalar product type.
 
 Both synchronous and async overloads accept an optional trailing `Precision`,

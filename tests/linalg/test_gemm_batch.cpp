@@ -32,6 +32,16 @@ struct NonScalar {};
 static_assert(probe_dispatch_kernel_types<BatchCandidates, gemm_batch_op, Matrix, NonScalar, Matrix, Matrix,
                                           NonScalar>() == KernelTypeAcceptance::no);
 
+#if UNI20_BACKEND_BLAS
+using FloatMatrix = uni20::mdspan<float, batch::Extents>;
+using ReadMatrix = uni20::mdspan<double const, batch::Extents>;
+using Repair = LayoutRepair<BlasBackend>;
+static_assert(probe_dispatch_kernel_types<Repair, gemm_op, FloatMatrix, float, ReadMatrix, ReadMatrix, float>() ==
+              KernelTypeAcceptance::maybe);
+static_assert(probe_dispatch_kernel_types<PortableGemmBatchBackend<Repair>, gemm_batch_op, FloatMatrix, float,
+                                          ReadMatrix, ReadMatrix, float>() == KernelTypeAcceptance::no);
+#endif
+
 template <class S> void check_host_candidates()
 {
   for (auto const& test : batch::cases)
