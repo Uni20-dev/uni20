@@ -135,8 +135,11 @@ Generalized symmetric paths may additionally use `metric_inner_product(x, y)`.
 When it is absent, the current wrapper applies `B*y` into backend-owned scratch
 and then calls the ordinary inner product. Generalized Lanczos measures
 the start in the metric first. If the metric norm itself is zero or
-unrepresentable, it retries on the Euclidean unit vector. The basis
-and residuals use the metric norm throughout.
+unrepresentable, it retries on the Euclidean unit vector, with or without
+a backend norm hook. The basis and residuals use the metric norm throughout.
+For a singular mass matrix, a residual in the null space of `B` has zero
+metric norm even if its entries are large. If scaling up the copy produces
+a nonfinite product, the solver keeps the last finite square and its scale.
 
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg

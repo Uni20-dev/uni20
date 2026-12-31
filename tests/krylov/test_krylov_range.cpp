@@ -151,6 +151,81 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, MetricNormFitsWhenEuclideanNormOverflows, 
                        R{64} * C::epsilon());
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovRange, SingularMetricRetainsLastFiniteSquare, KrylovCases::Fixed)
+{
+  using S = typename TypeParam::scalar_type;
+  using R = typename TypeParam::real_type;
+  using Ops = DenseHostVectorOps<S>;
+  using V = DenseHostVector<S>;
+  Ops op(2, {1, 0, 0, 1}), b(2, {1, 0, 0, 0});
+  detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(op, b, b);
+  // The second scaling overflows the null component. In the nonzero
+  // case only the first retry recovers a representable squared norm.
+  for (R x : {R{}, uni20::numeric_limits<R>::min() / R{2}})
+  {
+    V v{{S(x), S{8}}};
+    expect_equal(norm_or_inner_product<S>(metric, v), x);
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, ShiftInvertWithSingularMassMatrix, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  for (std::size_t n : {2u, 6u})
+    for (R u : {R{1}, R{1} / R{10}, R{1} / R{100}, R{1} / R{1000}})
+    {
+      // Each block has A = k*u*[2 1; 1 2], B = diag(1,0). At shift
+      // zero, A^-1 B has a single nonzero eigenvalue 2/(3*k*u).
+      std::vector<S> inverse(n * n), mass(n * n);
+      for (std::size_t j = 0; j < n; j += 2)
+      {
+        R const k = static_cast<R>(j / 2 + 1);
+        R const a = R{1} / (R{3} * k * u);
+        inverse[j * n + j] = S(R{2} * a);
+        inverse[(j + 1) * n + j] = S(-a);
+        mass[j * n + j] = S{1};
+      }
+      DenseHostVectorOps<S> op(n, inverse), b(n, mass);
+      for (R scale : {R{1}, R{8}})
+      {
+        DenseHostVector<S> start{std::vector<S>(n, S(scale))};
+        auto result = symmetric_lanczos_restarted_generalized_transformed<S>(
+            op, b, start, {}, {.transform = SymmetricSpectralTransform::ShiftInvert, .sigma = R{}});
+        ASSERT_EQ(result.status, 0);
+        expect_error_at_most(result.eigenvalues.at(0) / u, R{3} / R{2}, R{128} * C::epsilon());
+      }
+    }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, EuclideanRetryDoesNotRequireNormHook, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  // The Euclidean norm is normal but the metric norm rounds to zero.
+  R const small = uni20::numeric_limits<R>::min();
+  R b = uni20::math::sqrt(small), h = R{16} * small;
+  if constexpr (std::same_as<R, double>)
+  {
+    b = 1e-160;
+    h = 1e-305;
+  }
+  DenseHostVector<S> start{{S(h * (R{3} / R{10})), S(h * (R{7} / R{10})), S(h * (R{11} / R{10}))}};
+  std::vector<S> matrix{2, 1, 0, 1, 3, 1, 0, 1, 5};
+  DenseHostVectorOps<S> op(3, matrix), metric(3, {S(b), 0, 0, 0, S(b), 0, 0, 0, S(b)});
+  DotOnly<S> dot(3, matrix);
+  R const expected = symmetric_tridiagonal_eigenvalues<R>({2, 3, 5}, {1, 1}).back();
+  auto check = [&](auto& ops) {
+    auto result = symmetric_lanczos_restarted_generalized_transformed<S>(ops, metric, start, {}, {});
+    ASSERT_EQ(result.status, 0);
+    expect_error_at_most(result.eigenvalues.at(0), expected, R{128} * C::epsilon());
+  };
+  check(op);
+  check(dot);
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalSquaresDoNotCorruptTheBasis, KrylovCases::Projected)
 {
   using C = TypeParam;

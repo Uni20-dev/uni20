@@ -151,7 +151,6 @@ template <class S, class Ops, class V> void normalize_lanczos_start(Ops& ops, V&
 }
 
 template <class S, class V, class Op, class B, class Metric>
-  requires KrylovNorm<Op, V, S>
 void normalize_lanczos_start(SymmetricBMetricOps<S, V, Op, B, Metric>& ops, V& start)
 {
   ops.normalize_start(start);

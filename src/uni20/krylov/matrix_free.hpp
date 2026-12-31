@@ -469,8 +469,12 @@ template <class S, class Ops, class V> std::optional<make_real_t<S>> inner_produ
       for (int i = 0; i < 2 && needs_scaling(); ++i)
       {
         ops.scal(scaled, S(factor));
+        S const next = ops.inner_product(scaled, scaled);
+        // A singular metric can hide a large null-space component.
+        // If scaling up overflows it, keep the last square and its scale.
+        if (!large && !uni20::isfinite(next)) break;
+        square = next;
         undo *= large ? R{1} / root : root;
-        square = ops.inner_product(scaled, scaled);
       }
       if (!uni20::isfinite(square)) return {};
       R const length = math::sqrt(std::max(R{}, math::real(square))) * undo;
@@ -491,7 +495,8 @@ template <class S, class Ops, class V> std::optional<make_real_t<S>> inner_produ
 ///          vector spaces return a real norm without duplicating scalar-type
 ///          metadata in the matrix-free interface.
 ///          For fixed-precision types a zero, subnormal or infinite square
-///          triggers up to two measurements of a rescaled copy.
+///          triggers up to two measurements of a rescaled copy. If scaling
+///          up produces a nonfinite product, the last finite square is used.
 /// \throws std::invalid_argument If the fallback cannot recover a finite norm.
 template <typename Scalar, typename Vector, typename Ops>
 uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
