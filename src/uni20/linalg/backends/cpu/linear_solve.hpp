@@ -232,7 +232,8 @@ KernelAttempt try_kernel(CpuReferenceBackend, linear_solve_op const&, A& a, B& b
     info.status = SolveStatus::nonfinite_result;
     return KernelAttempt::success;
   }
-  SolveOptions<R> converted{.relative_pivot_tolerance = scalar_at_precision<R>(options.relative_pivot_tolerance, p)};
+  SolveOptions<R> converted{.relative_pivot_tolerance =
+                                scalar_at_precision<R>(assume_exact(options.relative_pivot_tolerance), p)};
   std::vector<std::size_t> pivots(std::size_t(a.extent(0)));
   detail::cpu_reference::lu_factor(aw, std::span(pivots), nullptr, info, converted, scalar_at_precision<R>(0, p));
   packed_detail::unpack(av, as);

@@ -81,9 +81,9 @@ template <Real R> Tolerances<R> tolerances(GmresOptions<R> const& options, Preci
        (!uni20::isfinite(*options.relative_tolerance) || *options.relative_tolerance < 0)) ||
       !uni20::isfinite(options.absolute_tolerance) || options.absolute_tolerance < 0)
     throw std::invalid_argument("GMRES requires a positive restart and finite nonnegative tolerances");
-  R relative = options.relative_tolerance ? scalar_at_precision<R>(*options.relative_tolerance, precision)
+  R relative = options.relative_tolerance ? scalar_at_precision<R>(assume_exact(*options.relative_tolerance), precision)
                                           : math::sqrt(numeric_limits<R>::epsilon(precision));
-  R absolute = scalar_at_precision<R>(options.absolute_tolerance, precision);
+  R absolute = scalar_at_precision<R>(assume_exact(options.absolute_tolerance), precision);
   if (!uni20::isfinite(relative) || !uni20::isfinite(absolute))
     throw std::invalid_argument("GMRES tolerance is not representable at working precision");
   return {relative, absolute};
@@ -131,25 +131,18 @@ template <RealOrComplex S, class Ops, class V> std::optional<make_real_t<S>> nor
   else
   {
     S square = scalar_at_precision<S>(ops.inner_product(v, v), p);
-    if (!uni20::isfinite(square) || math::real(square) < 0) return {};
-    return math::sqrt(scalar_at_precision<R>(math::real(square), p));
-  }
-}
-
-template <RealOrComplex S, class Ops, class V> void normalize(Ops& ops, V& v, make_real_t<S> const& length, Precision p)
-{
-  using R = make_real_t<S>;
-  auto one = scalar_at_precision<R>(1, p);
-  R inverse = one / length;
-  if (uni20::isfinite(inverse) && inverse != 0)
-    ops.scal(v, scalar_at_precision<S>(inverse, p));
-  else
-  {
-    // A finite vector norm can have an unrepresentable reciprocal. Two
-    // square-root factors avoid overflowing the scale before applying it.
-    S factor = scalar_at_precision<S>(one / math::sqrt(length), p);
-    ops.scal(v, factor);
-    ops.scal(v, factor);
+    if constexpr (!has_runtime_precision_v<S>)
+    {
+      auto length = detail::inner_product_norm<S>(ops, v, square);
+      // A rounded negative square must recover a positive norm before GMRES can use it.
+      if (math::real(square) < 0 && length == R{}) return {};
+      return length;
+    }
+    else
+    {
+      if (!uni20::isfinite(square) || math::real(square) < 0) return {};
+      return math::sqrt(scalar_at_precision<R>(math::real(square), p));
+    }
   }
 }
 
@@ -238,7 +231,7 @@ GmresInfo<make_real_t<S>> gmres_with_info(Ops& ops, Op& op, P& preconditioner, V
     basis.reserve(m + 1);
     basis.push_back(ops.allocate_like(b));
     ops.copy(basis.back(), residual);
-    gmres_detail::normalize<S>(ops, basis.back(), *beta, precision);
+    if (!detail::try_normalize<S>(ops, basis.back(), *beta, precision)) return fail(GmresStatus::nonfinite_result);
     std::fill(h.begin(), h.end(), zero);
     std::fill(g.begin(), g.end(), zero);
     g[0] = scalar_at_precision<S>(*beta, precision);
@@ -281,7 +274,7 @@ GmresInfo<make_real_t<S>> gmres_with_info(Ops& ops, Op& op, P& preconditioner, V
       {
         basis.push_back(ops.allocate_like(b));
         ops.copy(basis.back(), work);
-        gmres_detail::normalize<S>(ops, basis.back(), *after, precision);
+        if (!detail::try_normalize<S>(ops, basis.back(), *after, precision)) return fail(GmresStatus::nonfinite_result);
       }
       for (std::size_t k = 0; k < j; ++k)
         gmres_detail::rotate(rotations[k], H(k, j), H(k + 1, j));

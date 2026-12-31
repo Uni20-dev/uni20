@@ -53,7 +53,7 @@ template <class C> void crossed()
     if (scale) std::fill_n(out.data(), 16, old);
     auto const beta = [&] {
       if constexpr (C::runtime)
-        return C::scalar(scale).at(Precision::bits(37));
+        return S(scale, Precision::bits(320));
       else
         return C::scalar(scale);
     }();
@@ -117,7 +117,7 @@ TEST(PackedContractionPrecision, Runtime)
 template <class S> void shared_budget()
 {
   Shape shape(2, 2, 2, 2);
-  auto const p = Precision::bits(113), low = Precision::bits(32), high = Precision::bits(320);
+  auto const p = Precision::bits(113), low = Precision::bits(128), high = Precision::bits(320);
   auto const op = contract_op<4, 4, 2>{make_contraction_axes<4, 4>(std::array<Pair, 2>{{{1, 1}, {3, 3}}})};
   Tensor<S, 4> a(uninitialized, shape), out(uninitialized, shape, p);
   auto input = std::as_const(a).mdspec();
@@ -137,7 +137,7 @@ template <class S> void shared_budget()
   a.data()[15] = S{exact_rational("1/3")};
   auto const components = Complex<S> ? 2u : 1u;
   auto const finite =
-      components * (8 * mpfr_custom_get_size(32) + 7 * mpfr_custom_get_size(320) + 16 * mpfr_custom_get_size(113));
+      components * (8 * mpfr_custom_get_size(128) + 7 * mpfr_custom_get_size(320) + 16 * mpfr_custom_get_size(113));
   // 1/3 occupies two limbs, the imaginary component 0/1 adds one.
   auto const exact = (Complex<S> ? 3u : 2u) * sizeof(mp_limb_t);
   auto const bytes = 32 * sizeof(S) + finite + exact;
@@ -172,12 +172,12 @@ TEST(PackedContractionPrecision, LargerLowPrecisionPackCanFitWhenTheSmallerPackE
   using S = mpreal;
   auto const p = Precision::bits(113);
   Tensor<S, 3> a(dextents<index_type, 3>{2, 2, 2}, Precision::bits(2048));
-  Tensor<S, 3> b(dextents<index_type, 3>{2, 2, 3}, Precision::bits(32));
+  Tensor<S, 3> b(dextents<index_type, 3>{2, 2, 3}, Precision::bits(128));
   std::fill_n(a.data(), 8, S{2});
   std::fill_n(b.data(), 12, S{3});
   DenseMatrix<S> out(2, 3, p);
   auto const axes = std::array<Pair, 2>{{{1, 1}, {2, 0}}};
-  auto const limit = 12 * (sizeof(S) + mpfr_custom_get_size(32));
+  auto const limit = 12 * (sizeof(S) + mpfr_custom_get_size(128));
   auto packed = PackedGemmContractionBackend{BlasBackend{}, limit};
   contract(packed, out, S{1}, a, b, axes, S{}, p);
   EXPECT_EQ((out[1, 2]), S{24});

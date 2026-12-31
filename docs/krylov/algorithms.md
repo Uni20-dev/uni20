@@ -49,7 +49,12 @@ original norm is treated as breakdown and checked against the true residual.
 Optional original-operator 2-norm, inverse 2-norm and condition estimates provide
 backward-error and solution-error estimates, without extra matvecs or changing
 the stopping policy. Refinement evaluates its outer diagnostics at residual
-precision; inner estimates are supplied independently.
+precision. Supply inner estimates independently. Tolerances are comparison
+limits, so the solver accepts their stored values even at fewer bits.
+Operator estimates enter the returned diagnostics and must have at least
+the diagnostic precision or be exact. To accept a lower-precision estimate
+explicitly, use `assume_exact(estimate).at(p)`. Refinement uses the stored
+working solution at residual precision when computing corrections.
 
 ## Matrix-Free Boundary
 
@@ -63,6 +68,32 @@ does not inspect vector storage and assumes only vector allocation, copy,
 `axpy`, scaling, zeroing, norm, inner product, and `matvec` operations. The
 problem dimension comes from the operation object and is checked against the
 prototype or initial vector.
+
+A backend can supply a scaled `norm(x)` to avoid squaring extreme
+magnitudes. Otherwise the solver measures `inner_product(x, x)`. For
+fixed-precision types, the solver retries up to twice on a copy scaled
+by powers of two. It scales down for a nonfinite square and up for a
+finite square with a nonpositive or subnormal real part. Both cases can
+occur with a positive definite mass matrix. Terms of opposite signs in
+`x* B x` can overflow and sum to NaN, or round in the subnormal range
+and leave a zero or negative sum. The solver undoes the scale after
+taking the square root. Lanczos and Arnoldi reject nonfinite norms and
+zero start norms. The exponential actions return zero for a zero vector.
+
+When the Taylor action needs the initial norm, a nonfinite value raises
+`std::invalid_argument`. A nonfinite term or state norm during iteration
+instead signals nonconvergence, with or without a norm hook. The default
+is to throw `std::runtime_error`. With `throw_on_nonconvergence = false`,
+the result has `converged = false` and an infinite `estimated_error`.
+
+Normalization usually takes one reciprocal scaling. If the reciprocal
+lies outside the scalar range, two inverse square-root factors bring the
+vector to unit scale. A subnormal norm can have very few significant bits,
+so the solver measures the rescaled vector again and corrects its length.
+Projected exponential actions multiply by the original norm at the end,
+so rounding a subnormal start norm can still limit their relative accuracy.
+These safeguards cannot recover products lost to overflow or underflow
+inside a caller's matrix-vector operation.
 
 Lanczos, Arnoldi, GMRES and exponential actions inherit the replay conditions
 of the initial vector, matvec, inner products, norms and projected dense solves.
@@ -115,7 +146,13 @@ host-resident and uses the ordinary LAPACK path.
 
 Generalized symmetric paths may additionally use `metric_inner_product(x, y)`.
 When it is absent, the current wrapper applies `B*y` into backend-owned scratch
-and then calls the ordinary inner product.
+and then calls the ordinary inner product. Generalized Lanczos measures
+the start in the metric first. If the metric norm itself is zero or
+unrepresentable, it retries on the Euclidean unit vector, with or without
+a backend norm hook. The basis and residuals use the metric norm throughout.
+For a singular mass matrix, a residual in the null space of `B` has zero
+metric norm even if its entries are large. If scaling up the copy produces
+a nonfinite product, the solver keeps the last finite square and its scale.
 
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg
@@ -183,6 +220,18 @@ The transformed path supports the following eigenvalue maps:
 | `Buckling` | `lambda = sigma * theta / (theta - 1)` |
 | `Cayley` | `lambda = sigma * (theta + 1) / (theta - 1)` |
 | `GeneralizedInverse` | `lambda = theta` |
+
+Only eigenvalues are mapped. Residual bounds, diagnostics and convergence
+tests refer to the transformed operator `OP`, including for generalized
+problems. A pole raises `std::domain_error`. An out-of-range result raises
+`std::overflow_error`. Buckling and Cayley form the ratio first when the
+numerator product risks overflow. Shift-invert can add the two terms at
+half scale when the reciprocal alone would overflow.
+
+Implicit QR compares the off-diagonal magnitude with
+`epsilon * abs(d[i]) + epsilon * abs(d[i+1])`. Near the scalar limits,
+a common power of two scales the tridiagonal and the shifts during
+the rotations. The returned tridiagonal has its original scale.
 
 ### Nonsymmetric Arnoldi
 
@@ -489,7 +538,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `step_norm_limit` | `0.5` | Taylor exponential action | Target upper bound for `||h A||` in each scaled Taylor step. |
 | `max_taylor_degree` | `200` | Taylor exponential action | Maximum Taylor degree within one scaled step. |
 | `max_scaling_steps` | `100000` | Taylor exponential action | Maximum number of scaled Taylor steps. |
-| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a step exceeds its share or the accumulated estimate exceeds the tolerance. |
+| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a term or state norm becomes nonfinite, a step exceeds its share, or the accumulated estimate exceeds the tolerance. |
 | `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, target and error diagnostics. |
 
 ## Default Dimension Policy
@@ -568,7 +617,11 @@ diagnostics.
 
 Diagnostics can include projected eigenvalues, Ritz residual bounds, final
 Lanczos or Arnoldi residual norm, restart counts, and projected departure from
-normality where implemented.
+normality where implemented. For the projected matrix `H`, the departure
+is `||H* H - H H*||_F / max(1, ||H||_F^2)`, where `H*` denotes the
+adjoint. A power of two chosen from the largest component scales the
+matrix before forming the commutator. For `||H||_F < 1` the numerator
+is rescaled to preserve the unit floor in the denominator.
 
 Exponential action results report the action vector, projected dimension,
 matvec count, initial norm, final Krylov residual norm, a top-level

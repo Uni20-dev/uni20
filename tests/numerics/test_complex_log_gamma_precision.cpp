@@ -77,7 +77,7 @@ UNI20_PRECISION_TEST(NumericalScalar, ComplexLogGammaReferenceAccuracy)
   this->RecordProperty("backend", "scalar_math");
   log_gamma_context<R> context(C::precision());
   auto oracle = Precision::bits(1400);
-  auto eps = mpreal(C::epsilon(), oracle);
+  auto eps = scalar_at_precision<mpreal>(assume_exact(C::epsilon()), oracle);
   if constexpr (!C::runtime)
   {
     auto const one = C::real(1), eighth = one / C::real(8);
@@ -89,17 +89,23 @@ UNI20_PRECISION_TEST(NumericalScalar, ComplexLogGammaReferenceAccuracy)
     // exceeds the range, for each native exponent range and significand size.
     for (int i = 0; i < 24; ++i) x = target / (math::log(x) - one + angular);
     auto const y = x * eighth;
-    complex<mpreal> const z(mpreal(x, oracle), mpreal(y, oracle));
+    complex<mpreal> const z(scalar_at_precision<mpreal>(assume_exact(x), oracle),
+                            scalar_at_precision<mpreal>(assume_exact(y), oracle));
     auto const unit = mpreal(1, oracle), half = unit / 2;
     // Independent leading Stirling expression: the O(1/z) correction is far
     // below an output ULP here. MPFR is an oracle, never the native evaluator.
     auto const log_z = math::log(z);
     auto const expected = (z - half) * log_z - z + math::log((pi<mpreal> * unit) * 2) / 2;
-    ASSERT_GT(mpreal(x, oracle) * (log_z.real() - unit), mpreal(maximum, oracle));
-    ASSERT_LT(expected.real(), mpreal(maximum, oracle));
+    ASSERT_GT(scalar_at_precision<mpreal>(assume_exact(x), oracle) * (log_z.real() - unit),
+              scalar_at_precision<mpreal>(assume_exact(maximum), oracle));
+    ASSERT_LT(expected.real(), scalar_at_precision<mpreal>(assume_exact(maximum), oracle));
     auto const actual = context.log_gamma_right(C::scalar(x, y));
-    EXPECT_LE(math::abs(mpreal(actual.value.real(), oracle) / expected.real() - unit), eps * 32);
-    EXPECT_LE(math::abs(mpreal(actual.value.imag(), oracle) / expected.imag() - unit), eps * 32);
+    EXPECT_LE(
+        math::abs(scalar_at_precision<mpreal>(assume_exact(actual.value.real()), oracle) / expected.real() - unit),
+        eps * 32);
+    EXPECT_LE(
+        math::abs(scalar_at_precision<mpreal>(assume_exact(actual.value.imag()), oracle) / expected.imag() - unit),
+        eps * 32);
   }
   for (auto const& ref : complex_log_gamma_references)
   {
@@ -117,11 +123,13 @@ UNI20_PRECISION_TEST(NumericalScalar, ComplexLogGammaReferenceAccuracy)
     auto g = context.log_gamma_right(z), ratio = context.log_gamma_ratio_right(z, convert(ref.shift));
     auto measure = [&](auto const& result, char const* re, char const* im, bool relative) {
       mpreal const rr(re, oracle), ri(im, oracle);
-      auto error = math::hypot(mpreal(result.value.real(), oracle) - rr, mpreal(result.value.imag(), oracle) - ri);
+      auto error = math::hypot(scalar_at_precision<mpreal>(assume_exact(result.value.real()), oracle) - rr,
+                               scalar_at_precision<mpreal>(assume_exact(result.value.imag()), oracle) - ri);
       auto scale = math::hypot(rr, ri);
       if (!relative) scale += mpreal(1, oracle);
       EXPECT_LE(error, eps * scale * 256);
-      EXPECT_LE(error, mpreal(result.truncation_bound, oracle) + mpreal(result.roundoff_indicator, oracle));
+      EXPECT_LE(error, scalar_at_precision<mpreal>(assume_exact(result.truncation_bound), oracle) +
+                           scalar_at_precision<mpreal>(assume_exact(result.roundoff_indicator), oracle));
       C::expect_precision(result.value);
     };
     measure(g, ref.gamma_re, ref.gamma_im, false);

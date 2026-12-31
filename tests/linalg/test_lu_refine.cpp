@@ -260,10 +260,11 @@ KernelAttempt try_kernel(FailSecondCorrection backend, lu_solve_op const& op, A&
 
 TEST(LuRefinementApi, LaterSolveFailurePreservesPublishedIterate)
 {
-  DenseMatrix<float> a(1, 1), b(1, 1);
-  a[0, 0] = 3;
+  DenseMatrix<double> a(1, 1), b(1, 1);
+  DenseMatrix<float> low(1, 1);
+  low[0, 0] = a[0, 0] = 3;
   b[0, 0] = 1;
-  auto factor = lu_factor(CpuReferenceBackend{}, a);
+  auto factor = lu_factor(CpuReferenceBackend{}, low);
   auto p = LuRefinementPrecision<float, double, long double>::native();
   auto initial = lu_refine_with_info(factor, a, b, p, {.max_iterations = 0});
   int calls = 0;
@@ -382,6 +383,19 @@ TEST(LuRefinementApi, StrictAndOptionErrors)
   EXPECT_DEATH((void)lu_refine_with_info(a, bad, p), "matching RHS");
 }
 
+#if UNI20_HAS_MPREAL
+TEST(LuRefinementApi, NativeDataMustSupplyTheRuntimeWorkingPrecision)
+{
+  DenseMatrix<double> a(1, 1), b(1, 1);
+  a[0, 0] = b[0, 0] = 1;
+  LuRefinementPrecision<double, mpreal, mpreal> p{native_precision<double>(), Precision::bits(128),
+                                                  Precision::bits(256)};
+  EXPECT_THROW((void)lu_refine_with_info(CpuReferenceBackend{}, a, b, p), std::invalid_argument);
+  auto factor = lu_factor(CpuReferenceBackend{}, a);
+  EXPECT_THROW((void)lu_refine_with_info(CpuReferenceBackend{}, factor, a, b, p), std::invalid_argument);
+}
+#endif
+
 #if UNI20_HAS_MPLAPACK_MPREAL
 template <class S> void check_runtime_factors()
 {
@@ -399,6 +413,15 @@ template <class S> void check_runtime_factors()
   a[1, 1] = phase * 2;
   b[0, 0] = phase;
   auto factor = lu_factor(LapackBackend{}, a, pf);
+  auto low_a = at_precision(a, pf), low_b = at_precision(b, pf);
+  auto work_a = at_precision(a, pw), work_b = at_precision(b, pw);
+  EXPECT_THROW((void)lu_refine_with_info(LapackBackend{}, factor, low_a, work_b, p), std::invalid_argument);
+  EXPECT_THROW((void)lu_refine_with_info(LapackBackend{}, factor, work_a, low_b, p), std::invalid_argument);
+  EXPECT_THROW((void)lu_refine_with_info(LapackBackend{}, low_a, work_b, p), std::invalid_argument);
+  EXPECT_THROW((void)lu_refine_with_info(LapackBackend{}, work_a, low_b, p), std::invalid_argument);
+  EXPECT_TRUE(lu_refine_with_info(LapackBackend{}, work_a, work_b, p).info.succeeded());
+  EXPECT_TRUE(
+      lu_refine_with_info(LapackBackend{}, factor, assume_exact(low_a), assume_exact(low_b), p).info.succeeded());
   auto result = lu_refine_with_info(LapackBackend{}, factor, a, b, p);
   ASSERT_TRUE(result.info.succeeded());
   EXPECT_EQ(precision_of(*result.solution), pw);
@@ -408,7 +431,7 @@ template <class S> void check_runtime_factors()
   EXPECT_TRUE((a[0, 0].is_exact()));
   EXPECT_GT(result.columns[0].corrections, 0);
   auto reference = mpreal("2/5", Precision::bits(512));
-  EXPECT_LT(abs(uni20::real((*result.solution)[0, 0]).at(reference.precision()) - reference),
+  EXPECT_LT(abs(assume_exact(uni20::real((*result.solution)[0, 0])).at(reference.precision()) - reference),
             mpreal("1e-38", reference.precision()));
   p.factor = Precision::exact();
   EXPECT_THROW((void)lu_refine_with_info(a, b, p), std::logic_error);

@@ -62,7 +62,7 @@ template <class S> class ProductCoefficients : public testing::Test {};
 using RuntimeCoefficients = testing::Types<mpreal, complex<mpreal>>;
 TYPED_TEST_SUITE(ProductCoefficients, RuntimeCoefficients);
 
-TYPED_TEST(ProductCoefficients, InferFromTensorsWithoutRaisingCoefficients)
+TYPED_TEST(ProductCoefficients, RejectsNarrowCoefficientsBeforePreparingOutput)
 {
   using S = TypeParam;
   using M = DenseMatrix<S>;
@@ -86,7 +86,7 @@ TYPED_TEST(ProductCoefficients, InferFromTensorsWithoutRaisingCoefficients)
     auto run = [&](S const& coefficient, bool scheduled, std::optional<Precision> request = {}) {
       SCOPED_TRACE(scheduled);
       auto const supplied = precision_of(coefficient);
-      bool const reject = !request && supplied == low;
+      bool const reject = supplied == low;
       auto const initial = beta || call == Call::Add ? p : low;
       index_type const rows = call == Call::Assign ? 2 : 1;
       M a(1, 1, p), b(1, 1, p), out(rows, 1, initial);
@@ -122,7 +122,7 @@ TYPED_TEST(ProductCoefficients, InferFromTensorsWithoutRaisingCoefficients)
           EXPECT_TRUE(message.contains(beta ? "beta" : "alpha"));
           EXPECT_TRUE(message.contains("128"));
           EXPECT_TRUE(message.contains("256"));
-          EXPECT_TRUE(message.contains("explicit"));
+          EXPECT_TRUE(message.contains("assume_exact"));
         }
         auto const& result = inspect();
         EXPECT_EQ(result.extent(0), reject ? rows : 1);
@@ -166,6 +166,45 @@ TYPED_TEST(ProductCoefficients, InferFromTensorsWithoutRaisingCoefficients)
   }
 }
 
+TYPED_TEST(ProductCoefficients, CheckAllLogicalInputsBeforeChangingTheOutput)
+{
+  using S = TypeParam;
+  using M = DenseMatrix<S>;
+  auto const low = Precision::bits(64), p = Precision::bits(128), high = Precision::bits(256);
+  M a(1, 2, p), b(uninitialized, 2, 1), out(2, 1, low);
+  a[0, 0] = a[0, 1] = S{1};
+  b[0, 0] = S(1, high);
+  b[1, 0] = S(0, low);
+  out[0, 0] = S{7};
+  EXPECT_THROW((void)at_precision(b, p), std::invalid_argument);
+  EXPECT_THROW(linalg::assign_product(out, a, b, S{1}, p), std::invalid_argument);
+  auto unchanged = [&](M const& value) {
+    EXPECT_EQ(value.extent(0), 2);
+    EXPECT_EQ(value.default_precision(), low);
+    EXPECT_EQ((value[0, 0]), S{7});
+  };
+  unchanged(out);
+  M c(1, 1, low);
+  c[0, 0] = S{3};
+  EXPECT_THROW(linalg::contract(c, S{1}, a, b, matrix_axes, S{0}, p), std::invalid_argument);
+  auto accepted = at_precision(assume_exact(b), p);
+  EXPECT_THROW(linalg::gemm(c, 1, a, accepted, 1, p), std::invalid_argument);
+  EXPECT_EQ(c.default_precision(), low);
+  EXPECT_EQ((c[0, 0]), S{3});
+  M wider(1, 1, high);
+  wider[0, 0] = S{3};
+  linalg::gemm(wider, 1, a, accepted, 1, p);
+  EXPECT_EQ(wider.default_precision(), p);
+  EXPECT_EQ((wider[0, 0]), S{4});
+
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  async::Async<M> lhs(std::move(a)), rhs(std::move(b)), y(std::move(out));
+  linalg::assign_product(y, lhs, rhs, S{1}, p);
+  EXPECT_THROW((void)y.get_wait(scheduler), std::invalid_argument);
+  unchanged(y.unsafe_value_ref());
+}
+
 TYPED_TEST(ProductCoefficients, FiniteZerosAndEmptyProductsStillCheckPrecision)
 {
   using S = TypeParam;
@@ -207,8 +246,8 @@ TYPED_TEST(ReferenceProduct, ConvertsBeforeMultiplicationAndAccumulatesAtTheRequ
   using S = typename C::scalar_type;
   auto const p = C::precision(), high = Precision::bits(C::digits() + 32), low = Precision::bits(32);
   auto const backend = linalg::CpuReferenceBackend{};
-  DenseMatrix<S> a(1, 2, high), b(2, 1, low);
-  auto const delta = C::power_of_two(-C::digits()).at(high);
+  DenseMatrix<S> a(1, 2, high), b(2, 1, p);
+  auto const delta = assume_exact(C::power_of_two(-C::digits())).at(high);
   a[0, 0] = C::scalar(mpreal(1, high) + delta, mpreal(0, high));
   a[0, 1] = S{-1};
   b[0, 0] = b[1, 0] = S{1};
@@ -222,11 +261,11 @@ TYPED_TEST(ReferenceProduct, ConvertsBeforeMultiplicationAndAccumulatesAtTheRequ
   EXPECT_EQ((assigned[0, 0]), S{0});
   C::expect_precision(assigned[0, 0]);
 
-  a[0, 0] = C::scalar(mpreal(1, high) + C::gap().at(high), mpreal(2, high));
-  a[0, 1] = C::scalar(-3, 1).at(high);
-  b[1, 0] = C::scalar(2, -3).at(low);
+  a[0, 0] = C::scalar(mpreal(1, high) + assume_exact(C::gap()).at(high), mpreal(2, high));
+  a[0, 1] = assume_exact(C::scalar(-3, 1)).at(high);
+  b[1, 0] = C::scalar(2, -3);
   auto const alpha = C::scalar(mpreal(1, high) + delta, mpreal(1, high));
-  auto const old = C::scalar(3, 4).at(high);
+  auto const old = assume_exact(C::scalar(3, 4)).at(high);
   S sum(p);
   for (int k = 0; k < 2; ++k)
     sum += uni20::conj(a[0, k].at(p)) * b[k, 0].at(p);
@@ -370,7 +409,7 @@ TYPED_TEST(MpfrContraction, DirectGemmRetainsSubDoubleIncrementsAndIgnoresOldOut
   EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
 }
 
-TYPED_TEST(MpfrContraction, ExplicitPrecisionOverridesDefaultsAndRoundsInputs)
+TYPED_TEST(MpfrContraction, ExplicitPrecisionOnlyRoundsOrdinaryInputs)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -381,11 +420,14 @@ TYPED_TEST(MpfrContraction, ExplicitPrecisionOverridesDefaultsAndRoundsInputs)
   EXPECT_THROW(linalg::contract(out, S{1}, a, b, matrix_axes, S{0}), std::invalid_argument);
   EXPECT_FALSE((out[0, 0].initialized()));
   DispatchCounts counts;
-  linalg::contract(out, S{1}, a, b, matrix_axes, S{0}, p);
+  EXPECT_THROW(linalg::contract(out, S{1}, a, b, matrix_axes, S{0}, p), std::invalid_argument);
+  EXPECT_EQ(out.default_precision(), q);
+  EXPECT_FALSE((out[0, 0].initialized()));
+  linalg::contract(out, S{1}, a, assume_exact(b), matrix_axes, S{0}, p);
   EXPECT_EQ((out[0, 0]), (a[0, 0]));
   EXPECT_EQ(out.default_precision(), p);
   // An accumulating output is an input too, so without a request its precision must agree.
-  auto const b_at_p = at_precision(b, p);
+  auto const b_at_p = at_precision(assume_exact(b), p);
   DenseMatrix<S> low(1, 1, q);
   EXPECT_THROW(linalg::contract(low, S{1}, a, b_at_p, matrix_axes, S{1}), std::invalid_argument);
   // A view cannot change the precision of its tensor, so a view of `out`, now at p, is not an

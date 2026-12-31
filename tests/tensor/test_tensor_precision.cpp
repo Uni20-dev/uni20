@@ -37,9 +37,9 @@ TEST(TensorPrecision, ElementsKeepThePrecisionOfTheirTensor)
   EXPECT_THROW((a[0, 1] = mpreal("0.2", q)), std::invalid_argument);
   EXPECT_THROW((a[0, 1] = mpreal("0.2", high)), std::invalid_argument);
   EXPECT_EQ((a[0, 1]), mpreal("0.1", p));
-  a[0, 1] = mpreal("0.2", q).at(p); // An explicit conversion is accepted.
+  a[0, 1] = assume_exact(mpreal("0.2", q)).at(p); // An explicit conversion is accepted.
   EXPECT_EQ((a[0, 1].precision()), p);
-  EXPECT_EQ((a[0, 1]), mpreal("0.2", q).at(p));
+  EXPECT_EQ((a[0, 1]), assume_exact(mpreal("0.2", q)).at(p));
 
   // Arithmetic is unchanged: an exact operand is neutral and another finite precision is an error.
   a[1, 0] = mpreal(2, p);
@@ -346,7 +346,8 @@ TEST(TensorPrecision, ConversionBuildsAnotherTensor)
   EXPECT_THROW((void)common_default_precision(a, b), std::invalid_argument);
 
   // Converting back up cannot restore the digits that were rounded away.
-  auto c = at_precision(b, p);
+  EXPECT_THROW((void)at_precision(b, p), std::invalid_argument);
+  auto c = at_precision(assume_exact(b), p);
   EXPECT_EQ(common_default_precision(a, c), p);
   EXPECT_EQ((c[1, 0]), 1.5_mp);
   EXPECT_EQ((c[1, 0].precision()), p);

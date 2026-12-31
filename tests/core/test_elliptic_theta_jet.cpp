@@ -306,15 +306,16 @@ TEST(ThetaJetMpfr, IndependentProductsAndPrecisionGrowth)
         R t(ts, p);
         C u(R("0.2", p), R("0.1", p));
         auto jet = elliptic_theta_jet(k, u, t);
-        auto reference = product_reference(k, u.at(hp), t.at(hp));
+        auto reference = product_reference(k, assume_exact(u).at(hp), assume_exact(t).at(hp));
         R worst(0, hp);
         for (unsigned d = 0; d < 3; ++d)
         {
           EXPECT_EQ(precision_of(jet.derivative[d]), p);
-          C const value = math::exp(jet.log_scale.at(hp)) * jet.derivative[d].at(hp);
+          C const value = math::exp(assume_exact(jet.log_scale).at(hp)) * assume_exact(jet.derivative[d]).at(hp);
           R const error = math::abs(value - reference[d]) / (R(1, hp) + math::abs(reference[d]));
           worst = std::max(worst, error);
-          EXPECT_LT(error, 32 * numeric_limits<R>::epsilon(t).at(hp) * (1 + math::abs(jet.log_scale.at(hp))));
+          EXPECT_LT(error, 32 * assume_exact(numeric_limits<R>::epsilon(t)).at(hp) *
+                               (1 + math::abs(assume_exact(jet.log_scale).at(hp))));
         }
         EXPECT_EQ(precision_of(jet.log_scale), p);
         EXPECT_LT(worst, previous / R("1e15", hp));
@@ -347,9 +348,9 @@ TEST(ThetaJetMpfr, ExactInputsTinyArgumentsAndZeros)
     R t("0.1", p);
     C u(R("1e-100", p), R("-1e-100", p));
     auto jet = elliptic_theta_jet(k, u, t);
-    auto expected = product_reference(k, u.at(hp), t.at(hp));
+    auto expected = product_reference(k, assume_exact(u).at(hp), assume_exact(t).at(hp));
     EXPECT_GT(math::abs(jet.derivative[1]), zero);
-    C value = math::exp(jet.log_scale.at(hp)) * jet.derivative[1].at(hp);
+    C value = math::exp(assume_exact(jet.log_scale).at(hp)) * assume_exact(jet.derivative[1]).at(hp);
     EXPECT_LT(math::abs(value / expected[1] - R(1, hp)), R("1e-70", hp));
     auto at_zero = elliptic_theta_jet(k, cz, t);
     EXPECT_EQ(at_zero.derivative[1], cz);

@@ -3,27 +3,12 @@
 #include <uni20/linalg/operation_scalar.hpp>
 #include <uni20/tensor/precision.hpp>
 
-#include <stdexcept>
-#include <string>
-
 namespace uni20::linalg::detail
 {
-// The tensor defaults or the LU factors have already selected the precision.
-// A wider argument can be rounded, but widening cannot recover missing digits.
-inline void require_operand_precision(Precision supplied, Precision operation, char const* argument, char const* remedy)
-{
-  if (!operation.is_exact() && !supplied.is_exact() && supplied.bit_count() < operation.bit_count())
-    throw std::invalid_argument(std::string(argument) + " has " + std::to_string(supplied.bit_count()) +
-                                " bits but the operation uses " + std::to_string(operation.bit_count()) + " bits. " +
-                                remedy);
-}
-
 template <class S> void require_coefficient_precision(S const& value, Precision p, char const* argument)
 {
   if constexpr (has_runtime_precision_v<S>)
-    if (value.initialized())
-      require_operand_precision(precision_of(value), p, argument,
-                                "Compute the coefficient at the operation precision or pass an explicit precision.");
+    if (value.initialized()) uni20::detail::require_rounding(value, p, argument);
 }
 
 // Keep the mark until the other operands have selected the precision.
@@ -67,11 +52,10 @@ auto product_coefficients(Out const& output, Alpha const& alpha, Beta const& bet
     }
   }();
   auto alpha_scalar = product_coefficient<S>(alpha, p);
-  if (infer)
-  {
-    require_coefficient_precision(alpha_scalar, p, alpha_name);
-    require_coefficient_precision(beta_scalar, p, beta_name);
-  }
+  require_coefficient_precision(alpha_scalar, p, alpha_name);
+  require_coefficient_precision(beta_scalar, p, beta_name);
+  if constexpr (has_runtime_precision_v<S>)
+    if (!infer && beta_scalar != S{}) uni20::detail::require_tensor_precision(output, p, "output");
   return std::pair{std::move(alpha_scalar), std::move(beta_scalar)};
 }
 } // namespace uni20::linalg::detail

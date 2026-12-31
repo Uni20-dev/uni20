@@ -86,6 +86,8 @@ class mpcomplex {
       }
       else
       {
+        detail::require_rounding(re, p, "real component");
+        detail::require_rounding(im, p, "imaginary component");
         re.copy_to(mpc_realref(this->approximate()));
         im.copy_to(mpc_imagref(this->approximate()));
       }
@@ -109,7 +111,7 @@ class mpcomplex {
     mpcomplex(std::string_view re, std::string_view im, Precision p) : mpcomplex(mpreal(re, p), mpreal(im, p)) {}
     mpcomplex(mpcomplex const& other, Precision p) : mpcomplex(p)
     {
-      other.require_value();
+      detail::require_rounding(other, p);
       if (p.is_exact())
       {
         if (!other.is_exact())
@@ -121,7 +123,14 @@ class mpcomplex {
     }
     /// \brief Copy a valid borrowed MPC value at finite component precision.
     /// \pre value points to an initialized MPC object during this call.
-    explicit mpcomplex(mpc_srcptr value, Precision p) : mpcomplex(p) { mpc_set(this->approximate(), value, MPC_RNDNN); }
+    explicit mpcomplex(mpc_srcptr value, Precision p) : mpcomplex(p)
+    {
+      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_realref(value))), p, "real component",
+                               [&] { return mpfr_number_p(mpc_realref(value)); });
+      detail::require_rounding(Precision::bits(mpfr_get_prec(mpc_imagref(value))), p, "imaginary component",
+                               [&] { return mpfr_number_p(mpc_imagref(value)); });
+      mpc_set(this->approximate(), value, MPC_RNDNN);
+    }
     /// \brief Copy a value, together with a finite precision it keeps.
     /// \details The restriction to exact values, which keeps an element of an exact tensor exact, is
     ///          not copied: a copy of an exact value is an ordinary exact value. It moves with the value.
@@ -229,6 +238,7 @@ class mpcomplex {
       else
         mpc_set(destination, this->native_handle(), MPC_RNDNN);
     }
+    /// \brief Round to p. Use \c assume_exact to retain the stored digits at a higher precision.
     mpcomplex at(Precision p) const { return mpcomplex(*this, p); }
     /// \brief Return an owning component with the same exact/approximate state.
     mpreal real() const
@@ -278,6 +288,7 @@ class mpcomplex {
     mpcomplex& operator/=(exact_rational const& rhs);
 
   private:
+    friend struct detail::stored_scalar_access;
     friend struct detail::mpcomplex_access;
     explicit mpcomplex(detail::exact_complex q) : value_(std::move(q)) {}
     void require_value() const
@@ -288,8 +299,8 @@ class mpcomplex {
     {
       auto const q = component.precision();
       if (!q.is_exact() && q != p)
-        throw std::invalid_argument(
-            "complex<mpreal>: a value keeps its precision; convert the component with at(p) first");
+        throw std::invalid_argument("complex<mpreal>: a value keeps its precision. Round the component with at(p) or "
+                                    "compute it with as many bits");
     }
     mpc_ptr approximate()
     {
@@ -339,7 +350,8 @@ class mpcomplex {
         return;
       }
       if (!v.is_exact() && mpc_get_prec(std::get<detail::mpc_value>(v.value_).value) != bits)
-        throw std::invalid_argument("complex<mpreal>: a value keeps its precision; convert the value with at(p) first");
+        throw std::invalid_argument(
+            "complex<mpreal>: a value keeps its precision. Round the value with at(p) or compute it with as many bits");
       auto* current = std::get_if<detail::mpc_value>(&value_);
       if (current == nullptr)
       {

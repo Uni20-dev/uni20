@@ -65,7 +65,15 @@ numerical work. There is no ambient or `native` precision value.
 auto p = uni20::precision_of(value);
 auto zero = uni20::scalar_at_precision<Real>(0, p);
 auto eps = uni20::numeric_limits<Real>::epsilon(p);
+auto inf = uni20::numeric_limits<Real>::infinity(p);
+auto nan = uni20::numeric_limits<Real>::quiet_NaN(p);
 ```
+
+The infinity and quiet NaN queries take a finite precision. Native real
+types require their own precision and also accept a call without arguments.
+Runtime scalar conversions allow a nonfinite component at any finite
+precision. See the [rounding policy](precision_policy.md) for the checks on
+finite components and tensors.
 
 For native real or complex values, `precision_of` returns the significand size of
 the real component type. `native_precision<T>()` is its `constexpr`, type-only
@@ -92,13 +100,15 @@ result precision: native results must match their type, while runtime conversion
 happens inside the backend. Approximation-only operations require finite precision.
 Dense async operations infer defaults after awaiting their readable inputs.
 
-When `gemm`, `assign_product`, `add_product` or dense `contract` infers a
-finite precision, each runtime coefficient must be exact or have at least
-that many bits. A nonempty right-hand side in a solve with reusable LU
-factors must be exact or have at least the factors' precision. Fewer bits
-cause `std::invalid_argument` before output preparation. More bits are rounded.
-An explicit product precision permits conversion in either direction. See
-[runtime precision in operations](mpreal.md#operations).
+Under the [precision policy](precision_policy.md), a finite input with fewer bits
+than the operation precision causes `std::invalid_argument` before output
+preparation. Wider inputs are rounded silently and exact inputs are accepted.
+This covers product coefficients, an accumulation's old output and a
+nonempty right-hand side with reusable LU factors. `x.at(p)`,
+`scalar_at_precision<S>(x, p)`, `scalar_like(exemplar, x)` and
+`at_precision(tensor, p)` follow the same rule for runtime precision. A
+native floating-point input contributes its component type's digits, even
+for zero. See [runtime precision in operations](mpreal.md#operations).
 
 Use `assume_exact(x)` when the stored digits are the intended input.
 The scalar wrapper owns its value and has no implicit conversion. Use

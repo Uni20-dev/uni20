@@ -58,7 +58,9 @@ incompatible requests before output mutation or resizing. Without an explicit
 request, runtime operations infer precision from participating tensor defaults,
 with exact defaults neutral.
 GEMM includes the output default when `beta` is nonzero. Differing finite
-defaults require an explicit choice. These arguments do not extend provider
+defaults require an explicit choice. A finite input below the selected
+precision is rejected before preparing the output, as described in the
+[precision policy](../tensor/precision_policy.md). These arguments do not extend provider
 coverage to other operations. See the [generic precision contract](../tensor/scalar_policy.md#generic-precision),
 [square solves](linear_solve.md#working-precision), [least squares](least_squares.md), and [LU precision policy](lu.md#precision-and-providers).
 
@@ -209,6 +211,13 @@ sorted. Real input produces consecutive conjugate pairs, positive imaginary
 part first. Uni20 unpacks the provider's real representation into ordinary
 complex columns. See [LAPACK GEEV](https://www.netlib.org/lapack/double/dgeev.f)
 for the underlying normalization and pair convention.
+
+The host LAPACK backend checks every logical input entry for NaN and
+infinity before calling `geev`, including the packed path and calls
+without eigenvectors. Under the throwing error policy the failure is
+`uni20::lapack::LapackError` with routine `geev` and `info() == -4`.
+Uni20 assigns this code to identify the matrix argument `A`. The
+provider has not run at this point.
 
 For tridiagonal input, vectors belong to the supplied tridiagonal matrix;
 they do not include any earlier dense-to-tridiagonal transformation. Likewise,

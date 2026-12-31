@@ -108,8 +108,8 @@ KernelAttempt try_kernel(LapackBackend, svd_least_squares_op const&, X& x, A& a,
     return KernelAttempt::success;
   }
   auto av = packed_detail::pack(as, p), bv = packed_detail::pack(bs, p);
-  R cutoff =
-      options.relative_cutoff ? scalar_at_precision<R>(*options.relative_cutoff, p) : numeric_limits<R>::epsilon(p);
+  R cutoff = options.relative_cutoff ? scalar_at_precision<R>(assume_exact(*options.relative_cutoff), p)
+                                     : numeric_limits<R>::epsilon(p);
   if (!least_squares_detail::finite(av.mdspan()) || !least_squares_detail::finite(bv.mdspan()) ||
       !uni20::isfinite(cutoff))
   {

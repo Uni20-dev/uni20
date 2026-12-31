@@ -1,3 +1,4 @@
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/random/fill.hpp>
 #include <uni20/tensor/tensor.hpp>
 
@@ -97,7 +98,7 @@ mpreal reference_unit(Identity leaf, unsigned position, int bits, bool upper, Pr
   Identity nested{(std::uint64_t{outer.words[1]} << 32) + outer.words[0],
                   (std::uint64_t{outer.words[3]} << 32) + outer.words[2]};
   mpreal result(0, reference), place(1, reference);
-  mpreal const half(0.5, reference);
+  mpreal const half("0.5", reference);
   for (int b = 0; b < bits; ++b)
   {
     place *= half;
@@ -138,15 +139,15 @@ TEST(WideRandomTransformTest, NestedDrawKeepsBothUniformPrefixesAndOtherElementP
       EXPECT_EQ(u2.precision(), p);
       auto const r1 = reference_unit(leaf, 2 * group, bits, true, reference);
       auto const r2 = reference_unit(leaf, 2 * group + 1, bits, false, reference);
-      EXPECT_EQ(u1.at(reference), r1);
-      EXPECT_EQ(value_at(leaf, 2 * group + 1, Uniform<R>{.converter = converter}).at(reference), r2);
+      EXPECT_EQ(assume_exact(u1).at(reference), r1);
+      EXPECT_EQ(assume_exact(value_at(leaf, 2 * group + 1, Uniform<R>{.converter = converter})).at(reference), r2);
       if (bits == 256)
       {
         auto const low = Precision::bits(128);
         // Both grids share the raw-bit prefix. The upper endpoint numbers the bins from one.
         R const one_bin = math::ldexp(R{1, reference}, -128);
-        R const low1 = U{low}.open_closed(radial).at(reference);
-        R const low2 = U{low}.closed_open(angular).at(reference);
+        R const low1 = assume_exact(U{low}.open_closed(radial)).at(reference);
+        R const low2 = assume_exact(U{low}.closed_open(angular)).at(reference);
         EXPECT_TRUE(low1 - one_bin < r1 && r1 <= low1);
         EXPECT_TRUE(low2 <= r2 && r2 < low2 + one_bin);
       }
@@ -157,16 +158,17 @@ TEST(WideRandomTransformTest, NestedDrawKeepsBothUniformPrefixesAndOtherElementP
       R const expected[] = {radius * math::cos(angle), radius * math::sin(angle)};
       Pair const normal{.converter = converter};
       auto const z = value_at(leaf, group, Circular{.converter = converter});
-      auto const scale = math::sqrt(R{0.5, reference});
-      auto const eps = numeric_limits<R>::epsilon(p).at(reference);
+      auto const scale = math::sqrt(R{"0.5", reference});
+      auto const eps = assume_exact(numeric_limits<R>::epsilon(p)).at(reference);
       for (unsigned i = 0; i < 2; ++i)
       {
         auto const x = value_at(leaf, 2 * group + i, normal);
         auto const part = i == 0 ? z.real() : z.imag();
         EXPECT_EQ(x.precision(), p);
         EXPECT_EQ(part.precision(), p);
-        EXPECT_TRUE(math::abs(x.at(reference) - expected[i]) <= 8 * eps * math::abs(expected[i]));
-        EXPECT_TRUE(math::abs(part.at(reference) - scale * expected[i]) <= 8 * eps * scale * math::abs(expected[i]));
+        EXPECT_TRUE(math::abs(assume_exact(x).at(reference) - expected[i]) <= 8 * eps * math::abs(expected[i]));
+        EXPECT_TRUE(math::abs(assume_exact(part).at(reference) - scale * expected[i]) <=
+                    8 * eps * scale * math::abs(expected[i]));
       }
     }
   }

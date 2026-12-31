@@ -68,8 +68,9 @@ the precisions of the inputs select the operation precision, including that of
 the output when `beta != 0`.
 Exact tensors are neutral; different finite precisions require an explicit
 override. A fixed result type requires its native precision. With inferred
-finite runtime precision, `alpha` and `beta` must be exact or have at least
-that precision. A lower-precision coefficient throws `std::invalid_argument`
+or explicit finite runtime precision, every input, including `alpha` and
+`beta`, must be exact, marked or have at least that precision. A
+lower-precision input throws `std::invalid_argument`
 before preparing the output. The provider converts accepted runtime inputs
 and coefficients. An owning output takes the operation precision before the
 provider writes. Its values are discarded when `beta == 0` and converted

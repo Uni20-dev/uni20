@@ -109,8 +109,8 @@ template <class C, class F> void sample_accuracy()
   }
   // Regression inputs from the wider prototype scan, transferred without a
   // double intermediate. These are binary80 inputs, not high-precision constants.
-  inputs.push_back(scalar_at_precision<R>(0.3229116324144490426137181493526639997071L, C::precision()));
-  inputs.push_back(scalar_at_precision<R>(0.293864621518922183613254511813650537988L, C::precision()));
+  inputs.push_back(scalar_at_precision<R>(assume_exact(0.3229116324144490426137181493526639997071L), C::precision()));
+  inputs.push_back(scalar_at_precision<R>(assume_exact(0.293864621518922183613254511813650537988L), C::precision()));
   std::uint64_t state = 0x4a6f792d6d617468ULL;
   auto next = [&]() {
     state ^= state << 13;
@@ -209,7 +209,7 @@ template <class C, class F> void accuracy_improvement()
     auto result = evaluate<F>(op, C::real(1) / 8);
     grid_error<C>(result, references[op]);
     auto error = abs(widen(result) - references[op]);
-    auto previous_error = abs(references[op].at(Precision::bits(previous)).at(p) - references[op]);
+    auto previous_error = abs(round_trip(references[op], Precision::bits(previous)) - references[op]);
     EXPECT_LT(error * 16, previous_error);
   }
 }

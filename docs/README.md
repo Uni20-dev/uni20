@@ -10,6 +10,8 @@ material.
   and current boundaries.
 - [Getting Started](getting_started.md): prerequisites, configuration, build,
   CUDA runtime initialization, tests, benchmarks, and Python smoke bindings.
+- [Precision and Rounding](tensor/precision_policy.md): which conversions between
+  precisions are automatic, and which ones a program must request.
 - [Architecture Overview](architecture/overview.md): implemented layers and
   planned extensions.
 - [Roadmap](roadmap.md): completed foundations, current priorities, and later

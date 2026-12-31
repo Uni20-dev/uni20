@@ -441,15 +441,27 @@ uni20::make_real_t<Scalar> projected_departure_from_normality(uni20::DenseMatrix
   using Real = uni20::make_real_t<Scalar>;
 
   std::size_t const order = static_cast<std::size_t>(matrix.rows());
-  Real norm_squared{};
+  // Scale by a power of two near the largest component. The commutator
+  // squares entries and its squared norm would otherwise use fourth powers.
+  Real largest{};
   for (std::size_t col = 0; col < order; ++col)
-  {
     for (std::size_t row = 0; row < order; ++row)
     {
       Scalar const value = matrix[row, col];
+      largest = std::max(largest, uni20::math::abs(uni20::math::real(value)));
+      if constexpr (uni20::Complex<Scalar>) largest = std::max(largest, uni20::math::abs(uni20::math::imag(value)));
+    }
+  if (largest == Real{}) return Real{};
+  Real const scale = uni20::math::ldexp(Real{1}, uni20::math::ilogb(largest));
+  uni20::DenseMatrix<Scalar> scaled(uni20::uninitialized, order, order);
+  Real norm_squared{};
+  for (std::size_t col = 0; col < order; ++col)
+    for (std::size_t row = 0; row < order; ++row)
+    {
+      Scalar const value = matrix[row, col] / scale;
+      scaled[row, col] = value;
       norm_squared += uni20::math::abs_squared(value);
     }
-  }
 
   Real commutator_norm_squared{};
   for (std::size_t col = 0; col < order; ++col)
@@ -460,16 +472,17 @@ uni20::make_real_t<Scalar> projected_departure_from_normality(uni20::DenseMatrix
       Scalar hht{};
       for (std::size_t inner = 0; inner < order; ++inner)
       {
-        hth += detail::conjugate_if_complex(matrix[inner, row]) * matrix[inner, col];
-        hht += matrix[row, inner] * detail::conjugate_if_complex(matrix[col, inner]);
+        hth += detail::conjugate_if_complex(scaled[inner, row]) * scaled[inner, col];
+        hht += scaled[row, inner] * detail::conjugate_if_complex(scaled[col, inner]);
       }
       Scalar const difference = hth - hht;
       commutator_norm_squared += uni20::math::abs_squared(difference);
     }
   }
 
-  Real const scale = std::max(Real{1}, norm_squared);
-  return uni20::math::sqrt(commutator_norm_squared) / scale;
+  Real const commutator = uni20::math::sqrt(commutator_norm_squared);
+  if (scale < Real{1} && norm_squared * scale * scale < Real{1}) return commutator * scale * scale;
+  return commutator / norm_squared;
 }
 
 /// \brief Build a full-reorthogonalized Arnoldi factorization.
@@ -508,7 +521,7 @@ arnoldi_factorize(Ops& ops, Vector const& initial, int max_steps,
   {
     throw std::invalid_argument("arnoldi_factorize received a zero initial vector");
   }
-  ops.scal(q0, Scalar{1} / static_cast<Scalar>(initial_norm));
+  detail::normalize<Scalar>(ops, q0, initial_norm);
 
   ArnoldiFactorization<Scalar, Vector> factorization;
   factorization.hessenberg =
@@ -525,7 +538,7 @@ arnoldi_factorize(Ops& ops, Vector const& initial, int max_steps,
     Real const beta = detail::orthogonalize_arnoldi_residual<Scalar>(ops, factorization.basis, factorization.hessenberg,
                                                                      static_cast<std::size_t>(step), residual);
     if (detail::finish_arnoldi_column(factorization, step, beta, breakdown_tolerance)) break;
-    ops.scal(residual, Scalar{1} / static_cast<Scalar>(beta));
+    detail::normalize<Scalar>(ops, residual, beta);
     factorization.basis.push_back(std::move(residual));
     if (step + 1 < max_steps && stop(factorization)) break;
   }
@@ -996,7 +1009,7 @@ expand_real_schur_arnoldi_restart(Ops& ops, RealSchurCompressedArnoldiFactorizat
 
   Vector next_vector = ops.allocate_like(compressed.residual);
   ops.copy(next_vector, compressed.residual);
-  ops.scal(next_vector, Scalar{1} / compressed.residual_norm);
+  detail::normalize<Scalar>(ops, next_vector, compressed.residual_norm);
   factorization.basis.push_back(std::move(next_vector));
   if (target_step_count == retained_count)
   {
@@ -1012,7 +1025,7 @@ expand_real_schur_arnoldi_restart(Ops& ops, RealSchurCompressedArnoldiFactorizat
     Scalar const beta = detail::orthogonalize_arnoldi_residual<Scalar>(ops, factorization.basis,
                                                                        factorization.hessenberg, step, residual);
     if (detail::finish_arnoldi_column(factorization, step, beta, breakdown_tolerance)) break;
-    ops.scal(residual, Scalar{1} / beta);
+    detail::normalize<Scalar>(ops, residual, beta);
     factorization.basis.push_back(std::move(residual));
     if (step + 1 < target_step_count && stop(factorization)) break;
   }
@@ -1182,7 +1195,7 @@ expand_complex_schur_arnoldi_restart(Ops& ops,
 
   Vector next_vector = ops.allocate_like(compressed.residual);
   ops.copy(next_vector, compressed.residual);
-  ops.scal(next_vector, Complex{1} / compressed.residual_norm);
+  detail::normalize<Complex>(ops, next_vector, compressed.residual_norm);
   factorization.basis.push_back(std::move(next_vector));
   if (target_step_count == retained_count)
   {
@@ -1198,7 +1211,7 @@ expand_complex_schur_arnoldi_restart(Ops& ops,
     Real const beta = detail::orthogonalize_arnoldi_residual<Complex>(ops, factorization.basis,
                                                                       factorization.hessenberg, step, residual);
     if (detail::finish_arnoldi_column(factorization, step, beta, breakdown_tolerance)) break;
-    ops.scal(residual, Complex{1} / beta);
+    detail::normalize<Complex>(ops, residual, beta);
     factorization.basis.push_back(std::move(residual));
     if (step + 1 < target_step_count && stop(factorization)) break;
   }

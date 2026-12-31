@@ -71,6 +71,8 @@ template <KernelBackendSelector BackendSelector, class A, class B>
 {
   require_precision<tensor_element_t<A>>(p);
   (void)p.bit_count();
+  uni20::detail::require_tensor_precision(a, p, "coefficients");
+  uni20::detail::require_tensor_precision(b, p, "right-hand side");
   detail::require_linear_solve_shape(a, b);
   detail::require_solve_options(options);
   auto ad = mdspec_of(a);

@@ -108,6 +108,13 @@ cannot change it, so an operation whose output is a view of a tensor at another
 precision throws `std::invalid_argument` before it writes. The ultimate owner
 must outlive its views; replacing or moving that owner invalidates them.
 
+There is no whole-`BlockTensor` overload of `assume_exact` or `at_precision`.
+To reuse stored values at a higher precision `p`, construct a new tensor
+with the same symmetry, codomain, domain and stored keys at `p`. Copy the
+elements of each stored block using `assume_exact`. For example, for a pair
+of corresponding host matrix blocks, write
+`out[i, j] = assume_exact(in[i, j]).at(p)`.
+
 Both pairwise forms accept an optional trailing operation precision:
 
 ```cpp
@@ -117,7 +124,8 @@ contract_adjacent<2>(output, left, right, p);
 
 The operation resolves precision once before numerical mutation. Runtime input
 precisions must agree, with exact tensors neutral; missing or differing finite
-precisions require an override. Fixed result types use native precision, with the
+precisions require an override. An override cannot raise the precision of
+a runtime input. Fixed result types use native precision, with the
 allocating result type deduced from scalar multiplication (`float` times `double`
 therefore yields `double`). Every dense contribution receives the same resolved
 precision, including accumulation and zeros for legal output-only blocks.

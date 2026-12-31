@@ -84,7 +84,7 @@ UNI20_PRECISION_TEST(NumericalScalar, FactorialAccuracy)
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = math::abs(mpreal(integer, Precision::bits(previous)).at(p) - reference);
+  auto previous_error = math::abs(assume_exact(mpreal(integer, Precision::bits(previous))).at(p) - reference);
   EXPECT_LT(error * 16, previous_error);
 }
 #endif

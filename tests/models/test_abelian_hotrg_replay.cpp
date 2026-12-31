@@ -436,8 +436,8 @@ TYPED_TEST(AbelianHotrgReplay, ReplayRefusesBadInput)
   using R = typename C::real_type;
   auto const unit = small_vertex<C>();
   auto const three_states = clock_model::block_vertex<R>(3, C::real(3) / 4);
-  R const infinite = scalar_at_precision<R>(std::numeric_limits<double>::infinity(), C::precision());
-  R const nan = scalar_at_precision<R>(std::numeric_limits<double>::quiet_NaN(), C::precision());
+  R const infinite = uni20::numeric_limits<R>::infinity(C::precision());
+  R const nan = uni20::numeric_limits<R>::quiet_NaN(C::precision());
 
   // An impurity of another symmetry, and two of the same symmetry with a wider horizontal or vertical bond.
   EXPECT_THROW((void)hotrg::start(unit, {three_states.tensor}), std::invalid_argument);

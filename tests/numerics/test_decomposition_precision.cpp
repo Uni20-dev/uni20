@@ -1,4 +1,5 @@
 #include "precision_registry.hpp"
+#include <uni20/backend/lapack/lapack_error.hpp>
 #include <uni20/linalg/ops/lq.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/qr.hpp>
@@ -136,6 +137,45 @@ UNI20_PRECISION_TEST(NumericalLinalg, DecompositionFactors)
     EXPECT_EQ(precision_of(s), C::precision());
   }
 }
+UNI20_PRECISION_TEST(NumericalLinalg, NonfiniteEigenInput)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Z = uni20::complex<R>;
+  struct RestoreErrorMode
+  {
+      bool previous = tracer::get_formatting_options().errors_abort();
+      ~RestoreErrorMode() { tracer::get_formatting_options().set_errors_abort(previous); }
+  } const restore;
+  tracer::get_formatting_options().set_errors_abort(false);
+  auto const zero = C::real(0);
+  R const inf = C::real(1) / zero, nan = zero / zero;
+  for (bool vectors : {false, true})
+    for (R const& bad : {inf, nan})
+    {
+      auto work = C::matrix(2, 2);
+      work[0, 0] = C::scalar(1);
+      work[1, 1] = C::scalar(2);
+      if constexpr (C::is_complex)
+        work[1, 0] = C::scalar(zero, bad);
+      else
+        work[1, 0] = bad;
+      std::vector<Z> values(2);
+      DenseMatrix<Z> right(2, 2, C::precision());
+      try
+      {
+        linalg::nonsymmetric_eigen(linalg::LapackBackend{}, work, std::span(values), right, vectors, C::precision());
+        ADD_FAILURE() << "geev accepted a nonfinite input";
+      }
+      catch (lapack::LapackError const& error)
+      {
+        EXPECT_EQ(error.routine(), "geev");
+        EXPECT_EQ(error.info(), -4);
+        EXPECT_EQ(error.reason(), "input matrix contains a nonfinite value");
+      }
+    }
+}
+
 UNI20_PRECISION_TEST(NumericalLinalg, DecompositionSpectrum)
 {
   using C = TypeParam;
@@ -191,7 +231,7 @@ UNI20_PRECISION_TEST(NumericalLinalg, DecompositionAccuracyImprovesWithPrecision
                                  : C::digits() <= 64  ? 53
                                  : C::digits() <= 113 ? 64
                                                       : 113);
-    auto previous = abs(reference.at(lower).at(oracle) - reference);
+    auto previous = abs(round_trip(reference, lower) - reference);
     EXPECT_LT(error, previous / 8);
     EXPECT_LE(error, widen(C::epsilon()) * 8);
   };

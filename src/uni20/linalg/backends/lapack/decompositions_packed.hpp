@@ -7,6 +7,7 @@
  */
 
 #include "common.hpp"
+#include "geev_input.hpp"
 #include "packed_decomposition_capabilities.hpp"
 #include <algorithm>
 #include <span>
@@ -196,6 +197,7 @@ KernelAttempt try_kernel(LapackBackend, nonsymmetric_eigen_op const& op, A& a, s
         CHECK_EQUAL(v.size(), n);
         if (op.compute_right_vectors) packed_detail::require_matrix(rs, n, n);
         auto work = packed_detail::pack(as, p);
+        lapack_detail::check_geev_input(work);
         DenseMatrix<typename R::value_type> vectors(uninitialized, op.compute_right_vectors ? n : 0, n, p);
         mplapack::eigen(n, packed_detail::values(work), v, packed_detail::values(vectors), op.compute_right_vectors, p);
         packed_detail::unpack(work, as);

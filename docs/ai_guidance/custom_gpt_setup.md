@@ -69,6 +69,8 @@ Durable Uni20 invariants:
   before a decline is allowed; mutating an input or a value that the operation
   reads, or committing a completed result, is terminal.
 - Async coroutine lambdas are captureless and static; pass state as parameters.
+- A value may be rounded to a lower precision silently. Raising it needs
+  assume_exact. Never suggest assume_exact only to remove an error.
 
 Answer style:
 - Lead with findings, risks, or the recommended design.

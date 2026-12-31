@@ -49,7 +49,7 @@ inline exact_rational round_rational(exact_rational const& x, integer_rounding m
 
 template <integer_rounding Mode, auto Operation> mpreal round_integer(mpreal const& x, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (x.is_exact()) return mpreal(round_rational(x.exact_value(), Mode), p);
   return mpreal_access::finite_result(p, [&](mpfr_ptr result) { Operation(result, x.native_handle(), MPFR_RNDN); });
 }
@@ -124,9 +124,9 @@ namespace detail
 {
 inline mpreal fused_product_sum(mpreal const& a, mpreal const& b, mpreal const& c, Precision p)
 {
-  (void)a.precision();
-  (void)b.precision();
-  (void)c.precision();
+  require_rounding(a, p);
+  require_rounding(b, p);
+  require_rounding(c, p);
   if (p.is_exact()) return mpreal(a.exact_value() * b.exact_value() + c.exact_value());
   if (!a.is_exact() && !b.is_exact() && !c.is_exact())
     return mpreal_access::finite_result(p, [&](mpfr_ptr result) {
@@ -161,7 +161,7 @@ inline mpreal fused_product_sum(mpreal const& a, mpreal const& b, mpreal const& 
 
 inline mpreal binary_scale(mpreal const& x, std::int64_t exponent, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (p.is_exact())
   {
     return mpreal(mpreal_access::rational_result([&](mpq_ptr q) {
@@ -245,8 +245,8 @@ namespace detail
 {
 inline mpreal select_extreme(mpreal const& a, mpreal const& b, Precision p, bool maximum)
 {
-  (void)a.precision();
-  (void)b.precision();
+  require_rounding(a, p);
+  require_rounding(b, p);
   if (isnan(a)) return b.at(p);
   if (isnan(b)) return a.at(p);
   if (a == 0 && b == 0 && !p.is_exact())
@@ -283,8 +283,8 @@ namespace detail
 {
 inline mpreal positive_difference(mpreal const& a, mpreal const& b, Precision p)
 {
-  (void)a.precision();
-  (void)b.precision();
+  require_rounding(a, p);
+  require_rounding(b, p);
   if (isnan(a) || isnan(b)) return mpreal("nan", p);
   if (a <= b) return mpreal(p);
   return fused_product_sum(a, mpreal{1}, -b, p);
@@ -367,7 +367,7 @@ inline std::int64_t rational_binary_exponent(exact_rational const& x)
 }
 inline frexp_result<mpreal> decompose_binary(mpreal const& x, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (x.is_exact())
   {
     auto exponent = rational_binary_exponent(x.exact_value());
@@ -388,7 +388,7 @@ inline frexp_result<mpreal> decompose_binary(mpreal const& x, Precision p)
 }
 inline modf_result<mpreal> decompose_fraction(mpreal const& x, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (x.is_exact())
   {
     auto integer = round_rational(x.exact_value(), integer_rounding::toward_zero);
@@ -461,8 +461,8 @@ inline scaled_remainder rational_remainder(scaled_rational const& a, scaled_rati
 }
 inline remquo_result<mpreal> remainder_value(mpreal const& a, mpreal const& b, Precision p, bool nearest)
 {
-  (void)a.precision();
-  (void)b.precision();
+  require_rounding(a, p);
+  require_rounding(b, p);
   if (p.is_exact())
   {
     auto result = rational_remainder(mpreal_access::stored_scaled(a), mpreal_access::stored_scaled(b), nearest);
@@ -624,7 +624,7 @@ template <class F> mpreal rational_monotone(exact_rational const& positive, Prec
 }
 inline mpreal integer_power_value(mpreal const& x, std::int64_t exponent, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (p.is_exact()) return mpreal(uni20::pow(x.exact_value(), exact_rational(exponent)));
   if (!x.is_exact())
   {
@@ -659,7 +659,7 @@ inline mpreal integer_power_value(mpreal const& x, std::int64_t exponent, Precis
 }
 inline mpreal integer_root_value(mpreal const& x, std::int64_t degree, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (degree == 0)
   {
     if (p.is_exact()) throw std::domain_error("exact root: zeroth root");
@@ -720,7 +720,7 @@ namespace detail
 {
 inline mpreal compound_value(mpreal const& x, std::int64_t n, Precision p)
 {
-  (void)x.precision();
+  require_rounding(x, p);
   if (x.is_exact())
   {
     if (x < -1)

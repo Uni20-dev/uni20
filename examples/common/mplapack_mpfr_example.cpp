@@ -21,10 +21,14 @@ int main()
             << "A = [[1,1],[1,1+2^-200]], exact x = [1+2i, 2-i].\n"
             << "At binary128's 113-bit precision, the distinction in A rounds away.\n";
   auto x = linalg::solve(a, b);
+  // Measure the residual of the stored system and solution at 512 bits.
+  auto const a_check = at_precision(assume_exact(a), check);
+  auto const x_check = at_precision(assume_exact(x), check);
+  auto const b_check = at_precision(assume_exact(b), check);
   bool correct = true;
   for (int i = 0; i < 2; ++i)
   {
-    auto residual = a[i, 0].at(check) * x[0, 0].at(check) + a[i, 1].at(check) * x[1, 0].at(check) - b[i, 0].at(check);
+    auto residual = a_check[i, 0] * x_check[0, 0] + a_check[i, 1] * x_check[1, 0] - b_check[i, 0];
     std::cout << "x[" << i << "] = " << format_scalar(x[i, 0])
               << "; independent 512-bit residual magnitude = " << abs(residual) << '\n';
     correct = correct && residual == 0;

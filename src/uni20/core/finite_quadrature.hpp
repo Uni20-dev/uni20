@@ -116,7 +116,7 @@ quadrature_result<R, N> tanh_sinh_integrate_impl(F const& f, R const& lo, R cons
 
   quadrature_result<R, N> out;
   // Infinity is only a diagnostic sentinel; no finite input is converted via double.
-  R const infinity = number(numeric_limits<double>::infinity());
+  R const infinity = number(assume_exact(numeric_limits<double>::infinity()));
   out.value.fill(zero);
   out.error.fill(infinity);
   out.absolute_integral.fill(zero);

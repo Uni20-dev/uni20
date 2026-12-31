@@ -76,7 +76,9 @@ For fixed types, `p` must equal `native_precision<Scalar>()`; an incompatible
 request is rejected before changing the workspaces. Omitting `p` selects the
 participating tensor defaults. Exact defaults are neutral, while differing
 finite defaults require an explicit choice. Runtime solves require finite
-working precision, including when both inputs are exact. Owning workspaces are
+working precision, including when both inputs are exact. A finite input
+below the requested precision is rejected before either workspace changes.
+Owning workspaces are
 converted to that precision before the backend runs and keep it whatever the
 outcome; a workspace whose values cannot be represented at it is left as it was.
 A workspace that is a view must already have it.

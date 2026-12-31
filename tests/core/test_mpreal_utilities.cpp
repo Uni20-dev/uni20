@@ -192,7 +192,7 @@ TEST(MprealUtilities, IntegerPowersRootsAndPairedFunctions)
 TEST(MprealUtilities, GridAndSignOperandsDoNotSupplyPrecision)
 {
   auto p = Precision::bits(80), wider = Precision::bits(256);
-  auto one = mpreal(1, p), direction = one.at(wider) + epsilon(wider);
+  auto one = mpreal(1, p), direction = mpreal(1, wider) + epsilon(wider);
   EXPECT_EQ(m::nextafter(one, direction), one + epsilon(p));
   EXPECT_EQ(m::next_down(one), one - epsilon(p) / 2);
   EXPECT_EQ(m::next_up(mpreal{1}, p).precision(), p);

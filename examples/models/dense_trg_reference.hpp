@@ -29,7 +29,9 @@ template <uni20::Real R>
   {
     seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
     // 53 bits of the state as a double in [0, 1), then mapped onto (-0.4, 1).
-    value = uni20::scalar_at_precision<R>(static_cast<double>(seed >> 11) / 9007199254740992.0 * 1.4 - 0.4, p);
+    // The binary64 samples define the same test data at every higher precision.
+    double const sample = static_cast<double>(seed >> 11) / 9007199254740992.0 * 1.4 - 0.4;
+    value = uni20::scalar_at_precision<R>(uni20::assume_exact(sample), p);
   }
   return t;
 }

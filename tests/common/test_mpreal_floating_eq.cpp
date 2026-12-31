@@ -149,8 +149,9 @@ TEST(MprealFloatingEq, ExceptionalValuesAndPrecisionMismatch)
   EXPECT_FALSE(Ulp::eq(one, one, -1));
   EXPECT_EQ(float_distance(infinity, infinity), 0);
   EXPECT_EQ(float_distance(nan, one), numeric_limits<long long>::max());
-  EXPECT_FALSE(Ulp::eq(one, one.at(Precision::bits(256))));
-  EXPECT_NONFATAL_FAILURE(EXPECT_FLOATING_EQ(one, one.at(Precision::bits(256))), "working precisions differ");
+  mpreal const wide_one(1, Precision::bits(256));
+  EXPECT_FALSE(Ulp::eq(one, wide_one));
+  EXPECT_NONFATAL_FAILURE(EXPECT_FLOATING_EQ(one, wide_one), "working precisions differ");
   EXPECT_NONFATAL_FAILURE(EXPECT_FLOATING_EQ(nan, one), "NaN");
   EXPECT_NONFATAL_FAILURE(EXPECT_FLOATING_EQ(one, one, -1), "non-negative ULP tolerance");
 }

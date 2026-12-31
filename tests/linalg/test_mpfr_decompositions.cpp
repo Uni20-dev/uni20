@@ -163,7 +163,7 @@ TYPED_TEST(MpfrDecomposition, ExactAndMissingDefaultsNeedExplicitPrecision)
 TYPED_TEST(MpfrDecomposition, ConsumingSvdAndEighPreserveStorageAndPrecision)
 {
   using S = TypeParam;
-  auto p = Precision::bits(192), target = Precision::bits(256);
+  auto p = Precision::bits(320), target = Precision::bits(256);
   auto a = sample<S>(p);
   auto pointer = a.data();
   auto factors = svd(std::move(a), target);
@@ -299,7 +299,7 @@ TYPED_TEST(MpfrDecomposition, AsyncSelectsPrecisionAfterPublication)
   }
   async::Async<Matrix> a(sample<S>(Precision::bits(128)));
   auto consuming = svd(std::move(a), Precision::bits(256));
-  check_precision(consuming.singular_values.get_wait(), Precision::bits(256));
+  EXPECT_THROW((void)consuming.singular_values.get_wait(), std::invalid_argument);
   auto p = Precision::bits(192);
   auto cq = qr(async::Async<Matrix>(sample<S>(p)), p);
   auto cl = lq(async::Async<Matrix>(sample<S>(p)), p);
@@ -422,10 +422,9 @@ template <class Result> void expect_same_result(Result const& result, Result con
     same(result, expected);
 }
 
-// An explicit precision is an override. It need not be the precision of the input, in either
-// direction, and each call gives what the same call gives for the input converted first. The
-// input of a preserving call keeps its precision.
-TYPED_TEST(MpfrDecomposition, AnExplicitPrecisionOverridesTheInputPrecision)
+// Rounding first must give the same answer as supplying a lower precision.
+// A higher precision is rejected and preserving calls leave the input alone.
+TYPED_TEST(MpfrDecomposition, AnExplicitPrecisionCanOnlyRoundTheInput)
 {
   using S = TypeParam;
   using Matrix = DenseMatrix<S>;
@@ -452,6 +451,18 @@ TYPED_TEST(MpfrDecomposition, AnExplicitPrecisionOverridesTheInputPrecision)
     SCOPED_TRACE(from.bit_count());
     auto const a = thirds(from);
     auto const h = symmetric(from);
+    if (from.bit_count() < to.bit_count())
+    {
+      EXPECT_THROW((void)qr(a, to), std::invalid_argument);
+      EXPECT_THROW((void)lq(a, to), std::invalid_argument);
+      EXPECT_THROW((void)svd(a, to), std::invalid_argument);
+      EXPECT_THROW((void)singular_values(a, to), std::invalid_argument);
+      EXPECT_THROW((void)eigh(h, to), std::invalid_argument);
+      EXPECT_THROW((void)truncated_svd(a, to, policy), std::invalid_argument);
+      EXPECT_THROW((void)svd(thirds(from), to), std::invalid_argument);
+      check_precision(a, from);
+      continue;
+    }
     auto const a_to = at_precision(a, to);
     auto const h_to = at_precision(h, to);
 
@@ -599,7 +610,7 @@ TEST(MpfrDecompositions, ClusterWidthUsesSpectrumPrecision)
   auto const one = mpreal(1, Precision::bits(192));
   auto const eps = uni20::numeric_limits<mpreal>::epsilon(one);
   // The default width is eps^(3/8), which is 2^-71.6 at 192 bits.
-  mpreal const scale = mpreal(0x1p119, Precision::bits(192));
+  mpreal const scale = math::ldexp(one, 119);
   mpreal const values[] = {one, one - scale * eps, one - 8 * scale * eps, one / 2, one / 1024};
   for (double window : {0., 1.})
   {
