@@ -356,6 +356,17 @@ inline void require_charges_of(uni20::symmetry::Symmetry const& symmetry, std::m
     require(q.valid() && q.symmetry() == symmetry, "cut: a sector count is keyed by a charge of another symmetry");
 }
 
+/// \brief Refuse a vertex log prefactor that a flow of the tensor `t` cannot add to its own numbers.
+/// \details An exact number, such as `mpreal(0)`, has no precision of its own and goes with every tensor.
+/// \throws std::invalid_argument If the prefactor is not finite or has another precision than the tensor.
+template <uni20::Real R, class Storage>
+void require_prefactor_of(site_tensor<R, Storage> const& t, R const& log_prefactor)
+{
+  require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
+  auto const p = uni20::precision_of(log_prefactor);
+  require(p.is_exact() || p == precision_of(t), "flow: the vertex log prefactor and the tensor differ in precision");
+}
+
 /// \brief D_q chosen by a rule from per-charge spectra in descending order.
 /// \pre Every key of `spectrum` and of `rule.sector_counts` is a charge of one symmetry
 ///      (require_charges_of).
@@ -805,9 +816,10 @@ template <uni20::Real R, class Storage, class StepObserver>
 ///          released before the coarse tensor is normalized.  The numbers of the flow do not depend on
 ///          whether there is a step observer.  The seconds of a round include the time spent in
 ///          `on_step` and not the time spent in `observe`.
-/// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite, a key of
-///         `schedule.rule.sector_counts` or of an entry of `schedule.moves` is not a charge of the
-///         tensor's symmetry, a tensor has no positive finite norm, or a cut keeps no state.
+/// \throws std::invalid_argument If `rounds` is negative, `log_prefactor` is not finite or has another
+///         precision than the tensor, a key of `schedule.rule.sector_counts` or of an entry of
+///         `schedule.moves` is not a charge of the tensor's symmetry, a tensor has no positive finite
+///         norm, or a cut keeps no state.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
 template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
   requires cut_scalar<R>
@@ -816,7 +828,7 @@ template <uni20::Real R, class Storage, class Observer = std::nullptr_t, class S
 {
   using uni20::math::log;
   detail::require(rounds >= 0, "flow: a nonnegative number of rounds is required");
-  detail::require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
+  detail::require_prefactor_of(t, log_prefactor);
   detail::require_charges_of(t.symmetry(), schedule.rule.sector_counts);
   for (auto const& move : schedule.moves)
     detail::require_charges_of(t.symmetry(), move);

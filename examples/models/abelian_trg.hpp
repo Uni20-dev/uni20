@@ -401,11 +401,7 @@ template <cut_scalar R, class Storage, class Observer = std::nullptr_t, class St
   using abelian_hotrg::detail::require;
   using uni20::math::log;
   require(rounds >= 0, "flow: a nonnegative number of rounds is required");
-  require(uni20::isfinite(log_prefactor), "flow: a finite vertex log prefactor is required");
-  auto const p = abelian_hotrg::detail::precision_of(t);
-  auto const prefactor_precision = uni20::precision_of(log_prefactor);
-  require(prefactor_precision.is_exact() || prefactor_precision == p,
-          "flow: the vertex log prefactor and the tensor differ in precision");
+  abelian_hotrg::detail::require_prefactor_of(t, log_prefactor);
   require(schedule.rule.method == abelian_hotrg::gram_cut::svd,
           "flow: a TRG cut is an SVD of the site tensor, so `method` must be svd");
   require(t.codomain().template space<0>() == t.domain().template space<1>(), "flow: the two horizontal faces differ");
@@ -414,6 +410,7 @@ template <cut_scalar R, class Storage, class Observer = std::nullptr_t, class St
   for (auto const& move : schedule.moves)
     abelian_hotrg::detail::require_charges_of(t.symmetry(), move);
 
+  auto const p = abelian_hotrg::detail::precision_of(t);
   flow_record<R> record;
   record.initial_log_scale = log_prefactor + log(abelian_hotrg::detail::normalize(t));
   record.unit_lnz = record.initial_log_scale + log(abelian_hotrg::torus_trace(t));

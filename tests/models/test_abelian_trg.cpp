@@ -189,20 +189,6 @@ template <class R> dense::tensor4<R> as_dense(hotrg::site_tensor<R> const& t)
 // A rule that drops only the null space.
 template <class C> trg::cut_rule untruncated() { return {.relative_cutoff = 512 * static_cast<double>(C::epsilon())}; }
 
-// The message of the std::invalid_argument a call throws; empty if it throws nothing.
-template <class Call> std::string refusal(Call&& call)
-{
-  try
-  {
-    call();
-  }
-  catch (std::invalid_argument const& error)
-  {
-    return error.what();
-  }
-  return {};
-}
-
 // Whether two pieces of a cut have the same boundary, the same stored keys and the same elements.
 template <class Piece> bool same_piece(Piece const& a, Piece const& b)
 {
