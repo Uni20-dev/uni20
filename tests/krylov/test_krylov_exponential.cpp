@@ -371,29 +371,84 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, HermitianZeroVectorReturnsZeroWithou
   EXPECT_TRUE(result.happy_breakdown);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionMatchesDiagonalExponential, KrylovCases::FixedReal)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorUsesWorkingPrecisionWithDefaultOptions, KrylovCases::All)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const one = C::real(1);
+  auto const delta = C::gap();
+  auto const time = one + delta;
+  DenseHostVectorOps<S> ops(1, {C::scalar(1)});
+  DenseHostVector<S> initial{{C::scalar(1)}};
+  auto result = uni20::krylov::taylor_exponential_action<S>(
+      ops, initial, time, one, {.diagnostics = KrylovDiagnosticsLevel::Summary}, C::precision());
+  ASSERT_TRUE(result.converged);
+  ASSERT_TRUE(result.diagnostics);
+  EXPECT_EQ(result.scaling_steps, 3);
+  C::expect_precision(result.action.values[0]);
+  C::expect_precision(result.estimated_error);
+  C::expect_precision(result.diagnostics->tolerance);
+  C::expect_precision(result.diagnostics->final_tail_bound);
+  expect_error_at_most(result.action.values[0], C::scalar(uni20::math::exp(time), C::real(0)),
+                       C::real(128) * C::epsilon());
+  EXPECT_THROW(
+      (uni20::krylov::taylor_exponential_action<S>(ops, initial, time, one, {.max_scaling_steps = 2}, C::precision())),
+      std::runtime_error);
+  if constexpr (C::runtime)
+  {
+    EXPECT_THROW((uni20::krylov::taylor_exponential_action<S>(ops, initial, time, one, {}, uni20::Precision::exact())),
+                 std::logic_error);
+  }
+  else
+  {
+    auto native = uni20::krylov::taylor_exponential_action<S>(ops, initial, time, one);
+    expect_equal(native.action.values[0], result.action.values[0]);
+    EXPECT_THROW((uni20::krylov::taylor_exponential_action<S>(ops, initial, time, one, {}, uni20::Precision::bits(17))),
+                 std::invalid_argument);
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorChecksScalingLimitAsAnInteger, KrylovCases::Real)
 {
   using C = TypeParam;
   using R = typename C::real_type;
+  DenseHostVectorOps<R> ops(1, {C::real(1)});
+  DenseHostVector<R> zero{{C::real(0)}};
+  // A zero vector stops after step selection even if the limit check fails.
+  TaylorExponentialParams<R> params{.step_norm_limit = C::real(1)};
+  auto run = [&](R const& time) {
+    return uni20::krylov::taylor_exponential_action<R>(ops, zero, time, C::real(1), params, C::precision());
+  };
+  // This limit rounds up to the requested count in binary32.
+  params.max_scaling_steps = (1 << uni20::numeric_limits<float>::digits()) + 3;
+  EXPECT_THROW(run(C::real(params.max_scaling_steps + 1)), std::runtime_error);
+  params.max_scaling_steps = uni20::numeric_limits<int>::max();
+  EXPECT_THROW(run(C::power_of_two(uni20::numeric_limits<int>::digits())), std::overflow_error);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionMatchesDiagonalExponential, KrylovCases::Real)
+{
+  using C = TypeParam;
   using Scalar = typename C::scalar_type;
 
-  std::vector<Scalar> matrix{Scalar{1}, Scalar{0}, Scalar{0}, Scalar{0}, Scalar{2},
-                             Scalar{0}, Scalar{0}, Scalar{0}, Scalar{3}};
+  std::vector<Scalar> matrix{C::scalar(1), C::scalar(0), C::scalar(0), C::scalar(0), C::scalar(2),
+                             C::scalar(0), C::scalar(0), C::scalar(0), C::scalar(3)};
   DenseHostVectorOps<Scalar> ops(3, matrix);
-  DenseHostVector<Scalar> initial{{Scalar{1}, Scalar{-2}, Scalar{1} / Scalar{2}}};
+  DenseHostVector<Scalar> initial{{C::scalar(1), C::scalar(-2), C::scalar(1) / C::scalar(2)}};
 
   TaylorExponentialParams<Scalar> params;
-  params.tolerance = static_cast<Scalar>(R{64} * C::epsilon());
-  params.step_norm_limit = Scalar{1} / Scalar{4};
+  params.tolerance = C::real(64) * C::epsilon();
+  params.step_norm_limit = C::scalar(1) / C::scalar(4);
   params.diagnostics = KrylovDiagnosticsLevel::Summary;
-  Scalar const time = Scalar{1} / Scalar{4};
+  Scalar const time = C::scalar(1) / C::scalar(4);
 
-  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, time, Scalar{3}, params);
+  auto result =
+      uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, time, C::scalar(3), params, C::precision());
 
-  std::vector<Scalar> expected{uni20::math::exp(time * Scalar{1}) * initial.values[0],
-                               uni20::math::exp(time * Scalar{2}) * initial.values[1],
-                               uni20::math::exp(time * Scalar{3}) * initial.values[2]};
-  expect_vector_near(result.action, expected, R{5} * R{64} * C::epsilon());
+  std::vector<Scalar> expected{uni20::math::exp(time * C::scalar(1)) * initial.values[0],
+                               uni20::math::exp(time * C::scalar(2)) * initial.values[1],
+                               uni20::math::exp(time * C::scalar(3)) * initial.values[2]};
+  expect_vector_near(result.action, expected, C::real(5) * params.tolerance);
   EXPECT_TRUE(result.converged);
   EXPECT_GT(result.scaling_steps, 1);
   EXPECT_GT(result.matvec_count, 0);
@@ -402,121 +457,128 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionMatchesDiagonalExponenti
   EXPECT_EQ(result.diagnostics->matvec_count, result.matvec_count);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionMatchesJordanExponential, KrylovCases::FixedReal)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionMatchesJordanExponential, KrylovCases::Real)
 {
   using C = TypeParam;
-  using R = typename C::real_type;
   using Scalar = typename C::scalar_type;
 
-  Scalar const diagonal = Scalar{3} / Scalar{10};
-  Scalar const off_diagonal = Scalar{2};
-  std::vector<Scalar> matrix{diagonal, off_diagonal, Scalar{0}, diagonal};
+  Scalar const diagonal = C::scalar(3) / C::scalar(10);
+  Scalar const off_diagonal = C::scalar(2);
+  std::vector<Scalar> matrix{diagonal, off_diagonal, C::scalar(0), diagonal};
   DenseHostVectorOps<Scalar> ops(2, matrix);
-  DenseHostVector<Scalar> initial{{Scalar{2}, Scalar{-1}}};
+  DenseHostVector<Scalar> initial{{C::scalar(2), C::scalar(-1)}};
 
   TaylorExponentialParams<Scalar> params;
-  params.tolerance = static_cast<Scalar>(R{64} * C::epsilon());
-  Scalar const time = Scalar{2} / Scalar{5};
+  params.tolerance = C::real(64) * C::epsilon();
+  Scalar const time = C::scalar(2) / C::scalar(5);
 
-  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, time, Scalar{3}, params);
+  auto result =
+      uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, time, C::scalar(3), params, C::precision());
 
   Scalar const factor = uni20::math::exp(diagonal * time);
   std::vector<Scalar> expected{factor * (initial.values[0] + off_diagonal * time * initial.values[1]),
                                factor * initial.values[1]};
-  expect_vector_near(result.action, expected, R{5} * R{64} * C::epsilon());
+  expect_vector_near(result.action, expected, C::real(5) * params.tolerance);
   EXPECT_TRUE(result.converged);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionAcceptsComplexTime, KrylovCases::FixedComplex)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorActionAcceptsComplexTime, KrylovCases::Complex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using Scalar = typename C::scalar_type;
 
-  std::vector<Scalar> matrix{Scalar{R{1}}, Scalar{}, Scalar{}, Scalar{R{3}}};
+  std::vector<Scalar> matrix{C::scalar(1), C::scalar(0), C::scalar(0), C::scalar(3)};
   DenseHostVectorOps<Scalar> ops(2, matrix);
-  DenseHostVector<Scalar> initial{{Scalar{R{1}, R{1} / R{4}}, Scalar{R{-1} / R{2}, R{3} / R{4}}}};
+  DenseHostVector<Scalar> initial{
+      {C::scalar(C::real(1), C::real(1) / C::real(4)), C::scalar(C::real(-1) / C::real(2), C::real(3) / C::real(4))}};
 
   TaylorExponentialParams<R> params;
-  params.tolerance = static_cast<R>(R{64} * C::epsilon());
-  R const time = R{2} / R{5};
-  Scalar const imaginary_time{R{}, -time};
+  params.tolerance = C::real(64) * C::epsilon();
+  R const time = C::real(2) / C::real(5);
+  Scalar const imaginary_time{C::real(0), -time};
 
-  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, imaginary_time, R{3}, params);
+  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, imaginary_time, C::real(3), params,
+                                                                 C::precision());
 
-  std::vector<Scalar> expected{uni20::math::exp(imaginary_time * Scalar{R{1}}) * initial.values[0],
-                               uni20::math::exp(imaginary_time * Scalar{R{3}}) * initial.values[1]};
-  expect_vector_near(result.action, expected, R{5} * R{64} * C::epsilon());
+  std::vector<Scalar> expected{uni20::math::exp(imaginary_time * C::scalar(1)) * initial.values[0],
+                               uni20::math::exp(imaginary_time * C::scalar(3)) * initial.values[1]};
+  expect_vector_near(result.action, expected, C::real(5) * params.tolerance);
   EXPECT_TRUE(result.converged);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorZeroVectorReturnsZeroWithoutMatvec, KrylovCases::FixedComplex)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorZeroVectorReturnsZeroWithoutMatvec, KrylovCases::Complex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using Scalar = typename C::scalar_type;
 
-  std::vector<Scalar> matrix{Scalar{R{1}}, Scalar{}, Scalar{}, Scalar{R{2}}};
+  std::vector<Scalar> matrix{C::scalar(1), C::scalar(0), C::scalar(0), C::scalar(2)};
   DenseHostVectorOps<Scalar> ops(2, matrix);
-  DenseHostVector<Scalar> initial{{Scalar{}, Scalar{}}};
+  DenseHostVector<Scalar> initial{{C::scalar(0), C::scalar(0)}};
 
   TaylorExponentialParams<R> params;
   params.diagnostics = KrylovDiagnosticsLevel::Summary;
 
-  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, R{1}, R{2}, params);
+  auto result =
+      uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, C::real(1), C::real(2), params, C::precision());
 
-  expect_vector_near(result.action, std::vector<Scalar>{Scalar{}, Scalar{}}, R{64} * C::epsilon());
+  expect_vector_near(result.action, std::vector<Scalar>{C::scalar(0), C::scalar(0)}, C::real(64) * C::epsilon());
   EXPECT_TRUE(result.converged);
   EXPECT_EQ(result.matvec_count, 0);
   ASSERT_TRUE(result.diagnostics.has_value());
   EXPECT_EQ(result.diagnostics->matvec_count, 0);
+  C::expect_precision(result.estimated_error);
+  C::expect_precision(result.diagnostics->final_tail_bound);
+  C::expect_precision(result.diagnostics->final_term_norm);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponentialTaylorAction, ThrowsWhenTaylorDegreeCannotMeetTolerance,
-                         KrylovCases::FixedReal)
+UNI20_PRECISION_TEST_FOR(KrylovExponentialTaylorAction, ThrowsWhenTaylorDegreeCannotMeetTolerance, KrylovCases::Real)
 {
   using C = TypeParam;
-  using R = typename C::real_type;
   using Scalar = typename C::scalar_type;
 
-  std::vector<Scalar> matrix{Scalar{2}};
+  std::vector<Scalar> matrix{C::scalar(2)};
   DenseHostVectorOps<Scalar> ops(1, matrix);
-  DenseHostVector<Scalar> initial{{Scalar{1}}};
+  DenseHostVector<Scalar> initial{{C::scalar(1)}};
 
   TaylorExponentialParams<Scalar> params;
-  params.tolerance = R{32} * C::epsilon();
-  params.step_norm_limit = Scalar{10};
+  params.tolerance = C::real(32) * C::epsilon();
+  params.step_norm_limit = C::scalar(10);
   params.max_taylor_degree = 1;
 
-  EXPECT_THROW((uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, Scalar{1}, Scalar{2}, params)),
+  EXPECT_THROW((uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, C::scalar(1), C::scalar(2), params,
+                                                                 C::precision())),
                std::runtime_error);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponentialTaylorAction, NonThrowingNonconvergenceReportsInfiniteError,
-                         KrylovCases::FixedReal)
+                         KrylovCases::Real)
 {
   using C = TypeParam;
-  using R = typename C::real_type;
   using Scalar = typename C::scalar_type;
 
-  std::vector<Scalar> matrix{Scalar{2}};
+  std::vector<Scalar> matrix{C::scalar(2)};
   DenseHostVectorOps<Scalar> ops(1, matrix);
-  DenseHostVector<Scalar> initial{{Scalar{1}}};
+  DenseHostVector<Scalar> initial{{C::scalar(1)}};
 
   TaylorExponentialParams<Scalar> params;
-  params.tolerance = R{32} * C::epsilon();
-  params.step_norm_limit = Scalar{10};
+  params.tolerance = C::real(32) * C::epsilon();
+  params.step_norm_limit = C::scalar(10);
   params.max_taylor_degree = 1;
   params.throw_on_nonconvergence = false;
   params.diagnostics = KrylovDiagnosticsLevel::Summary;
 
-  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, Scalar{1}, Scalar{2}, params);
+  auto result = uni20::krylov::taylor_exponential_action<Scalar>(ops, initial, C::scalar(1), C::scalar(2), params,
+                                                                 C::precision());
 
   EXPECT_FALSE(result.converged);
   EXPECT_TRUE(uni20::math::isinf(result.estimated_error));
   ASSERT_TRUE(result.diagnostics.has_value());
   EXPECT_FALSE(result.diagnostics->converged);
   EXPECT_TRUE(uni20::math::isinf(result.diagnostics->estimated_error));
+  C::expect_precision(result.estimated_error);
+  C::expect_precision(result.diagnostics->estimated_error);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovExponential, AdaptiveBreakdownStillChecksTheTarget, KrylovCases::ProjectedComplex)
@@ -809,17 +871,19 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, SmallRealTimeRequiresExplicitNonexpa
   expect_error_at_most(result.action.values[0], uni20::math::exp(R{-1}), params.relative_tolerance);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorAccountsForRoundoffOnGrowingActions, KrylovCases::Fixed)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorAccountsForRoundoffOnGrowingActions, KrylovCases::All)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
   using R = typename C::real_type;
-  DenseHostVectorOps<S> ops(1, {S{1}});
-  DenseHostVector<S> start{{S{1}}};
-  TaylorExponentialParams<R> params{.tolerance = R{100} * C::epsilon(),
+  DenseHostVectorOps<S> ops(1, {C::scalar(1)});
+  DenseHostVector<S> start{{C::scalar(1)}};
+  TaylorExponentialParams<R> params{.tolerance = C::real(100) * C::epsilon(),
                                     .throw_on_nonconvergence = false,
                                     .diagnostics = KrylovDiagnosticsLevel::Summary};
-  auto run = [&] { return uni20::krylov::taylor_exponential_action<S>(ops, start, R{10}, R{1}, params); };
+  auto run = [&] {
+    return uni20::krylov::taylor_exponential_action<S>(ops, start, C::real(10), C::real(1), params, C::precision());
+  };
   auto limited = run();
   ASSERT_TRUE(limited.diagnostics);
   EXPECT_FALSE(limited.converged);
@@ -829,34 +893,39 @@ UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorAccountsForRoundoffOnGrowingAc
   params.throw_on_nonconvergence = true;
   EXPECT_THROW(run(), std::runtime_error);
 
-  params.tolerance = R{};
+  params.tolerance = C::real(0);
   auto result = run();
   ASSERT_TRUE(result.converged);
   ASSERT_TRUE(result.diagnostics);
   R const roundoff = C::epsilon() * static_cast<R>(result.scaling_steps) * uni20::math::abs(result.action.values[0]);
-  EXPECT_EQ(result.diagnostics->tolerance, R{100} * C::epsilon() + roundoff);
+  EXPECT_EQ(result.diagnostics->tolerance, C::real(100) * C::epsilon() + roundoff);
   EXPECT_GE(result.estimated_error, roundoff);
   EXPECT_LE(result.estimated_error, result.diagnostics->tolerance);
-  expect_error_at_most(result.action.values[0], S{uni20::math::exp(R{10})}, R{4} * roundoff);
+  expect_error_at_most(result.action.values[0], C::scalar(uni20::math::exp(C::real(10)), C::real(0)),
+                       C::real(4) * roundoff);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorBudgetsAmplifiedTails, KrylovCases::Fixed)
+UNI20_PRECISION_TEST_FOR(KrylovExponential, TaylorBudgetsAmplifiedTails, KrylovCases::All)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
   using R = typename C::real_type;
-  DenseHostVectorOps<S> ops(1, {S{20}});
+  DenseHostVectorOps<S> ops(1, {C::scalar(20)});
   R const tiny = C::power_of_two(-33);
-  DenseHostVector<S> start{{S{tiny}}};
-  TaylorExponentialParams<R> params{.tolerance = R{256} * C::epsilon(), .diagnostics = KrylovDiagnosticsLevel::Summary};
-  auto run = [&] { return uni20::krylov::taylor_exponential_action<S>(ops, start, R{1}, R{20}, params); };
+  DenseHostVector<S> start{{C::scalar(tiny, C::real(0))}};
+  TaylorExponentialParams<R> params{.tolerance = C::real(256) * C::epsilon(),
+                                    .diagnostics = KrylovDiagnosticsLevel::Summary};
+  auto run = [&] {
+    return uni20::krylov::taylor_exponential_action<S>(ops, start, C::real(1), C::real(20), params, C::precision());
+  };
   auto result = run();
   ASSERT_TRUE(result.converged);
   ASSERT_TRUE(result.diagnostics);
   EXPECT_GT(result.scaling_steps, 1);
   EXPECT_LE(result.estimated_error, params.tolerance);
   EXPECT_LE(result.diagnostics->estimated_error, params.tolerance);
-  expect_error_at_most(result.action.values[0], S{tiny * uni20::math::exp(R{20})}, params.tolerance);
+  expect_error_at_most(result.action.values[0], C::scalar(tiny * uni20::math::exp(C::real(20)), C::real(0)),
+                       params.tolerance);
 
   params.max_taylor_degree = result.max_degree_used - 1;
   params.throw_on_nonconvergence = false;

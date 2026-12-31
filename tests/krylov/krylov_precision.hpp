@@ -34,8 +34,7 @@ template <class C> constexpr ProbeCoverage probe_coverage(KrylovCases domain)
     if (!C::is_complex && (domain == Complex || domain == FixedComplex || domain == ProjectedComplex))
       return {"not_applicable", "complex input"};
     // #584. The local dotc, gemv and gerc use std::conj, including for
-    // MPC. Layout copies allocate without a default precision. Taylor
-    // currently requires fixed limits and fixed-precision stepping.
+    // MPC. Layout copies allocate without a default precision.
     if (domain == DenseConjugation && C::runtime && C::is_complex)
       return {"unsupported", "local dense conjugation requires std::conj"};
     if (domain == Refined && C::digits() <= 24)
