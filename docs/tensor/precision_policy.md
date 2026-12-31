@@ -29,6 +29,9 @@ The rule concerns the precision of the stored number, not its value. A `double`
 that contains `0.5` is refused by a 128-bit operation, although 0.5 needs only
 one bit. The program cannot know whether such a number is meant exactly.
 
+The [precision example](../../examples/common/precision_policy_example.cpp)
+shows rounding, rejected conversions and a residual computed from stored values.
+
 ## Why
 
 Suppose that you compute π with 128 bits and later repeat the calculation with
@@ -126,9 +129,9 @@ An output whose old value is used is an operand too. This is the case for
 
 ## Tolerances
 
-A tolerance or a safety factor is only compared with another number, so its
-last digits have no effect. The library accepts a tolerance with any number of
-bits. This does not apply to a number that enters the result, such as the norm
+GMRES, LU and least squares use tolerances for comparisons. These limits
+may have fewer bits than the operation. A routine with a separate requirement
+for matching precisions, such as tanh-sinh quadrature, retains that requirement. This does not apply to a number that enters the result, such as the norm
 of a matrix in a condition estimate.
 
 ## What the rule does not do
@@ -162,8 +165,9 @@ higher precision without a message.
 ## Writing library code
 
 - Compare the precision of each operand with the precision of the operation
-  before you prepare the output. Use the shared checks in
-  `src/uni20/linalg/detail/operand_precision.hpp`. For a tensor, one comparison
+  before you prepare the output. Use `detail::require_rounding` for scalar
+  precisions, `detail::require_tensor_precision` for tensors and
+  `linalg/detail/operand_precision.hpp` for product coefficients. One comparison
   of its precision is enough, unless it was built without one.
 - A function that works with guard digits marks its argument once at the start:
   `assume_exact(x).at(work)`. It rounds the result back at the end.
