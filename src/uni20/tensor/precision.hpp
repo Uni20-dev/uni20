@@ -1,7 +1,10 @@
 #pragma once
 
+#include "access.hpp"
 #include "assume_exact.hpp"
 #include "basic_tensor.hpp"
+#include "precision_source.hpp"
+#include <array>
 
 namespace uni20
 {
@@ -22,6 +25,38 @@ template <TensorView Input> [[nodiscard]] constexpr Precision precision_of(Input
 
 namespace detail
 {
+// A declared precision covers all elements. Without one, check the logical
+// values through the accessor before preparing any output, including for views.
+template <TensorView Input>
+void require_tensor_precision(Input const& input, Precision p, char const* argument = "tensor")
+{
+  using S = tensor_element_t<Input>;
+  if constexpr (has_runtime_precision_v<S> && !AssumedExactTensor<Input>)
+  {
+    if (auto declared = descriptor_precision_source(input).default_precision_if_set())
+      return require_rounding(*declared, p, argument);
+    if constexpr (HostReadableMdspec<tensor_mdspec_t<Input>>)
+    {
+      auto descriptor = mdspec_of(input);
+      auto access = acquire_host_read_access_sync(descriptor);
+      auto values = access.mdspan();
+      constexpr auto rank = decltype(values)::rank();
+      std::array<index_type, rank> index{};
+      auto visit = [&](auto const& self, std::size_t axis) -> void {
+        if (axis == rank)
+        {
+          S const& value = values[index];
+          if (value.initialized()) require_rounding(value.precision(), p, argument);
+          return;
+        }
+        for (index[axis] = 0; index[axis] < values.extent(axis); ++index[axis])
+          self(self, axis + 1);
+      };
+      visit(visit, 0);
+    }
+  }
+}
+
 template <class Result, AssumedExactTensor Input> Result materialize_stored(Input const& input, Precision p)
 {
   auto span = operand_at_precision(input, p);
@@ -31,8 +66,9 @@ template <class Result, AssumedExactTensor Input> Result materialize_stored(Inpu
 }
 } // namespace detail
 
-/// \brief Materialize an owning tensor with every element converted to p.
-/// \details The source is unchanged, and every element of the result has precision p. This is
+/// \brief Materialize an owning tensor with every element rounded to p.
+/// \details Use \c at_precision(assume_exact(input),p) to accept stored values at higher precision.
+///          The source is unchanged, and every element of the result has precision p. This is
 ///          the way to change the precision of a tensor. Unset source elements are not
 ///          numerical values and conversion throws.
 template <TensorView Input> [[nodiscard]] auto at_precision(Input const& input, Precision p)
@@ -43,6 +79,7 @@ template <TensorView Input> [[nodiscard]] auto at_precision(Input const& input, 
     return detail::materialize_stored<decltype(Tensor(input))>(input, p);
   else
   {
+    detail::require_tensor_precision(input, p);
     auto result = Tensor(input);
     if constexpr (has_runtime_precision_v<S>)
     {

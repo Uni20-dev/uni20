@@ -408,7 +408,7 @@ template <class S> void check_runtime_factors()
   EXPECT_TRUE((a[0, 0].is_exact()));
   EXPECT_GT(result.columns[0].corrections, 0);
   auto reference = mpreal("2/5", Precision::bits(512));
-  EXPECT_LT(abs(uni20::real((*result.solution)[0, 0]).at(reference.precision()) - reference),
+  EXPECT_LT(abs(assume_exact(uni20::real((*result.solution)[0, 0])).at(reference.precision()) - reference),
             mpreal("1e-38", reference.precision()));
   p.factor = Precision::exact();
   EXPECT_THROW((void)lu_refine_with_info(a, b, p), std::logic_error);

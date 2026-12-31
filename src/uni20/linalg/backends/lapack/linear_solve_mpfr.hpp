@@ -46,7 +46,7 @@ KernelAttempt try_kernel(LapackBackend, linear_solve_op const&, A& a, B& b, Solv
     info.status = SolveStatus::nonfinite_result;
     return KernelAttempt::success;
   }
-  auto tolerance = options.relative_pivot_tolerance.at(p);
+  auto tolerance = assume_exact(options.relative_pivot_tolerance).at(p);
   std::vector<std::size_t> pivots;
   auto singular = mplapack::getrf(a.extent(0), mpfr_detail::values(av), pivots, p);
   mpfr_detail::unpack(av, as);

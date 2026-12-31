@@ -74,7 +74,7 @@ To convert_scalar(From const& value, Precision p)
     return To(convert_scalar<make_real_t<To>>(uni20::real(value), p),
               convert_scalar<make_real_t<To>>(uni20::imag(value), p));
   else if constexpr (has_runtime_precision_v<To>)
-    return scalar_at_precision<To>(value, p);
+    return scalar_at_precision<To>(assume_exact(value), p);
   else
     return static_cast<To>(value);
 }

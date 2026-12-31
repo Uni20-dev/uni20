@@ -247,6 +247,9 @@ TEST(RankAwarePrecision, ExactInputsAndConversionBoundary)
   EXPECT_EQ(f.norms()->one, mpreal(2));
   EXPECT_EQ(lu_rcond(f), mpreal("0.5", p));
   EXPECT_EQ(lu_rcond(f).precision(), p);
+  auto const norm = mpreal(2, Precision::bits(64));
+  EXPECT_THROW((void)lu_rcond(f, MatrixNorm::One, norm), std::invalid_argument);
+  EXPECT_EQ(lu_rcond(f, MatrixNorm::One, assume_exact(norm).at(p)), lu_rcond(f));
   EXPECT_EQ(precision_of(diagonal), q);
 }
 #endif

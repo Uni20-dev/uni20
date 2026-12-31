@@ -41,6 +41,8 @@ template <KernelBackendSelector Backend, RankedTensorView<2> A, RankedTensorView
   using S = tensor_element_t<A>;
   require_precision<S>(p);
   (void)p.bit_count();
+  uni20::detail::require_tensor_precision(a, p, "coefficients");
+  uni20::detail::require_tensor_precision(b, p, "right-hand side");
   ERROR_IF(a.extent(0) < a.extent(1) || a.extent(0) != b.extent(0),
            "least squares requires m >= n and matching RHS rows");
   least_squares_detail::require_options(options);
