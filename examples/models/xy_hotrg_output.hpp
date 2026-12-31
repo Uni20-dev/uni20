@@ -1,9 +1,8 @@
-// Shared options and output destinations for the XY HOTRG executable.
+// Options, output destinations and entry points of the XY HOTRG executable.
 #pragma once
 
-#include <uni20/common/output_session.hpp>
+#include "program_outputs.hpp"
 
-#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -39,20 +38,8 @@ struct options
     bool profile = false;
 };
 
-// Every destination receives the main result. Terminal and named JSON can also carry
-// successive tables. Large per-sector inventories go only to the full named record.
-struct outputs
-{
-    output_session& session;
-    std::ofstream& counts;
-    std::vector<std::size_t> multi = {};
-    std::vector<std::size_t> records = {};
-
-    template <class Table> void additional(Table& table, std::string name, std::vector<std::size_t> const& destinations)
-    {
-      if (!destinations.empty()) session.attach(table, std::move(name), presentation::sink_replay::all, destinations);
-    }
-};
+/// \brief The output destinations, shared by the block HOTRG programs.
+using program_run::outputs;
 
 int calculate(options const& o, outputs& out);
 /// \brief A flow or the dense comparison in fp80 or mpreal.

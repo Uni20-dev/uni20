@@ -1,18 +1,16 @@
 #include "clock_potts_hotrg_output.hpp"
 #include "hotrg_cuda.hpp"
+#include "program_run.hpp"
 
 #include <clock_potts_hotrg_revision.hpp>
-#include <uni20/async/debug_scheduler.hpp>
-#include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/backend/loaded_libraries.hpp>
 #include <uni20/cli/output.hpp>
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
 
 namespace cp = uni20::examples::clock_potts_hotrg;
 namespace cli = uni20::cli;
+namespace program_run = uni20::examples::program_run;
 
 int main(int argc, char** argv)
 {
@@ -147,10 +145,7 @@ int main(int argc, char** argv)
       if (o.check) throw std::invalid_argument("--check runs the independent CPU reference checks");
       if (!uni20::examples::hotrg_cuda::device_present(o.precision, o.cuda_device.value_or(0)))
       {
-        uni20::display::emit(
-            cli::result_report(app, program, {.requested = cli::action::error, .message = "No CUDA device available"}),
-            uni20::display::stream::err);
-        return 77;
+        return program_run::refuse(app, program, "No CUDA device available", 77);
       }
     }
     else if (o.cuda_device)
@@ -161,90 +156,50 @@ int main(int argc, char** argv)
       if (std::adjacent_find(sizes.begin(), sizes.end()) != sizes.end())
         throw std::invalid_argument("each ring size may be requested only once");
     }
-    if (!record.empty()) output.exports.push_back("named-json:" + record);
-    std::ofstream counts;
-    if (!counts_path.empty())
-    {
-      if (!o.check)
+    auto describe = [&](uni20::metadata_document& metadata) {
+      metadata.group("model", "Clock and Potts model");
+      metadata.add("model", "mode", o.check ? "check" : "flow");
+      if (!o.check && o.symmetry == "none")
       {
-        counts.open(counts_path, std::ios::out | std::ios::noreplace);
-        if (!counts) throw std::runtime_error("cannot create counts file: " + counts_path);
-        counts.exceptions(std::ios::failbit | std::ios::badbit);
-      }
-      auto check_destination = [&](std::filesystem::path const& path) {
-        if (uni20::output_paths_alias(counts_path, path))
-        {
-          // Undo the exclusive creation if another option resolves to the new counts file.
-          if (counts.is_open())
-          {
-            counts.close();
-            std::filesystem::remove(counts_path);
-          }
-          throw std::invalid_argument("--write-counts must use a separate file from " + path.string());
-        }
-      };
-      if (!o.check && !o.counts.empty()) check_destination(o.counts);
-      if (!output.path.empty()) check_destination(output.path);
-      for (auto const& spec : output.exports)
-        check_destination(spec.substr(spec.find(':') + 1));
-    }
-    uni20::async::TbbScheduler scheduler;
-    uni20::async::ScopedScheduler use_scheduler(&scheduler);
-    uni20::run_context run(program, {.invocation = {argv, argv + argc}});
-    auto& metadata = run.metadata();
-    metadata.group("model", "Clock and Potts model");
-    metadata.add("model", "mode", o.check ? "check" : "flow");
-    if (!o.check && o.symmetry == "none")
-    {
-      metadata.add("model", "symmetry", o.symmetry);
-      metadata.add("model", "model", o.model);
-      metadata.add("model", "q", o.q);
-      metadata.add("model", "temperature", o.temperature);
-      metadata.add("model", "field", o.field);
-      metadata.add("model", "bond", o.bond);
-      metadata.add("model", "clusters", o.clusters);
-      metadata.add("model", "gap_window", o.gap_window);
-      metadata.add("model", "precision", o.precision);
-      if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
-      metadata.add("model", "rounds", o.rounds);
-    }
-    else if (!o.check)
-    {
-      metadata.add("model", "model", o.model);
-      metadata.add("model", "q", o.q);
-      metadata.add("model", "temperature", o.temperature);
-      metadata.add("model", "bond", o.bond);
-      metadata.add("model", "rule", o.rule);
-      if (o.rule == "global")
-      {
+        metadata.add("model", "symmetry", o.symmetry);
+        metadata.add("model", "model", o.model);
+        metadata.add("model", "q", o.q);
+        metadata.add("model", "temperature", o.temperature);
+        metadata.add("model", "field", o.field);
+        metadata.add("model", "bond", o.bond);
         metadata.add("model", "clusters", o.clusters);
         metadata.add("model", "gap_window", o.gap_window);
+        metadata.add("model", "precision", o.precision);
+        if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
+        metadata.add("model", "rounds", o.rounds);
       }
-      metadata.add("model", "precision", o.precision);
-      if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
-      metadata.add("model", "rounds", o.rounds);
-      if (o.max_distance) metadata.add("model", "max_distance", *o.max_distance);
-    }
-    if (!o.check) metadata.add("model", "execution", o.execution);
-    if (o.execution == "cuda") metadata.add("model", "cuda_device", o.cuda_device.value_or(0));
-    auto session = output.session(run.snapshot());
-    cp::outputs out{session, counts};
-    // output_options registers the primary destination followed by the requested exports.
-    auto route = [&](std::size_t id, std::string_view format) {
-      if (format == "terminal" || format == "named-json") out.multi.push_back(id);
-      if (format == "named-json") out.records.push_back(id);
+      else if (!o.check)
+      {
+        metadata.add("model", "model", o.model);
+        metadata.add("model", "q", o.q);
+        metadata.add("model", "temperature", o.temperature);
+        metadata.add("model", "bond", o.bond);
+        metadata.add("model", "rule", o.rule);
+        if (o.rule == "global")
+        {
+          metadata.add("model", "clusters", o.clusters);
+          metadata.add("model", "gap_window", o.gap_window);
+        }
+        metadata.add("model", "precision", o.precision);
+        if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
+        metadata.add("model", "rounds", o.rounds);
+        if (o.max_distance) metadata.add("model", "max_distance", *o.max_distance);
+      }
+      if (!o.check) metadata.add("model", "execution", o.execution);
+      if (o.execution == "cuda") metadata.add("model", "cuda_device", o.cuda_device.value_or(0));
     };
-    if (!output.quiet || !output.path.empty()) route(0, output.format);
-    for (std::size_t i = 0; i < output.exports.size(); ++i)
-      route(i + 1, std::string_view(output.exports[i]).substr(0, output.exports[i].find(':')));
-    int const result = run.measure([&] { return o.check ? cp::run_checks(out) : cp::calculate(o, out); });
-    session.finish(run.finish(result == 0 ? uni20::run_outcome::success : uni20::run_outcome::failed));
-    return result;
+    return program_run::run(
+        program, {argv, argv + argc}, output,
+        {.record = record, .counts = o.counts, .write_counts = counts_path, .check = o.check}, describe,
+        [&](program_run::outputs& out) { return o.check ? cp::run_checks(out) : cp::calculate(o, out); });
   }
   catch (std::exception const& error)
   {
-    uni20::display::emit(cli::result_report(app, program, {.requested = cli::action::error, .message = error.what()}),
-                         uni20::display::stream::err);
-    return 2;
+    return program_run::refuse(app, program, error.what());
   }
 }
