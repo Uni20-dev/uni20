@@ -226,6 +226,15 @@ without eigenvectors. Under the throwing error policy the failure is
 Uni20 assigns this code to identify the matrix argument `A`. The
 provider has not run at this point.
 
+For `symmetric_tridiagonal_eigen`, pass a final finite `Precision p` for
+`mpreal`. Both input spans must contain exact values or values with at
+least `p` bits. The operation validates both spans before modifying either
+output. It rounds inputs with extra bits and writes the eigenvalues and
+requested vectors at `p`. With `compute_vectors == false`, the supplied
+vector tensor keeps its previous precision. The binary80 and MPFR host
+kernels allocate an $n \times n$ dense workspace even for eigenvalues alone.
+They target small projected problems.
+
 For tridiagonal input, vectors belong to the supplied tridiagonal matrix;
 they do not include any earlier dense-to-tridiagonal transformation. Likewise,
 `hessenberg_schur` initializes its own `Q` instead of accumulating a prior

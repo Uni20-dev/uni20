@@ -45,7 +45,7 @@ template <typename Scalar> auto right_mdspan(RightMatrix<Scalar> const& matrix) 
 /// \return Row-major matrix with the same logical entries.
 template <typename Scalar> RightMatrix<Scalar> copy_left_to_right(uni20::DenseMatrix<Scalar> const& matrix)
 {
-  RightMatrix<Scalar> result(matrix.rows(), matrix.cols());
+  RightMatrix<Scalar> result(matrix.rows(), matrix.cols(), precision_of(matrix));
   for (uni20::index_type row = 0; row < matrix.rows(); ++row)
   {
     for (uni20::index_type col = 0; col < matrix.cols(); ++col)
@@ -62,7 +62,7 @@ template <typename Scalar> RightMatrix<Scalar> copy_left_to_right(uni20::DenseMa
 /// \return Column-major matrix with the same logical entries.
 template <typename Scalar> uni20::DenseMatrix<Scalar> copy_right_to_left(RightMatrix<Scalar> const& matrix)
 {
-  uni20::DenseMatrix<Scalar> result(matrix.rows(), matrix.cols());
+  uni20::DenseMatrix<Scalar> result(matrix.rows(), matrix.cols(), precision_of(matrix));
   for (uni20::index_type row = 0; row < matrix.rows(); ++row)
   {
     for (uni20::index_type col = 0; col < matrix.cols(); ++col)
@@ -139,18 +139,6 @@ inline blas_int gelsd_iwork_size(blas_int m, blas_int n)
   std::size_t const minmn_size = static_cast<std::size_t>(minmn);
   std::size_t const required = 3 * minmn_size * levels + 11 * minmn_size;
   return checked_blas_int(std::max<std::size_t>(1, required));
-}
-
-template <typename Scalar> constexpr Scalar conjugate_if_complex(Scalar const& value)
-{
-  if constexpr (uni20::is_complex_v<Scalar>)
-  {
-    return std::conj(value);
-  }
-  else
-  {
-    return value;
-  }
 }
 
 template <typename Scalar> void check_same_size(std::span<Scalar const> source, std::span<Scalar> destination)
@@ -254,7 +242,7 @@ template <typename Scalar> Scalar dotc(std::span<Scalar const> x, std::span<Scal
   Scalar result{};
   for (std::size_t i = 0; i < x.size(); ++i)
   {
-    result += detail::conjugate_if_complex(x[i]) * y[i];
+    result += uni20::conj(x[i]) * y[i];
   }
   return result;
 }
@@ -346,7 +334,7 @@ void gemv(std::span<Scalar> y, Scalar const& alpha, uni20::DenseMatrix<Scalar> c
       Scalar entry = matrix[row, col];
       if (transpose == MatrixTranspose::ConjugateTranspose)
       {
-        entry = detail::conjugate_if_complex(entry);
+        entry = uni20::conj(entry);
       }
       sum += entry * x[row];
     }
@@ -394,7 +382,7 @@ void gerc(uni20::DenseMatrix<Scalar>& matrix, Scalar const& alpha, std::span<Sca
 
   for (uni20::index_type col = 0; col < matrix.cols(); ++col)
   {
-    Scalar const factor = alpha * detail::conjugate_if_complex(y[col]);
+    Scalar const factor = alpha * uni20::conj(y[col]);
     for (uni20::index_type row = 0; row < matrix.rows(); ++row)
     {
       matrix[row, col] += x[row] * factor;

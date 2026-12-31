@@ -64,8 +64,11 @@ loops convert operands to the operation precision before multiplication.
 | SVD, including values-only and one-sided factors | `Rgesvd` | `Cgesvd` |
 | General eigenvalues/right eigenvectors | `Rgeev` | `Cgeev` |
 
-Operation acceptance remains specific to these kernels. This coverage does not
-imply MPFR Schur, tridiagonal, other surveyed routines or projected Krylov support.
+The host tridiagonal operation packs the real diagonal and subdiagonal
+into the upper triangle of a dense matrix and uses the same self-adjoint
+eigensolver for MPFR and binary80. This enables symmetric and Hermitian
+Lanczos, including the fixed-step DMRG solver. Schur and the direct
+tridiagonal wrappers retain their own scalar requirements.
 Native float32/64 and binary128 also have active real/complex GELSS and GECON
 operation adapters, and support complex QR/LQ through their
 `geqrf`/`ungqr` and `gelqf`/`unglq` provider wrappers.
@@ -76,7 +79,7 @@ eigensystems and all SVD forms, GELSS and GECON through `LapackBackend`. Its dec
 routines match the MPFR table above. Complex LU and decompositions require a
 `long double` provider; they are disabled for distinct `_Float64x` because its
 generic complex division can silently overflow. This does not extend the broad
-raw-wrapper BLAS/LAPACK scalar traits, Schur/tridiagonal or projected coverage.
+raw-wrapper BLAS/LAPACK scalar traits or Schur coverage.
 
 CUDA provider coverage is currently narrower: cuBLAS `S/D/C/ZGEMM`, conjugate
 dot products, and Euclidean norms have checked provider wrappers and a

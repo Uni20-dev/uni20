@@ -472,8 +472,8 @@ uni20::make_real_t<Scalar> projected_departure_from_normality(uni20::DenseMatrix
       Scalar hht{};
       for (std::size_t inner = 0; inner < order; ++inner)
       {
-        hth += detail::conjugate_if_complex(scaled[inner, row]) * scaled[inner, col];
-        hht += scaled[row, inner] * detail::conjugate_if_complex(scaled[col, inner]);
+        hth += uni20::conj(scaled[inner, row]) * scaled[inner, col];
+        hht += scaled[row, inner] * uni20::conj(scaled[col, inner]);
       }
       Scalar const difference = hth - hht;
       commutator_norm_squared += uni20::math::abs_squared(difference);

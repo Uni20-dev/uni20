@@ -54,18 +54,18 @@ template <uni20::Real Real, class Vector> struct DmrgLanczosResult
 namespace detail
 {
 
-template <uni20::LapackRealOrComplex Scalar>
+template <krylov::LanczosScalar Scalar>
 auto dmrg_lanczos_projection_scalar(Scalar value,
-                                    uni20::make_real_t<Scalar> local_scale = {1}) -> uni20::make_real_t<Scalar>
+                                    uni20::make_real_t<Scalar> local_scale = uni20::make_real_t<Scalar>{1})
+    -> uni20::make_real_t<Scalar>
 {
   using Real = uni20::make_real_t<Scalar>;
-  using std::abs;
   Real const real_part = static_cast<Real>(uni20::real(value));
   if constexpr (uni20::Complex<Scalar>)
   {
-    Real const scale = std::max({Real{1}, local_scale, static_cast<Real>(abs(value))});
-    Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon() * scale;
-    if (abs(static_cast<Real>(uni20::imag(value))) > tolerance)
+    Real const scale = std::max({Real{1}, local_scale, static_cast<Real>(uni20::math::abs(value))});
+    Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon(real_part) * scale;
+    if (uni20::math::abs(uni20::math::imag(value)) > tolerance)
       throw std::runtime_error("DMRG Lanczos received a non-real projected diagonal");
   }
   return real_part;
@@ -73,30 +73,8 @@ auto dmrg_lanczos_projection_scalar(Scalar value,
 
 template <uni20::Real Real> auto dmrg_lanczos_breakdown(Real beta, Real alpha, Real previous_beta) -> bool
 {
-  using std::abs;
-  Real const scale = std::max(abs(alpha), abs(previous_beta));
-  return beta <= Real{10} * uni20::numeric_limits<Real>::epsilon() * scale;
-}
-
-template <uni20::LapackRealOrComplex Scalar, class Vector, class Ops>
-void normalize_dmrg_lanczos_vector(Ops& ops, Vector& vector, uni20::make_real_t<Scalar> norm)
-{
-  using Real = uni20::make_real_t<Scalar>;
-  Real const maximum = uni20::numeric_limits<Real>::max();
-  Real const reciprocal = Real{1} / norm;
-  if (uni20::isfinite(reciprocal))
-  {
-    ops.scal(vector, static_cast<Scalar>(reciprocal));
-    return;
-  }
-
-  // A uniformly tiny vector still has a meaningful direction, but its direct
-  // reciprocal is not representable. Lift it into the normal range first.
-  ops.scal(vector, static_cast<Scalar>(maximum));
-  Real const lifted_norm = krylov::norm_or_inner_product<Scalar>(ops, vector);
-  if (!(lifted_norm > Real{}) || !uni20::isfinite(lifted_norm))
-    throw std::runtime_error("DMRG Lanczos could not normalize a finite nonzero vector");
-  ops.scal(vector, Scalar{1} / static_cast<Scalar>(lifted_norm));
+  Real const scale = std::max(uni20::math::abs(alpha), uni20::math::abs(previous_beta));
+  return beta <= Real{10} * uni20::numeric_limits<Real>::epsilon(beta) * scale;
 }
 
 } // namespace detail
@@ -116,14 +94,17 @@ void normalize_dmrg_lanczos_vector(Ops& ops, Vector& vector, uni20::make_real_t<
 /// \param ops Matrix-free operations for the fixed local problem.
 /// \param initial Current two-site wavefunction used as the starting vector.
 /// \param options Fixed local work policy.
+/// \param p Working precision of the vectors and local operator.
 /// \return Approximate smallest Ritz pair and local-work diagnostics.
-template <uni20::LapackRealOrComplex Scalar, class Vector, krylov::KrylovMatrixFreeOperator<Vector, Scalar> Ops>
+template <krylov::LanczosScalar Scalar, class Vector, krylov::KrylovMatrixFreeOperator<Vector, Scalar> Ops>
 [[nodiscard]] auto dmrg_lanczos_ground_state(Ops& ops, Vector const& initial,
-                                             DmrgLanczosOptions<uni20::make_real_t<Scalar>> const& options = {})
+                                             DmrgLanczosOptions<uni20::make_real_t<Scalar>> const& options = {},
+                                             Precision p = native_precision<Scalar>())
     -> DmrgLanczosResult<uni20::make_real_t<Scalar>, Vector>
 {
   using Real = uni20::make_real_t<Scalar>;
-  using std::abs;
+  require_precision<Scalar>(p);
+  (void)p.bit_count();
 
   if (options.matvec_iterations == 0)
     throw std::invalid_argument("DMRG Lanczos requires at least one matvec iteration");
@@ -138,11 +119,11 @@ template <uni20::LapackRealOrComplex Scalar, class Vector, krylov::KrylovMatrixF
   subdiagonal.reserve(basis_limit - 1);
 
   Vector start = ops.allocate_like(initial);
-  ops.copy(start, initial);
-  Real const start_norm = krylov::norm_or_inner_product<Scalar>(ops, start);
+  krylov::detail::copy_lanczos_start<Scalar>(ops, start, initial, p);
+  Real const start_norm = scalar_at_precision<Real>(krylov::norm_or_inner_product<Scalar>(ops, start), p);
   if (!(start_norm > Real{}) || !uni20::isfinite(start_norm))
     throw std::invalid_argument("DMRG Lanczos initial vector must have a finite nonzero norm");
-  detail::normalize_dmrg_lanczos_vector<Scalar>(ops, start, start_norm);
+  krylov::detail::normalize<Scalar>(ops, start, start_norm);
   basis.push_back(std::move(start));
 
   Real final_residual_norm{};
@@ -157,23 +138,24 @@ template <uni20::LapackRealOrComplex Scalar, class Vector, krylov::KrylovMatrixF
     if (step > 0) ops.axpy(residual, -static_cast<Scalar>(previous_beta), basis[step - 1]);
 
     Real projection_scale = Real{1};
-    if constexpr (uni20::Complex<Scalar>) projection_scale = krylov::norm_or_inner_product<Scalar>(ops, residual);
-    Real const alpha =
-        detail::dmrg_lanczos_projection_scalar<Scalar>(ops.inner_product(basis[step], residual), projection_scale);
+    if constexpr (uni20::Complex<Scalar>)
+      projection_scale = scalar_at_precision<Real>(krylov::norm_or_inner_product<Scalar>(ops, residual), p);
+    Real const alpha = detail::dmrg_lanczos_projection_scalar<Scalar>(
+        scalar_at_precision<Scalar>(ops.inner_product(basis[step], residual), p), projection_scale);
     diagonal.push_back(alpha);
     ops.axpy(residual, -static_cast<Scalar>(alpha), basis[step]);
 
-    Real const beta = krylov::norm_or_inner_product<Scalar>(ops, residual);
+    Real const beta = scalar_at_precision<Real>(krylov::norm_or_inner_product<Scalar>(ops, residual), p);
     if (!uni20::isfinite(beta)) throw std::runtime_error("DMRG Lanczos produced a non-finite residual norm");
     final_residual_norm = beta;
     if (step + 1 == basis_limit || detail::dmrg_lanczos_breakdown(beta, alpha, previous_beta)) break;
 
-    detail::normalize_dmrg_lanczos_vector<Scalar>(ops, residual, beta);
+    krylov::detail::normalize<Scalar>(ops, residual, beta);
     subdiagonal.push_back(beta);
     basis.push_back(std::move(residual));
   }
 
-  auto projected = krylov::symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true);
+  auto projected = krylov::symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true, p);
   Real const final_coefficient = projected.eigenvectors[basis.size() - 1, 0];
 
   Vector vector = ops.allocate_like(initial);
@@ -183,7 +165,7 @@ template <uni20::LapackRealOrComplex Scalar, class Vector, krylov::KrylovMatrixF
     ops.axpy(vector, static_cast<Scalar>(projected.eigenvectors[row, 0]), basis[row]);
 
   return {.energy = projected.eigenvalues.front(),
-          .residual_bound = final_residual_norm * abs(final_coefficient),
+          .residual_bound = final_residual_norm * uni20::math::abs(final_coefficient),
           .vector = std::move(vector),
           .iteration_count = static_cast<int>(basis.size()),
           .matvec_count = matvec_count};

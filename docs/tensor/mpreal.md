@@ -112,8 +112,11 @@ argument before iterating. Rational arithmetic alone supplies no error budget:
 even Newton iteration for `sqrt(2)` can keep producing larger fractions without
 ever reaching the desired irrational value. Exact identities inside such an
 algorithm do not establish that its overall approximation policy is valid.
-This is the policy for future runtime-precision algorithm support, not a claim
-that the current Krylov or other generic iterative APIs support `mpreal`.
+[GMRES](../krylov/gmres_refinement.md) supports `mpreal` and
+`complex<mpreal>` with a finite working precision. The MPFR provider in
+MPLAPACK also enables symmetric and Hermitian Lanczos, including the local
+DMRG solver. See the [Krylov precision table](../krylov/precision_validation.md)
+for the requirements of each algorithm.
 
 `uni20::is_exact(x)` in `core/numeric_limits.hpp` is the generic value query:
 it calls a runtime scalar's member `is_exact()` or uses the static
