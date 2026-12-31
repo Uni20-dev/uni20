@@ -54,8 +54,6 @@ struct level_request
 template <uni20::Real R> class level_table {
     static auto make_levels(uni20::Precision precision)
     {
-      // The Arnoldi residual and convergence flag of the sector repeat on each of its rows; the
-      // one-tensor ring is diagonalized whole and has no residual.
       return presentation::make_data_table(
           "Ring levels", presentation::data_column<int>("log2_width"), presentation::data_column<int>("m"),
           presentation::data_column<int>("charge"), presentation::data_column<abelian_hotrg::idx>("level"),
@@ -80,8 +78,8 @@ template <uni20::Real R> class level_table {
     ///          then the levels as read_ring_levels gives them.  `log2_width` goes to the column of that
     ///          name.  X is the scaling dimension relative to the leading charge-0 level of the same ring.
     ///          Its cell is empty if scaling_dimension gives nothing: in particular on every row of a ring
-    ///          whose charge-0 sector has no level.  The residual cell is empty on the one-tensor ring.  If
-    ///          the request's `levels` is 0, no ring is read and nothing is appended.
+    ///          whose charge-0 sector has no level. The residual is empty for dense levels or an undefined
+    ///          ratio. If the request's `levels` is 0, no ring is read and nothing is appended.
     /// \throws As read_ring_levels, and whatever appending a row throws.
     template <class Storage> void add(int log2_width, abelian_hotrg::site_tensor<R, Storage> const& t)
     {
@@ -97,7 +95,7 @@ template <uni20::Real R> class level_table {
           auto const& values = sector.eigenvalues;
           for (abelian_hotrg::idx k = 0; k < values.size(); ++k)
             levels_.append(log2_width, m, charge, k, values[k], scaling_dimension(vacuum, values[k], m),
-                           sector.residual, sector.converged);
+                           sector.residuals[k], sector.converged[k]);
         }
       }
     }
