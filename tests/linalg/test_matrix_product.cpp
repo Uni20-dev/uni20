@@ -120,10 +120,10 @@ TEST(MatrixProductTest, GemmConvertsCoefficientsToTheOutputScalar)
     rhs[0, 0] = Scalar{3};
     output[0, 0] = Scalar{4};
 
-    uni20::linalg::gemm(output, 2, lhs, rhs, 0.5f);
+    uni20::linalg::gemm(output, 2, lhs, rhs, uni20::assume_exact(0.5f));
     EXPECT_EQ((output[0, 0]), Scalar{14});
 
-    uni20::linalg::gemm(uni20::linalg::CpuReferenceBackend{}, output, 0.5f, lhs, rhs, 2);
+    uni20::linalg::gemm(uni20::linalg::CpuReferenceBackend{}, output, uni20::assume_exact(0.5f), lhs, rhs, 2);
     EXPECT_EQ((output[0, 0]), Scalar{31});
   };
   check.operator()<float>();

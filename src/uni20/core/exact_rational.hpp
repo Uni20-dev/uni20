@@ -1,6 +1,6 @@
 #pragma once
 
-#include "precision.hpp"
+#include "decimal_literal.hpp"
 #include <charconv>
 #include <concepts>
 #include <gmp.h>
@@ -15,28 +15,6 @@ namespace uni20
 {
 class mpreal;
 class exact_rational;
-class decimal_literal;
-namespace literals
-{
-constexpr decimal_literal operator""_mp(char const* text);
-}
-
-/// \brief A precisionless decimal spelling produced by the _mp literal operator.
-/// \details Literal text has static lifetime. Arithmetic materializes an owning
-///          exact rational, never an expression referring to other operands.
-class decimal_literal {
-  public:
-    /// \brief Materialize the literal with one rounding to the requested precision.
-    mpreal at(Precision precision) const;
-    constexpr bool is_exact() const noexcept { return true; }
-    constexpr std::string_view spelling() const noexcept { return spelling_; }
-
-  private:
-    friend constexpr decimal_literal literals::operator""_mp(char const* text);
-    explicit constexpr decimal_literal(char const* text) : spelling_(text) {}
-    std::string_view spelling_;
-};
-
 namespace detail
 {
 struct mpreal_access;
@@ -170,7 +148,10 @@ class exact_rational {
     /// \brief Whether this object carries an exact value; false when unset.
     constexpr bool is_exact() const noexcept { return this->initialized(); }
     explicit exact_rational(std::string_view text) : exact_rational() { detail::parse_rational(value_, text); }
-    exact_rational(decimal_literal literal) : exact_rational(literal.spelling()) {}
+    exact_rational(decimal_literal literal) : exact_rational(literal.spelling())
+    {
+      if (literal.negative()) mpq_neg(value_, value_);
+    }
 
     template <std::integral I>
       requires(!std::same_as<I, bool>)
@@ -364,12 +345,5 @@ template <class T>
 concept ExactRationalSource =
     (std::integral<std::remove_cvref_t<T>> && !std::same_as<std::remove_cvref_t<T>, bool>) ||
     std::same_as<std::remove_cvref_t<T>, exact_rational> || std::same_as<std::remove_cvref_t<T>, decimal_literal>;
-
-namespace literals
-{
-/// \brief Preserve decimal source digits without conversion through a machine float.
-/// \details Include core/mpreal.hpp to materialize or combine these literals.
-constexpr decimal_literal operator""_mp(char const* text) { return decimal_literal(text); }
-} // namespace literals
 
 } // namespace uni20

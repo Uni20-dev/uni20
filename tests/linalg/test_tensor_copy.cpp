@@ -251,7 +251,7 @@ TEST(TensorCopyTest, CpuReferenceCopySupportsScalarConversion)
   input[1] = -2.5F;
   input[2] = 4.0F;
 
-  uni20::copy(output, input);
+  uni20::copy(output, uni20::assume_exact(input));
 
   EXPECT_EQ(output.extent(0), 3);
   EXPECT_DOUBLE_EQ(output[0], 1.25);
