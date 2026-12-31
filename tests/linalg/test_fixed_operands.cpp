@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/core/math.hpp>
 #include <uni20/linalg/async/contract.hpp>
 #include <uni20/linalg/async/copy.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
@@ -12,6 +13,16 @@ using namespace uni20;
 using namespace uni20::literals;
 
 constexpr std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{1, 0}}};
+
+template <class S, class V>
+concept CanRoundTo = requires(V const& value) { scalar_at_precision<S>(value, native_precision<S>()); };
+template <class S, class V>
+concept CanMakeLike = requires(S const& exemplar, V const& value) { scalar_like(exemplar, value); };
+static_assert(!CanRoundTo<double, float> && !CanMakeLike<double, float>);
+static_assert(!CanRoundTo<cdouble, cfloat> && !CanMakeLike<cdouble, cfloat>);
+static_assert(CanRoundTo<float, double> && CanMakeLike<float, double>);
+static_assert(CanRoundTo<double, AssumedExact<float>> && CanMakeLike<double, AssumedExact<float>>);
+static_assert(CanRoundTo<double, decimal_literal> && CanMakeLike<double, decimal_literal>);
 
 template <class M, class V>
 concept CanFill = requires(M& out, V value) { uni20::fill(out, value); };

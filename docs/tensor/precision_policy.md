@@ -63,7 +63,8 @@ wider type.
 For `_mp`, include `<uni20/core/decimal_literal.hpp>` and use
 `using namespace uni20::literals;`. Conversion to a built-in type
 [rounds once](scalar_policy.md#fixed-precision-inputs-and-decimal-literals),
-even in builds without MPFR.
+even in builds without MPFR. Arithmetic between two literals such as
+`1_mp / 3_mp` requires [exact rational arithmetic](mpreal.md#exact-literal-arithmetic).
 
 `at`, `at_precision`, `scalar_at_precision`, `scalar_like` and the constructors
 `mpreal(x, p)` and `mpcomplex(x, p)` only round. Using them everywhere is safe:
