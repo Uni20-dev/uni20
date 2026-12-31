@@ -10,8 +10,10 @@ precision cannot be described by type-only numerical limits. Their `Real`/`Compl
 allocation and dense backend integration are separate from scalar support.
 `UNI20_BACKEND_MPLAPACK=ON` adds a
 [matrix-product, solve and dense-decomposition provider](../linalg/mplapack_mpfr.md), selected through
-`BlasBackend` and `LapackBackend`, without extending
-the type-only `LapackScalar` concepts or generic Krylov support.
+`BlasBackend` and `LapackBackend`. Its real eigensolver enables symmetric
+and Hermitian Lanczos, including the local DMRG solver, while the type-only
+`LapackScalar` concepts stay unchanged. See the
+[Krylov precision table](../krylov/precision_validation.md) for coverage by algorithm.
 
 Prefer `mpreal` for general numerical code: it supports both exact rationals and
 finite-precision approximations. Use `uni20::exact_rational` when the type must
@@ -330,9 +332,8 @@ provider types private and converts by value. This limited coverage does not
 make these types satisfy the broad `Blas*`/`Lapack*` traits or add GPU support. Runtime precision
 visitors instantiate every configured scalar: clients requiring LAPACK must
 guard those instantiations with the relevant capability concept and reject
-unsupported requests, rather than silently narrowing. Native fp80 availability
-does not extend the supported precisions of the projected LAPACK-based Krylov
-solvers or DMRG.
+unsupported requests. Real and complex `float80` Lanczos, including the
+local DMRG solver, require the real MPLAPACK binary80 eigensolver.
 
 CPU reference sums and inner products use compensated accumulation in the input
 scalar field. CPU reference norms use scaled sum-of-squares arithmetic in the
@@ -383,11 +384,11 @@ concepts only for paths with explicit complex MPBLAS/MPLAPACK wrappers. The
 BLAS side can be project overloads backed by MPBLAS entry points rather than
 `s`/`d`/`c`/`z` Fortran ABI symbols.
 
-Krylov algorithms that form dense projected Hermitian problems use
-`LapackRealOrComplex`: a complex vector field can still reduce to a real
-projected tridiagonal problem. Algorithms that form dense complex projected
-problems use `LapackComplexReal` or `LapackComplex`, because real LAPACK support
-for the underlying precision is not sufficient there.
+Symmetric and Hermitian Lanczos form a real tridiagonal projection for
+both real and complex vectors. `krylov::LanczosScalar` therefore checks
+`linalg::TridiagonalEigenReal` for the real component type. Algorithms
+that solve dense complex projected problems require the corresponding
+complex kernels.
 
 `uni20::make_complex_t<T>` follows the Uni20 real scalar traits rather than
 `std::floating_point<T>`, so extension real types can opt into the scalar model
