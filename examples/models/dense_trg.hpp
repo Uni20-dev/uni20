@@ -41,6 +41,7 @@
 
 #include "dense_tensors.hpp"
 
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
 #include <uni20/linalg/ops/scale_columns.hpp>
@@ -182,7 +183,7 @@ template <uni20::Real R>
   uni20::linalg::SvdTruncationPolicy<R> policy{.minimum_retained_extent = 1, .maximum_retained_extent = D};
   if (relative_cutoff > 0.0)
   {
-    R const fraction = uni20::scalar_at_precision<R>(relative_cutoff, p);
+    R const fraction = uni20::scalar_at_precision<R>(uni20::assume_exact(relative_cutoff), p);
     policy.normalized_squared_singular_value_cutoff = fraction * fraction;
   }
   return policy;
