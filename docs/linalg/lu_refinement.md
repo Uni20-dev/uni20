@@ -44,6 +44,7 @@ differ. Fixed types reject precision arguments other than their native precision
 Runtime roles reject exact precision; exact input values are permitted and
 converted separately for each role. For a nonempty solve, both `A` and `B` must
 supply at least `p.working` bits, including when reusing a factorization.
+When the input and working types are both fixed, this is checked at compile time.
 [Mark the inputs](../tensor/precision_policy.md) if their stored digits are the
 intended data. The method uses those digits directly at `p.residual`, which may
 be higher than the input precision.
