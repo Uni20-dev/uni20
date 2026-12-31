@@ -86,12 +86,12 @@ destroyed before replacement.
 
 ## Current Limits
 
-The path is synchronous and supports immediate-host LAPACK or packed CUDA
-cuSOLVER factorization. Both use sparse BlockTensor operations and explicit
-owning materialization of the two replacement sites. The host path supports
-real and complex LAPACK scalars. The CUDA path currently supports real `float`
-and `double`; it applies selected singular values to the resident factor through
-a CUDA transform.
+The host path uses LAPACK or MPLAPACK for the sector SVD. With MPFR or MPC,
+both replacement sites inherit the center's working precision. The packed
+CUDA path uses cuSOLVER for real `float` and `double`. It applies selected
+singular values to the resident factor through a CUDA transform. Both paths
+are synchronous and use sparse BlockTensor operations to materialize the two
+replacement sites.
 
 Move-aware materialization, per-block async factorization, CUDA complex
 factorization, distributed sector selection, normalization policy, and
