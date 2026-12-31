@@ -6,7 +6,7 @@
  * \brief Numeric coefficient sources shared by synchronous and asynchronous operations.
  */
 
-#include <uni20/core/runtime_precision.hpp>
+#include <uni20/core/assume_exact.hpp>
 #if UNI20_HAS_MPREAL
 #include <uni20/core/exact_rational.hpp>
 #endif
@@ -25,4 +25,10 @@ concept OperationScalar =
     || (has_runtime_precision_v<Scalar> && ExactRationalSource<Value> && std::constructible_from<Scalar, Value>)
 #endif
     ;
+
+/// \brief Coefficient for a product that resolves marked inputs at its operation precision.
+template <class Value, class S>
+concept ProductScalar =
+    OperationScalar<Value, S> ||
+    (AssumedExactScalar<Value> && requires(Value const& v, Precision p) { scalar_at_precision<S>(v, p); });
 } // namespace uni20::linalg
