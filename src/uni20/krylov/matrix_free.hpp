@@ -464,6 +464,19 @@ uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
   }
 }
 
+namespace detail
+{
+// The scale carries the units of the operator. The relative floor protects
+// targets near zero in a nonzero spectrum and scales with the whole problem.
+template <uni20::Real Real>
+bool ritz_converged(Real magnitude, Real residual_bound, Real tolerance, Real operator_scale)
+{
+  if (operator_scale == Real{}) return residual_bound == Real{};
+  Real const floor = uni20::math::pow(uni20::numeric_limits<Real>::epsilon(), Real{2} / Real{3}) * operator_scale;
+  return residual_bound <= tolerance * std::max(floor, magnitude);
+}
+} // namespace detail
+
 /// \brief Default imaginary-part tolerance for deciding whether a real Arnoldi Ritz value is real.
 /// \tparam Scalar Real scalar type.
 /// \return A conservative scale multiplier derived from machine precision.
@@ -495,13 +508,12 @@ template <uni20::Real Scalar> Scalar default_complex_pair_tolerance(Scalar const
 /// \param tolerance Relative imaginary-part tolerance. If zero or negative, a
 ///        machine-precision default is used, derived from theta for runtime
 ///        scalars. An exact theta requires an explicit finite-precision tolerance.
-/// \param scale Problem or projected-matrix scale. Values below one are raised
-///        to one.
+/// \param scale Magnitude of the projected operator. The comparison uses the larger of this and the Ritz magnitude.
 /// \param ambiguity_factor Width of the ambiguous band above the real threshold.
 /// \return Reality classification for \p theta.
 template <uni20::Complex C>
 RitzReality classify_ritz_reality(C theta, uni20::make_real_t<C> tolerance = uni20::make_real_t<C>{},
-                                  uni20::make_real_t<C> scale = uni20::make_real_t<C>{1},
+                                  uni20::make_real_t<C> scale = uni20::make_real_t<C>{},
                                   uni20::make_real_t<C> ambiguity_factor = uni20::make_real_t<C>{10})
 {
   using Scalar = uni20::make_real_t<C>;
@@ -513,7 +525,7 @@ RitzReality classify_ritz_reality(C theta, uni20::make_real_t<C> tolerance = uni
   {
     if (theta.is_exact()) theta = theta.at(effective_tolerance.precision());
   }
-  Scalar const effective_scale = std::max({Scalar{1}, uni20::math::abs(theta), uni20::math::abs(scale)});
+  Scalar const effective_scale = std::max(uni20::math::abs(theta), uni20::math::abs(scale));
   Scalar const threshold = effective_tolerance * effective_scale;
   Scalar const imaginary = uni20::math::abs(theta.imag());
   if (imaginary <= threshold)

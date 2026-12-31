@@ -412,6 +412,21 @@ UNI20_PRECISION_TEST_FOR(KrylovNonsymmetricArnoldi, ExpandsRealSchurRestartBackT
   auto retained_only = uni20::krylov::expand_real_schur_arnoldi_restart<R>(ops, compressed, 2);
   auto expanded = uni20::krylov::expand_real_schur_arnoldi_restart<R>(ops, compressed, 3);
 
+  // Stopping immediately after compression must retain the dense residual row.
+  auto stopped = uni20::krylov::expand_real_schur_arnoldi_restart<R>(ops, compressed, 2, R{1});
+  ASSERT_TRUE(stopped.happy_breakdown);
+  EXPECT_EQ(stopped.op_count, 0);
+  auto const ritz = uni20::krylov::extract_arnoldi_ritz(stopped);
+  for (std::size_t col = 0; col < 2; ++col)
+  {
+    auto const& y = ritz.projected_right_eigenvectors;
+    auto const projection = compressed.residual_coupling[0] * y[0, col] + compressed.residual_coupling[1] * y[1, col];
+    R const norm = uni20::math::hypot(uni20::math::abs(y[0, col]), uni20::math::abs(y[1, col]));
+    R const expected = compressed.residual_norm * uni20::math::abs(projection) / norm;
+    EXPECT_GT(expected, R{});
+    expect_error_at_most(ritz.residual_bounds[col], expected, R{32} * C::epsilon());
+  }
+
   ASSERT_EQ(retained_only.step_count, 2);
   ASSERT_FALSE(retained_only.happy_breakdown);
   ASSERT_EQ(retained_only.basis.size(), 3);
@@ -1110,6 +1125,42 @@ UNI20_PRECISION_TEST_FOR(KrylovNonsymmetricArnoldi, RestartedSolveConvergesOnTra
     EXPECT_LT(relative_eigen_residual(ops, result.right_eigenvectors[i], result.eigenvalues[i]),
               R{20} * residual_tolerance);
   }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovNonsymmetricArnoldi, RestartsUntilZeroEigenvalueConverges, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  constexpr std::size_t n = 12;
+  std::vector<S> matrix(n * n);
+  for (std::size_t i = 0; i < n; ++i)
+    matrix[i * n + i] = S{static_cast<R>(i)};
+  DenseHostVectorOps<S> ops(n, std::move(matrix));
+  DenseHostVector<S> start{std::vector<S>(n, S{1})};
+  NonsymmetricEigenParams<R> params;
+  params.spectrum = SpectrumPart::SmallestReal;
+  params.krylov_dimension = 5;
+  params.retained_ritz_count = params.eigenvalue_count;
+  params.max_iterations = 500;
+  auto result = [&] {
+    if constexpr (C::is_complex)
+      return uni20::krylov::complex_nonsymmetric_arnoldi_standard<R>(ops, start, params);
+    else
+      return uni20::krylov::real_nonsymmetric_arnoldi_restarted_standard<R>(ops, start, params);
+  }();
+  ASSERT_EQ(result.status, NonsymmetricStatus::Converged);
+  ASSERT_EQ(result.converged_count, 1);
+  EXPECT_GT(result.matvec_count, params.krylov_dimension);
+  R const tolerance = R{128} * R{11} * C::epsilon();
+  expect_error_at_most(uni20::math::abs(result.eigenvalues.at(0)), R{}, tolerance);
+  EXPECT_LE(result.residual_bounds.at(0), tolerance);
+  auto const& vector = result.right_eigenvectors.at(0).values;
+  expect_error_at_most(uni20::math::abs(vector.at(0)), R{1}, tolerance);
+  R squared{};
+  for (std::size_t i = 0; i < n; ++i)
+    squared += uni20::math::abs_squared((static_cast<R>(i) - result.eigenvalues.at(0)) * vector.at(i));
+  expect_error_at_most(uni20::math::sqrt(squared), R{}, tolerance);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovNonsymmetricArnoldi, RestartedSolveConvergesOnRealNonsymmetricDiagonalProblem,

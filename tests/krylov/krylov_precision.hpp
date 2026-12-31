@@ -17,6 +17,7 @@ enum class KrylovCases
   Fixed,
   FixedReal,
   FixedComplex,
+  Projected,
   ProjectedReal,
   ProjectedComplex
 };
@@ -41,7 +42,7 @@ template <class C> constexpr ProbeCoverage probe_coverage(KrylovCases domain)
       return {"not_applicable", "outer precision must exceed the float correction precision"};
     if (C::runtime && (domain == Fixed || domain == FixedReal || domain == FixedComplex))
       return {"unsupported", "fixed precision required"};
-    if (!C::projected_lapack && (domain == ProjectedReal || domain == ProjectedComplex))
+    if (!C::projected_lapack && (domain == Projected || domain == ProjectedReal || domain == ProjectedComplex))
       return {"unsupported", "requires projected LAPACK"};
     return {};
   }

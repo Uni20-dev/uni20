@@ -10,6 +10,7 @@
 #include <complex>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -521,6 +522,36 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsHappyBreakdownBeforeRequ
   EXPECT_EQ(result.status, 1);
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartsUntilZeroEigenvalueConverges, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  constexpr std::size_t n = 12;
+  std::vector<S> matrix(n * n);
+  for (std::size_t i = 0; i < n; ++i)
+    matrix[i * n + i] = S{static_cast<R>(i)};
+  uni20::krylov::DenseHostVectorOps<S> ops(n, std::move(matrix));
+  uni20::krylov::DenseHostVector<S> start{std::vector<S>(n, S{1})};
+  uni20::krylov::SymmetricEigenParams<R> params;
+  params.spectrum = uni20::krylov::SpectrumPart::SmallestAlgebraic;
+  params.krylov_dimension = 5;
+  params.max_iterations = 500;
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<S>(ops, start, params);
+  ASSERT_EQ(result.status, 0);
+  ASSERT_EQ(result.converged_count, 1);
+  EXPECT_GT(result.matvec_count, params.krylov_dimension);
+  R const tolerance = R{128} * R{11} * C::epsilon();
+  expect_error_at_most(uni20::math::abs(result.eigenvalues.at(0)), R{}, tolerance);
+  EXPECT_LE(result.residual_bounds.at(0), tolerance);
+  auto const& vector = result.eigenvectors.at(0).values;
+  expect_error_at_most(uni20::math::abs(vector.at(0)), R{1}, tolerance);
+  R squared{};
+  for (std::size_t i = 0; i < n; ++i)
+    squared += uni20::math::abs_squared((static_cast<R>(i) - result.eigenvalues.at(0)) * vector.at(i));
+  expect_error_at_most(uni20::math::sqrt(squared), R{}, tolerance);
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveConvergesOnDiagonalLargestAlgebraicProblem,
                          KrylovCases::ProjectedReal)
 {
@@ -849,11 +880,14 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RitzConvergenceUsesMachinePreci
   using C = TypeParam;
   using R = typename C::real_type;
   R const tolerance = uni20::math::sqrt(C::epsilon());
-  R const floor = uni20::krylov::detail::ritz_convergence_floor<R>();
-  R const tiny_ritz_value = floor / R{8};
+  for (R scale : {C::epsilon(), R{1}, R{1} / C::epsilon()})
+  {
+    R const floor = uni20::math::pow(C::epsilon(), R{2} / R{3}) * scale;
+    R const tiny_ritz_value = floor / R{8};
 
-  EXPECT_FALSE(uni20::krylov::detail::symmetric_ritz_converged(tiny_ritz_value, R{2} * tolerance * floor, tolerance));
-  EXPECT_TRUE(uni20::krylov::detail::symmetric_ritz_converged(tiny_ritz_value, tolerance * floor / R{2}, tolerance));
+    EXPECT_FALSE(uni20::krylov::detail::ritz_converged(tiny_ritz_value, R{2} * tolerance * floor, tolerance, scale));
+    EXPECT_TRUE(uni20::krylov::detail::ritz_converged(tiny_ritz_value, tolerance * floor / R{2}, tolerance, scale));
+  }
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionImaginaryToleranceUsesLocalActionScale,

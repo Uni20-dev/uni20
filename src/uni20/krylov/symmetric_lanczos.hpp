@@ -167,28 +167,13 @@ void apply_givens_to_transform(uni20::DenseMatrix<Scalar>& q, std::size_t lhs, s
   }
 }
 
-#if defined(__cpp_lib_constexpr_cmath)
-template <uni20::Real Scalar> constexpr Scalar ritz_convergence_floor()
-#else
-template <uni20::Real Scalar> Scalar ritz_convergence_floor()
-#endif
-{
-  return uni20::math::pow(uni20::numeric_limits<Scalar>::epsilon(), Scalar{2} / Scalar{3});
-}
-
-template <uni20::Real Scalar> bool symmetric_ritz_converged(Scalar value, Scalar residual_bound, Scalar tolerance)
-{
-  Scalar const eps23 = ritz_convergence_floor<Scalar>();
-  return residual_bound <= tolerance * std::max(eps23, uni20::math::abs(value));
-}
-
 template <uni20::Real Scalar>
 Scalar symmetric_breakdown_threshold(SymmetricEigenParams<Scalar> const& params, Scalar local_scale)
 {
   Scalar const tolerance = params.breakdown_tolerance > Scalar{}
                                ? params.breakdown_tolerance
                                : Scalar{10} * uni20::numeric_limits<Scalar>::epsilon();
-  return tolerance * std::max(Scalar{1}, local_scale);
+  return tolerance * local_scale;
 }
 
 template <uni20::Real Scalar>
@@ -248,16 +233,9 @@ orthogonalize_lanczos_residual(Ops& ops, std::vector<Vector> const& basis, Vecto
     return residual_norm;
   }
 
-  Real const first_refined_norm = residual_norm;
   Real const second_max_correction = orthogonalize_once();
-  record_lanczos_orthogonalization_pass(diagnostics, second_max_correction, first_refined_norm, 2);
-  residual_norm = norm();
-  if (first_refined_norm == Real{} || residual_norm <= Real{0.717} * first_refined_norm)
-  {
-    ops.set_zero(residual);
-    return Real{};
-  }
-  return residual_norm;
+  record_lanczos_orthogonalization_pass(diagnostics, second_max_correction, residual_norm, 2);
+  return norm();
 }
 
 enum class SymmetricResultPolicy
@@ -441,7 +419,8 @@ EigenResult<uni20::make_real_t<Scalar>, Vector>
 make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20::make_real_t<Scalar> residual_norm,
                               TridiagonalEigensystem<uni20::make_real_t<Scalar>>& projected,
                               SymmetricEigenParams<uni20::make_real_t<Scalar>> const& params, int iteration_count,
-                              int matvec_count, SymmetricResultPolicy policy = SymmetricResultPolicy::Requested)
+                              int matvec_count, uni20::make_real_t<Scalar> operator_scale,
+                              SymmetricResultPolicy policy = SymmetricResultPolicy::Requested)
 {
   using Real = uni20::make_real_t<Scalar>;
   Real const tolerance =
@@ -457,7 +436,8 @@ make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20:
     std::erase_if(selected, [&](std::size_t ritz_index) {
       Real const residual_bound =
           residual_norm * uni20::math::abs(projected.eigenvectors[projected.eigenvectors.rows() - 1, ritz_index]);
-      return !symmetric_ritz_converged(projected.eigenvalues[ritz_index], residual_bound, tolerance);
+      return !ritz_converged(uni20::math::abs(projected.eigenvalues[ritz_index]), residual_bound, tolerance,
+                             operator_scale);
     });
   }
 
@@ -470,7 +450,7 @@ make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20:
     Real const residual_bound =
         residual_norm * uni20::math::abs(projected.eigenvectors[projected.eigenvectors.rows() - 1, ritz_index]);
     result.residual_bounds.push_back(residual_bound);
-    if (symmetric_ritz_converged(projected.eigenvalues[ritz_index], residual_bound, tolerance))
+    if (ritz_converged(uni20::math::abs(projected.eigenvalues[ritz_index]), residual_bound, tolerance, operator_scale))
     {
       ++result.converged_count;
     }
@@ -506,12 +486,13 @@ make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20:
 /// \param params Solver parameters defining `nev`, optional `n_keep`, selector,
 ///        and tolerance.
 /// \param shift_count Number of exact shifts to select from the unwanted values.
+/// \param operator_scale Recurrence scale, defaulting to the largest Ritz magnitude.
 /// \return Restart-selection state.
 template <uni20::Real Scalar>
 SymmetricRestartSelection<Scalar>
 select_symmetric_restart(std::vector<Scalar> const& values, std::vector<Scalar> const& residual_bounds,
                          SymmetricEigenParams<Scalar> const& params, std::size_t shift_count,
-                         std::span<std::size_t const> protected_shift_indices = {})
+                         std::span<std::size_t const> protected_shift_indices = {}, Scalar operator_scale = {})
 {
   if (values.size() != residual_bounds.size())
   {
@@ -559,10 +540,14 @@ select_symmetric_restart(std::vector<Scalar> const& values, std::vector<Scalar> 
 
   SymmetricRestartSelection<Scalar> selection;
   selection.wanted_indices = std::move(wanted_indices);
+  if (operator_scale == Scalar{})
+    for (Scalar value : values)
+      operator_scale = std::max(operator_scale, uni20::math::abs(value));
   selection.wanted_converged.reserve(selection.wanted_indices.size());
   for (std::size_t const index : selection.wanted_indices)
   {
-    bool const converged = detail::symmetric_ritz_converged(values[index], residual_bounds[index], tolerance);
+    bool const converged =
+        detail::ritz_converged(uni20::math::abs(values[index]), residual_bounds[index], tolerance, operator_scale);
     selection.wanted_converged.push_back(converged);
     if (converged)
     {
@@ -922,6 +907,7 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
   std::vector<Vector> basis;
   std::vector<Real> diagonal;
   std::vector<Real> subdiagonal;
+  Real operator_scale{};
   Real final_residual_norm{};
   basis.reserve(static_cast<std::size_t>(basis_limit));
   diagonal.reserve(static_cast<std::size_t>(basis_limit));
@@ -956,10 +942,8 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
     ops.axpy(w, -static_cast<Scalar>(alpha), basis[static_cast<std::size_t>(step)]);
 
     Real const beta = detail::orthogonalize_lanczos_residual<Scalar>(ops, basis, w);
-    Real const previous_beta = step > 0 ? subdiagonal[static_cast<std::size_t>(step - 1)] : Real{};
-    Real const breakdown_scale =
-        std::max({Real{1}, projection_scale, uni20::math::abs(alpha), uni20::math::abs(previous_beta)});
-    if (step + 1 == basis_limit || detail::symmetric_happy_breakdown(beta, params, breakdown_scale))
+    operator_scale = std::max({operator_scale, projection_scale, uni20::math::abs(alpha), beta});
+    if (step + 1 == basis_limit || detail::symmetric_happy_breakdown(beta, params, operator_scale))
     {
       final_residual_norm = beta;
       break;
@@ -972,8 +956,8 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
 
   result.iteration_count = static_cast<int>(diagonal.size());
   auto projected = symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true);
-  auto final_result = detail::make_symmetric_lanczos_result<Scalar>(ops, basis, final_residual_norm, projected, params,
-                                                                    result.iteration_count, result.matvec_count);
+  auto final_result = detail::make_symmetric_lanczos_result<Scalar>(
+      ops, basis, final_residual_norm, projected, params, result.iteration_count, result.matvec_count, operator_scale);
   if (params.diagnostics != KrylovDiagnosticsLevel::None)
   {
     SymmetricLanczosDiagnostics<Real> diagnostics;
@@ -1049,6 +1033,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
   ops.scal(start, Scalar{1} / static_cast<Scalar>(start_norm));
   basis.push_back(std::move(start));
 
+  Real operator_scale{};
   int matvec_count = 0;
   int restart_cycle_count = 0;
   int restart_count = 0;
@@ -1104,10 +1089,8 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
       ops.axpy(w, -static_cast<Scalar>(alpha), basis[step]);
 
       Real const beta = detail::orthogonalize_lanczos_residual<Scalar>(ops, basis, w);
-      Real const previous_beta = step > 0 ? subdiagonal[step - 1] : Real{};
-      Real const breakdown_scale =
-          std::max({Real{1}, projection_scale, uni20::math::abs(alpha), uni20::math::abs(previous_beta)});
-      cycle_happy_breakdown = detail::symmetric_happy_breakdown(beta, params, breakdown_scale);
+      operator_scale = std::max({operator_scale, projection_scale, uni20::math::abs(alpha), beta});
+      cycle_happy_breakdown = detail::symmetric_happy_breakdown(beta, params, operator_scale);
       residual = std::move(w);
       residual_norm = beta;
       bool const end_of_cycle = diagonal.size() == ncv || cycle_happy_breakdown;
@@ -1120,7 +1103,8 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
         Real const tolerance =
             params.tolerance > Real{} ? params.tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
         if (std::ranges::all_of(wanted, [&](auto i) {
-              return detail::symmetric_ritz_converged(projected_for_result.eigenvalues[i], bounds[i], tolerance);
+              return detail::ritz_converged(uni20::math::abs(projected_for_result.eigenvalues[i]), bounds[i], tolerance,
+                                            operator_scale);
             }))
           break;
       }
@@ -1142,16 +1126,18 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
       cycle_result_params.compute_eigenvectors = false;
     }
     last_result = detail::make_symmetric_lanczos_result<Scalar>(ops, basis, residual_norm, projected_for_result,
-                                                                cycle_result_params, restart_cycle_count, matvec_count);
+                                                                cycle_result_params, restart_cycle_count, matvec_count,
+                                                                operator_scale);
     last_partial_exit_result = detail::make_symmetric_lanczos_result<Scalar>(
         ops, basis, residual_norm, projected_for_result, cycle_result_params, restart_cycle_count, matvec_count,
-        detail::SymmetricResultPolicy::ConvergedWanted);
+        operator_scale, detail::SymmetricResultPolicy::ConvergedWanted);
     if (last_result.status == 0 || cycle_happy_breakdown || diagonal.size() < ncv)
     {
       if (!cycle_result_params.compute_eigenvectors && params.compute_eigenvectors)
       {
         return finish(detail::make_symmetric_lanczos_result<Scalar>(ops, basis, residual_norm, projected_for_result,
-                                                                    params, restart_cycle_count, matvec_count));
+                                                                    params, restart_cycle_count, matvec_count,
+                                                                    operator_scale));
       }
       return finish(std::move(last_result));
     }
@@ -1162,7 +1148,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
     restart_params.retained_ritz_count = static_cast<int>(restart_plan.retained_count);
     SymmetricRestartSelection<Real> const selection =
         select_symmetric_restart(projected_for_result.eigenvalues, residual_bounds, restart_params,
-                                 restart_plan.shift_count, restart_plan.protected_zero_bound_indices);
+                                 restart_plan.shift_count, restart_plan.protected_zero_bound_indices, operator_scale);
     restart_plan.shift_count = selection.shifts.size();
     restart_plan.retained_count = projected_for_result.eigenvalues.size() - restart_plan.shift_count;
     if (selection.shifts.empty())
@@ -1170,7 +1156,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
       EigenResult<Real, Vector> exit_result =
           (!cycle_result_params.compute_eigenvectors && params.compute_eigenvectors)
               ? detail::make_symmetric_lanczos_result<Scalar>(ops, basis, residual_norm, projected_for_result, params,
-                                                              restart_cycle_count, matvec_count,
+                                                              restart_cycle_count, matvec_count, operator_scale,
                                                               detail::SymmetricResultPolicy::ConvergedWanted)
               : std::move(last_partial_exit_result);
       exit_result.status = last_result.converged_count < params.eigenvalue_count ? 2 : 0;
@@ -1193,10 +1179,11 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
     subdiagonal = std::move(compressed.subdiagonal);
     residual = std::move(compressed.residual);
     residual_norm = compressed.residual_norm;
-    Real const compressed_breakdown_scale =
-        std::max({Real{1}, uni20::math::abs(compressed.residual_scale), uni20::math::abs(compressed.trailing_coupling)});
-
-    if (detail::symmetric_happy_breakdown(residual_norm, params, compressed_breakdown_scale))
+    // Both terms of the compressed residual can shrink as the retained
+    // space converges. Check for cancellation on their local scale.
+    Real const restart_scale = std::max(residual_norm, uni20::math::abs(compressed.trailing_coupling));
+    operator_scale = std::max(operator_scale, restart_scale);
+    if (detail::symmetric_happy_breakdown(residual_norm, params, restart_scale))
     {
       auto projected_after_restart = symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, true);
       std::vector<Real> const after_restart_bounds =
@@ -1207,7 +1194,8 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
                                                    residual_norm);
       }
       return finish(detail::make_symmetric_lanczos_result<Scalar>(ops, basis, residual_norm, projected_after_restart,
-                                                                  params, restart_cycle_count, matvec_count));
+                                                                  params, restart_cycle_count, matvec_count,
+                                                                  operator_scale));
     }
 
     ops.scal(residual, Scalar{1} / static_cast<Scalar>(residual_norm));

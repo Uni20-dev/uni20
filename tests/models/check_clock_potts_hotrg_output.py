@@ -77,6 +77,20 @@ with tempfile.TemporaryDirectory() as tmp:
              if (row["log2_width"], row["m"], row["charge"], int(row["level"])) == (3, 2, 1, 0)]
     assert len(sigma) == 1 and 0.10 <= float(sigma[0]["X"]) <= 0.17, sigma
 
+    # The two-tensor ring has a small spectrum. An absolute Arnoldi breakdown
+    # used to lose the second level and report the first with zero residual.
+    def charge_one(precision):
+        flow = named("--model=potts", "--q=3", "--temperature=1.3", "--bond=10", "--rounds=4",
+                     "--rings=1,2", "--levels=2", f"--precision={precision}")
+        levels = [row for row in rows(flow["levels"])
+                  if (row["log2_width"], row["m"], row["charge"]) == (4, 2, 1)]
+        assert len(levels) == 2 and all(row["converged"] for row in levels), levels
+        return float(levels[0]["eigenvalue"])
+
+    # Some OpenBLAS kernels give a 0.203% difference. Premature breakdown
+    # changed this eigenvalue by 93% and lost the second level.
+    assert math.isclose(charge_one("fp32"), charge_one("fp64"), rel_tol=2e-2)
+
     # The two-state models have an exact value at every width; the torus is not the plane,
     # so the difference is not asserted.
     for model in ("clock", "potts"):
