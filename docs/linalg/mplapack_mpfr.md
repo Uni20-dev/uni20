@@ -95,9 +95,10 @@ argument. `Precision` and the generic queries are available without MPFR; see
 `gemm(output, alpha, a, b, beta[, p])` keeps the output's existing shape. With no
 override and nonzero `beta`, its default also participates in precision selection;
 exact defaults are neutral and differing finite defaults are rejected.
-With inferred finite precision, the frontend rejects `alpha` or `beta` with
-fewer bits before output preparation. Exact and wider coefficients convert
-at the backend boundary. An explicit override still allows widening.
+For both inferred and explicit finite precision, the frontend rejects
+narrower inputs, including `alpha`, `beta` and the old output when read,
+before output preparation. Exact and wider coefficients convert at the
+backend boundary.
 
 `contract(output, alpha, a, b, axes, beta[, p])` follows these rules too.
 Direct, looped and [packed](tensor_contraction.md#packed-gemm) contractions
@@ -194,10 +195,9 @@ through ordinary element assignment after the product finishes. A failure
 while converting inputs leaves the prepared output untouched. Other layouts
 and accessors retain the logical packing step.
 
-A lower-precision element keeps its existing approximation when copied into a
-higher-precision workspace. Higher-precision elements round to the selected
-precision. Increasing the operation precision cannot recover input digits that
-were already lost.
+To use the stored approximation of a lower-precision input, follow the
+[precision policy](../tensor/precision_policy.md#when-raising-is-right).
+Higher-precision elements round to the selected precision.
 
 Each provider invocation creates a synchronous scope on its executing thread.
 It establishes both real and complex defaults, nearest-even rounding and the

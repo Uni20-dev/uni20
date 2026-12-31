@@ -53,6 +53,7 @@
 
 #include "hotrg_profile.hpp"
 
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/core/math.hpp>
 #include <uni20/core/numeric_limits.hpp>
 #include <uni20/core/runtime_precision.hpp>
@@ -366,7 +367,7 @@ template <uni20::Real R>
     if (!values.empty()) largest = std::max(largest, values.front());
   if (!(largest > R(0))) return {};
   auto const p = uni20::precision_of(largest);
-  R const floor = largest * real<R>(rule.relative_cutoff, p);
+  R const floor = largest * real<R>(uni20::assume_exact(rule.relative_cutoff), p);
   auto above_floor = [&](QNum const& q) {
     auto const found = spectrum.find(q);
     if (found == spectrum.end()) return idx{0};
@@ -429,7 +430,7 @@ template <uni20::Real R>
   }
 
   // A tie narrower than the rounding of the element type cannot be told from one.
-  R const tie = std::max(real<R>(rule.tie, p), R(8) * uni20::numeric_limits<R>::epsilon(p));
+  R const tie = std::max(real<R>(uni20::assume_exact(rule.tie), p), R(8) * uni20::numeric_limits<R>::epsilon(p));
   idx total = 0;
   std::size_t first = 0;
   while (first < units.size())
@@ -1142,7 +1143,7 @@ template <class State> void ring_project(State& out, State const& v, charge_sign
     ring_translate(twice, once, twist);
     uni20::add_inplace(out, twice);
   }
-  uni20::scale(out, detail::real<R>(1, p) / detail::real<R>(static_cast<double>(m), p));
+  uni20::scale(out, detail::real<R>(1, p) / detail::real<R>(m, p));
 }
 
 /// \brief Which levels of a ring sector are read.
@@ -1241,8 +1242,8 @@ template <uni20::Real R, class Storage>
       else
         return uni20::random::UnitUniform<R>{};
     }();
-    uni20::random::Uniform<R> const distribution{
-        .low = detail::real<R>(0.5, p), .high = detail::real<R>(1.5, p), .converter = converter};
+    R const half = detail::real<R>(1, p) / 2;
+    uni20::random::Uniform<R> const distribution{.low = half, .high = 3 * half, .converter = converter};
     for (auto const& key : start.stored_keys())
     {
       auto block = start.block(key);
@@ -1272,7 +1273,8 @@ template <uni20::Real R, class Storage>
           static_cast<int>(std::min(std::max(options.krylov_dimension, options.count + 2), out.dimension));
     params.max_iterations = std::max(options.max_applications, params.eigenvalue_count);
     R const unit = uni20::numeric_limits<R>::epsilon(p);
-    params.tolerance = options.tolerance > 0.0 ? detail::real<R>(options.tolerance, p) : sqrt(unit) * sqrt(sqrt(unit));
+    params.tolerance = options.tolerance > 0.0 ? detail::real<R>(uni20::assume_exact(options.tolerance), p)
+                                               : sqrt(unit) * sqrt(sqrt(unit));
     params.spectrum = uni20::krylov::SpectrumPart::LargestMagnitude;
     params.compute_eigenvectors = false;
     auto const result = hotrg_profile::timed(hotrg_profile::phase::arnoldi, [&] {

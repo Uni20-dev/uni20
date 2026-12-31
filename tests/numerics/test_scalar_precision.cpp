@@ -182,7 +182,7 @@ UNI20_PRECISION_TEST(NumericalScalar, ElementaryAccuracyImprovesWithPrecision)
   auto check = [&](auto result, mpreal const& reference) {
     C::expect_precision(result);
     auto error = abs(widen(result) - reference);
-    auto lower_error = abs(reference.at(Precision::bits(previous)).at(reference_precision) - reference);
+    auto lower_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
     EXPECT_GT(error, 0);
     EXPECT_LE(error, widen(C::epsilon()) * abs(reference));
     EXPECT_LT(error * 16, lower_error);
@@ -336,7 +336,7 @@ UNI20_PRECISION_TEST(NumericalScalar, UtilityAccuracyImprovesWithPrecision)
   auto check = [&](auto value, mpreal const& reference) {
     C::expect_precision(value);
     auto error = abs(widen(value) - reference);
-    auto lower_error = abs(reference.at(Precision::bits(previous)).at(ref) - reference);
+    auto lower_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
     EXPECT_LE(error, abs(reference) * widen(C::epsilon()) * 8);
     EXPECT_LT(error * 16, lower_error);
   };

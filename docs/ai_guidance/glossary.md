@@ -58,6 +58,18 @@ allowed before a decline, because a later kernel can still run, and it is not
 undone when the call is then rejected. It is not a violation of a clean
 decline. See the [output contract](../tensor/operations.md#output-contract).
 
+### Raising and rounding
+
+Rounding converts a value to fewer bits. Raising stores it with more bits, but the
+new bits contain no information. Rounding is automatic, and raising needs
+`assume_exact`. See the [precision policy](../tensor/precision_policy.md).
+
+### Operation precision
+
+The number of bits in which an operation calculates: the precision that the caller
+passes, otherwise the common precision of the tensors, or the scalar type for
+built-in types.
+
 ### Symmetry metadata
 
 Quantum-number, block-space, local-space, and leg-orientation information that

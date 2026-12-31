@@ -142,7 +142,8 @@ TEST(LeastSquaresPrecision, ExplicitConversionAndExactInput)
   a[0, 0] = mpreal(1, p);
   b[0, 0] = mpreal("1.125", q);
   EXPECT_THROW((void)least_squares_with_info(a, b), std::invalid_argument);
-  auto result = least_squares_with_info(a, b, p);
+  EXPECT_THROW((void)least_squares_with_info(a, b, q), std::invalid_argument);
+  auto result = least_squares_with_info(a, b, p, {.relative_diagonal_tolerance = mpreal(0, Precision::bits(64))});
   ASSERT_TRUE(result.info.succeeded());
   EXPECT_EQ(((*result.solution)[0, 0].precision()), p);
   EXPECT_EQ(result.residual_norms[0].precision(), p);

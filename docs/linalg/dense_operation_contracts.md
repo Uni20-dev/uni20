@@ -58,7 +58,9 @@ incompatible requests before output mutation or resizing. Without an explicit
 request, runtime operations infer precision from participating tensor defaults,
 with exact defaults neutral.
 GEMM includes the output default when `beta` is nonzero. Differing finite
-defaults require an explicit choice. These arguments do not extend provider
+defaults require an explicit choice. A finite input below the selected
+precision is rejected before preparing the output, as described in the
+[precision policy](../tensor/precision_policy.md). These arguments do not extend provider
 coverage to other operations. See the [generic precision contract](../tensor/scalar_policy.md#generic-precision),
 [square solves](linear_solve.md#working-precision), [least squares](least_squares.md), and [LU precision policy](lu.md#precision-and-providers).
 

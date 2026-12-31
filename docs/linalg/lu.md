@@ -127,7 +127,9 @@ auto estimate = lu_rcond_with_info(factors, MatrixNorm::One, original_one_norm);
 ```
 
 The supplied norm must describe the original A **at factor precision**, in the
-requested norm; it is converted to that precision before estimation. Calling the
+requested norm. A finite norm below factor precision is rejected because
+the estimate depends on its digits. To use that stored approximation, pass
+`assume_exact(original_one_norm).at(factors.precision())`. Calling the
 retained-norm overload when capture was disabled is an ordinary error. A
 nonfinite original norm or condition result reports `nonfinite_result`, with
 no estimate. **Norm overflow never invalidates otherwise usable factors.**
@@ -198,15 +200,16 @@ the one-shot `solve`, `solve_inplace` and `solve_inplace_with_info` interfaces,
 including asynchronous `solve` and `solve_inplace`.
 
 An exact matrix requires an explicit finite precision. The backend converts
-the elements without changing the source or its precision. Increasing precision
-cannot recover digits already lost in an approximate input.
+the elements without changing the source or its precision. A finite matrix
+below the requested precision is rejected. Use `at_precision(assume_exact(a), p)`
+to factor the stored approximation at a higher precision.
 
 For a nonempty runtime RHS, `lu_solve`, `lu_solve_inplace` and
 `lu_solve_inplace_with_info` throw `std::invalid_argument` before changing
 the RHS if its finite precision is below factor precision. If the RHS has no
 declared precision, the solve checks each entry. Compute the RHS at factor
-precision or use `at_precision(b, factors.precision())` to widen the stored
-values explicitly.
+precision or use `at_precision(assume_exact(b), factors.precision())`
+to accept the stored digits explicitly.
 Exact or wider RHS values are rounded to factor precision.
 
 An in-place solve prepares an owning RHS before the backend runs, including

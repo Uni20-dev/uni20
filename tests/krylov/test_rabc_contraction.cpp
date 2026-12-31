@@ -197,7 +197,7 @@ template <class C> void check_grouped_products()
   // The plan may store weights at a higher precision than the operands.
   auto const weight = [&] {
     if constexpr (C::runtime)
-      return uni20::scalar_at_precision<S>(factor, uni20::Precision::bits(224));
+      return uni20::assume_exact(factor).at(uni20::Precision::bits(224));
     else
       return factor;
   }();

@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 
 namespace uni20
 {
@@ -52,6 +54,39 @@ class Precision {
     explicit constexpr Precision(bit_count_type bits) : bits_(bits) {}
     bit_count_type bits_;
 };
+
+namespace detail
+{
+// An exact source contributes no finite precision constraint. An explicit
+// request may discard digits, but cannot supply missing ones.
+// Only inspect a value on the path that would otherwise reject a raise.
+template <class HasDigits = std::true_type>
+constexpr void require_rounding(Precision source, Precision target, char const* argument = "input",
+                                HasDigits has_digits = {})
+{
+  if (!source.is_exact() && !target.is_exact() && source.bit_count() < target.bit_count() && has_digits())
+    throw std::invalid_argument(std::string(argument) + " has " + std::to_string(source.bit_count()) +
+                                " bits but the operation uses " + std::to_string(target.bit_count()) +
+                                " bits. Compute the input at the requested precision or explicitly accept "
+                                "its stored digits with assume_exact(x).at(p).");
+}
+
+template <class V>
+  requires requires(V const& value) { value.precision(); }
+void require_rounding(V const& value, Precision target, char const* argument = "input")
+{
+  require_rounding(value.precision(), target, argument, [&] {
+    // A nonfinite component cannot excuse missing digits in the other one.
+    if constexpr (requires {
+                    value.real();
+                    value.imag();
+                  })
+      return isfinite(value.real()) || isfinite(value.imag());
+    else
+      return isfinite(value);
+  });
+}
+} // namespace detail
 
 /// \brief Combine precisions, treating exact values as neutral and rejecting unequal finite precisions.
 constexpr Precision common_precision(Precision a, Precision b)

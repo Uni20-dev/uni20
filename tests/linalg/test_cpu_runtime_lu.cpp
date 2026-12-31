@@ -74,7 +74,7 @@ TYPED_TEST(CpuRuntimeLu, ReconstructReuseAndOneShotAtExplicitPrecision)
   using S = TypeParam;
   for (int bits : {128, 256})
   {
-    auto p = Precision::bits(bits), q = Precision::bits(512), input_p = Precision::bits(80);
+    auto p = Precision::bits(bits), q = Precision::bits(512), input_p = Precision::bits(384);
     auto [a, b] = system<S>(input_p);
     auto result = lu_factor_with_info(CpuReferenceBackend{}, a, p);
     ASSERT_TRUE(result.info.succeeded());
@@ -88,18 +88,18 @@ TYPED_TEST(CpuRuntimeLu, ReconstructReuseAndOneShotAtExplicitPrecision)
       for (std::size_t j = 0; j < 3; ++j)
         std::swap(pa[k, j], pa[f.pivots()[k], j]);
     auto const& lu = f.packed();
-    auto tolerance = scalar_at_precision<mpreal>(512 * numeric_limits<mpreal>::epsilon(p), q);
+    auto tolerance = scalar_at_precision<mpreal>(assume_exact(512 * numeric_limits<mpreal>::epsilon(p)), q);
     for (std::size_t i = 0; i < 3; ++i)
       for (std::size_t j = 0; j < 3; ++j)
       {
         auto sum = scalar_at_precision<S>(0, q);
         for (std::size_t k = 0; k < 3; ++k)
         {
-          auto l = scalar_at_precision<S>(i == k ? S{1} : i > k ? S(lu[i, k]) : S{0}, q);
-          auto u = scalar_at_precision<S>(k <= j ? S(lu[k, j]) : S{0}, q);
+          auto l = scalar_at_precision<S>(assume_exact(i == k ? S{1} : i > k ? S(lu[i, k]) : S{0}), q);
+          auto u = scalar_at_precision<S>(assume_exact(k <= j ? S(lu[k, j]) : S{0}), q);
           sum += l * u;
         }
-        EXPECT_LE(math::abs(sum - scalar_at_precision<S>(pa[i, j], q)), tolerance);
+        EXPECT_LE(math::abs(sum - scalar_at_precision<S>(assume_exact(pa[i, j]), q)), tolerance);
         EXPECT_EQ(precision_of(lu[i, j]), p);
       }
     auto const rhs = at_precision(b, p);
@@ -120,8 +120,8 @@ TYPED_TEST(CpuRuntimeLu, ReconstructReuseAndOneShotAtExplicitPrecision)
     S exact_det = -phase<S>() * phase<S>() * phase<S>();
     auto expected = scalar_at_precision<S>(exact_det, q);
     auto magnitude = math::abs(expected);
-    EXPECT_LE(math::abs(scalar_at_precision<S>(determinant.phase, q) - expected / magnitude), tolerance);
-    EXPECT_LE(math::abs(determinant.log_absolute.at(q) - math::log(magnitude)), tolerance);
+    EXPECT_LE(math::abs(scalar_at_precision<S>(assume_exact(determinant.phase), q) - expected / magnitude), tolerance);
+    EXPECT_LE(math::abs(assume_exact(determinant.log_absolute).at(q) - math::log(magnitude)), tolerance);
     EXPECT_EQ(determinant.log_absolute.precision(), p);
 #if UNI20_HAS_MPLAPACK_MPREAL
     // Portable factors can cross provider boundaries in either direction.
@@ -161,7 +161,7 @@ TYPED_TEST(CpuRuntimeLu, ReusedFactorsDoNotRaiseRightHandSides)
       EXPECT_TRUE(message.contains("right-hand side"));
       EXPECT_TRUE(message.contains("128"));
       EXPECT_TRUE(message.contains("256"));
-      EXPECT_TRUE(message.contains("at_precision"));
+      EXPECT_TRUE(message.contains("assume_exact"));
     }
   };
 
@@ -274,7 +274,7 @@ TYPED_TEST(CpuRuntimeLu, NonfiniteResultsAndConversionFailuresKeepFactorsReusabl
   DenseMatrix<S> a(1, 1, p), b(1, 1, high_p);
   a[0, 0] = scalar_at_precision<S>(mpreal(exact_rational("1/4")), p);
   auto f = lu_factor(CpuReferenceBackend{}, a);
-  b[0, 0] = scalar_at_precision<S>(huge, high_p);
+  b[0, 0] = scalar_at_precision<S>(assume_exact(huge), high_p);
   EXPECT_EQ(lu_solve_inplace_with_info(CpuReferenceBackend{}, f, b).status, SolveStatus::nonfinite_result);
   // The workspace could be converted, so it now has the factor's precision.
   EXPECT_EQ(b.default_precision(), p);
@@ -329,7 +329,9 @@ TYPED_TEST(CpuRuntimeLu, ViewWorkspacesNeedTheOperationPrecision)
   EXPECT_EQ(a.default_precision(), q);
   a[0, 0] = S{2} * phase<S>();
   b[0, 0] = S{8} * uni20::conj(phase<S>());
-  auto f = lu_factor(CpuReferenceBackend{}, uni20::conj(a), p);
+  EXPECT_THROW((void)lu_factor(CpuReferenceBackend{}, uni20::conj(a), p), std::invalid_argument);
+  auto wider = at_precision(assume_exact(a), p);
+  auto f = lu_factor(CpuReferenceBackend{}, uni20::conj(wider), p);
   EXPECT_THROW((void)lu_solve_inplace_with_info(CpuReferenceBackend{}, f, bv), std::invalid_argument);
   EXPECT_EQ((b[0, 0]), S{8} * uni20::conj(phase<S>()));
   auto f_at_q = lu_factor(CpuReferenceBackend{}, uni20::conj(a));

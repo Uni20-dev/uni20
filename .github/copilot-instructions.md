@@ -15,7 +15,10 @@ Use the [scalar policy](../docs/tensor/scalar_policy.md) for scalar spelling,
 traits, precision and numeric limits. `uni20::complex<T>` preserves native
 standard-complex identity, but selects an MPC-backed scalar for `mpreal` when
 enabled. Scalar-generic code uses `uni20::numeric_limits<T>`; runtime-precision
-quantities need an exemplar or an explicit precision.
+quantities need an exemplar or an explicit precision. Values are rounded to a
+lower precision automatically and never raised without `assume_exact`; follow the
+[precision policy](../docs/tensor/precision_policy.md) and do not add
+`assume_exact` only to remove an error.
 
 Ordinary owning Tensor shape constructors zero-initialize numerical elements.
 Partially populating `DenseMatrix<T>(rows, cols)` is valid; untouched entries

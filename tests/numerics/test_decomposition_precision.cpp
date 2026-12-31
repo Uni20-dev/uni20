@@ -191,7 +191,7 @@ UNI20_PRECISION_TEST(NumericalLinalg, DecompositionAccuracyImprovesWithPrecision
                                  : C::digits() <= 64  ? 53
                                  : C::digits() <= 113 ? 64
                                                       : 113);
-    auto previous = abs(reference.at(lower).at(oracle) - reference);
+    auto previous = abs(round_trip(reference, lower) - reference);
     EXPECT_LT(error, previous / 8);
     EXPECT_LE(error, widen(C::epsilon()) * 8);
   };

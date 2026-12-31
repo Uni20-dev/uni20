@@ -54,7 +54,8 @@ KernelAttempt try_kernel(CpuReferenceBackend, lu_factor_op const&, A& a, std::sp
       info.status = SolveStatus::nonfinite_result;
       return KernelAttempt::success;
     }
-    SolveOptions<R> converted{.relative_pivot_tolerance = scalar_at_precision<R>(options.relative_pivot_tolerance, p)};
+    SolveOptions<R> converted{.relative_pivot_tolerance =
+                                  scalar_at_precision<R>(assume_exact(options.relative_pivot_tolerance), p)};
     detail::cpu_reference::lu_factor(ws, pivots, norms, info, converted, scalar_at_precision<R>(0, p));
     packed_detail::unpack(work, s);
     return KernelAttempt::success;

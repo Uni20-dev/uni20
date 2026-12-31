@@ -17,6 +17,7 @@ namespace uni20
 {
 namespace detail
 {
+struct stored_scalar_access;
 struct mpreal_access;
 struct mpcomplex_access;
 // Provider limits belong here, not in the generic precision description.
@@ -73,8 +74,8 @@ struct mpfr_value
 ///          to even, and unequal finite precisions require explicit conversion.
 ///          A value with a finite precision keeps it on assignment, and an exact,
 ///          unset or moved-from value takes the precision of what is assigned to
-///          it; see `operator=`. Native floating inputs require explicit finite
-///          precision.
+///          it. Native floating inputs require explicit finite precision at most
+///          equal to their significand width.
 class mpreal {
   public:
     /// \brief Construct exact zero for ordinary generic accumulators.
@@ -139,28 +140,30 @@ class mpreal {
 
     /// \brief Copy a valid borrowed MPFR value, rounding at finite precision.
     /// \pre value points to an initialized MPFR object during this call.
-    explicit mpreal(mpfr_srcptr value, Precision p) : mpreal(p) { mpfr_set(this->approximate(), value, MPFR_RNDN); }
-    /// \brief Import float, double or long double; precision must be finite.
-    template <class F>
-      requires(std::same_as<F, float> || std::same_as<F, double> || std::same_as<F, long double>)
-    mpreal(F value, Precision p) : mpreal(p)
+    explicit mpreal(mpfr_srcptr value, Precision p) : mpreal(p)
     {
-      mpfr_set_ld(this->approximate(), static_cast<long double>(value), MPFR_RNDN);
+      detail::require_rounding(Precision::bits(mpfr_get_prec(value)), p, "input", [&] { return mpfr_number_p(value); });
+      mpfr_set(this->approximate(), value, MPFR_RNDN);
     }
+    /// \brief Round a native floating value to at most its significand precision.
+    template <class F>
+      requires(std::same_as<F, float> || std::same_as<F, double> || std::same_as<F, long double>
 #if UNI20_HAS_FLOAT128
-    /// \brief Import all binary128 bits, rounding only to the requested finite precision.
-    template <class F>
-      requires std::same_as<F, float128>
+               || std::same_as<F, float128>
+#endif
+               )
     mpreal(F value, Precision p) : mpreal(p)
     {
-      mpfr_set_float128(this->approximate(), value, MPFR_RNDN);
+      // Include native binary128 even when std::isfinite has no overload for it.
+      detail::require_rounding(Precision::bits(uni20::numeric_limits<F>::digits()), p, "input",
+                               [&] { return __builtin_isfinite(value); });
+      this->import_native(value);
     }
-#endif
     /// \brief Convert to finite precision, or retain an already-exact value in exact mode.
-    /// \throws std::invalid_argument If asked to reclassify an approximation as exact.
+    /// \throws std::invalid_argument If asked to raise an approximation or reclassify it as exact.
     mpreal(mpreal const& other, Precision p) : mpreal(p)
     {
-      other.require_value();
+      detail::require_rounding(other, p);
       if (p.is_exact())
       {
         if (!other.is_exact()) throw std::invalid_argument("mpreal: an approximation cannot be reclassified as exact");
@@ -279,6 +282,7 @@ class mpreal {
       else
         mpfr_set(destination, this->native_handle(), MPFR_RNDN);
     }
+    /// \brief Round to p. Use \c assume_exact to retain the stored digits at a higher precision.
     mpreal at(Precision p) const { return mpreal(*this, p); }
     /// \brief Explicitly round to a native format, nearest with ties to even.
     explicit operator float() const { return this->to_native<float, mpfr_get_flt>(); }
@@ -331,6 +335,16 @@ class mpreal {
     mpreal& operator/=(exact_rational const& rhs);
 
   private:
+    friend struct detail::stored_scalar_access;
+    template <class F> void import_native(F value)
+    {
+#if UNI20_HAS_FLOAT128
+      if constexpr (std::same_as<F, float128>)
+        mpfr_set_float128(this->approximate(), value, MPFR_RNDN);
+      else
+#endif
+        mpfr_set_ld(this->approximate(), static_cast<long double>(value), MPFR_RNDN);
+    }
     friend mpreal epsilon(Precision precision);
     friend struct detail::mpreal_access;
     friend struct detail::mpcomplex_access;
@@ -403,7 +417,8 @@ class mpreal {
         return;
       }
       if (!v.is_exact() && mpfr_get_prec(std::get<detail::mpfr_value>(v.value_).value) != bits)
-        throw std::invalid_argument("mpreal: a value keeps its precision; convert the value with at(p) first");
+        throw std::invalid_argument(
+            "mpreal: a value keeps its precision. Round the value with at(p) or compute it with as many bits");
       auto* current = std::get_if<detail::mpfr_value>(&value_);
       if (current == nullptr)
       {
@@ -444,6 +459,11 @@ template <> struct numeric_limits<mpreal>
     static mpreal epsilon(Precision p);
     static mpreal epsilon(mpreal const& x) { return epsilon(x.precision()); }
     static mpreal epsilon() = delete;
+
+    /// \brief Positive infinity at a finite working precision.
+    static mpreal infinity(Precision p);
+    /// \brief Quiet NaN at a finite working precision.
+    static mpreal quiet_NaN(Precision p);
 };
 
 namespace detail
@@ -959,6 +979,16 @@ inline mpreal epsilon(Precision precision)
 }
 
 inline mpreal numeric_limits<mpreal>::epsilon(Precision p) { return uni20::epsilon(p); }
+
+inline mpreal numeric_limits<mpreal>::infinity(Precision p)
+{
+  return detail::mpreal_access::finite_result(p, [](mpfr_ptr x) { mpfr_set_inf(x, 1); });
+}
+
+inline mpreal numeric_limits<mpreal>::quiet_NaN(Precision p)
+{
+  return detail::mpreal_access::finite_result(p, [](mpfr_ptr x) { mpfr_set_nan(x); });
+}
 
 namespace detail
 {

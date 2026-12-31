@@ -26,7 +26,7 @@ mpreal airy_reference(mpreal const& input)
 {
   if (abs(input) <= 128) return math::airy_ai(input);
   auto p = precision_of(input), work = Precision::bits(p.bit_count() + 64);
-  auto x = input.at(work), v = abs(x), one = mpreal(1, work);
+  auto x = assume_exact(input).at(work), v = abs(x), one = mpreal(1, work);
   auto zeta = 2 * v * math::sqrt(v) / 3, term = one, even = one, odd = mpreal(0, work);
   bool positive = x > 0, done = false;
   auto threshold = math::ldexp(one, -p.bit_count() - 40);
@@ -55,7 +55,7 @@ mpreal airy_reference(mpreal const& input)
   // Keep the fractional phase before conversion back to the reference result
   // precision. A lower-precision sin override would first round the input.
   auto phase_precision = Precision::bits(work.bit_count() + 3 * math::frexp(v).exponent / 2);
-  auto wide = v.at(phase_precision), wide_pi = pi<mpreal>.at(phase_precision);
+  auto wide = assume_exact(v).at(phase_precision), wide_pi = pi<mpreal>.at(phase_precision);
   auto phase = 2 * wide * math::sqrt(wide) / 3 + wide_pi / 4;
   auto angle = math::remainder(phase, 2 * wide_pi).at(work);
   return (amplitude * (math::sin(angle) * even - math::cos(angle) * odd)).at(p);
@@ -169,7 +169,7 @@ template <class C> void airy_accuracy()
   }
   testing::Test::RecordProperty("airy_max_bound_fraction", format_scalar(maximum));
   testing::Test::RecordProperty("airy_worst_input", format_scalar(worst));
-  auto reference = airy_reference(worst), wider = airy_reference(worst.at(Precision::bits(1024))).at(p);
+  auto reference = airy_reference(worst), wider = airy_reference(assume_exact(worst).at(Precision::bits(1024))).at(p);
   expect_error_at_most(reference, wider, abs(wider) * math::ldexp(one, -500));
   reference = math::airy_ai(zero);
   auto error = abs(widen(math::airy_ai(C::real(0))) - reference);
@@ -180,7 +180,7 @@ template <class C> void airy_accuracy()
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 8, previous_error);
 }
 } // namespace

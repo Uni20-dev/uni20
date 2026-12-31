@@ -88,8 +88,8 @@ TEST(ThetaConstant, MpfrAccuracyBeyondBinary128)
   {
     auto const p = Precision::bits(bits);
     auto result = elliptic_theta_constant(3, mpreal(1, p));
-    auto error = math::abs(result.scaled_value.at(reference_precision) - reference);
-    EXPECT_LE(error, numeric_limits<mpreal>::epsilon(mpreal(1, p)).at(reference_precision));
+    auto error = math::abs(assume_exact(result.scaled_value).at(reference_precision) - reference);
+    EXPECT_LE(error, assume_exact(numeric_limits<mpreal>::epsilon(mpreal(1, p))).at(reference_precision));
     EXPECT_LT(error, previous_error / 1000);
     previous_error = error;
     EXPECT_EQ(result.scaled_value.precision(), p);

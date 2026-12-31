@@ -49,7 +49,12 @@ original norm is treated as breakdown and checked against the true residual.
 Optional original-operator 2-norm, inverse 2-norm and condition estimates provide
 backward-error and solution-error estimates, without extra matvecs or changing
 the stopping policy. Refinement evaluates its outer diagnostics at residual
-precision; inner estimates are supplied independently.
+precision. Supply inner estimates independently. Tolerances are comparison
+limits, so the solver accepts their stored values even at fewer bits.
+Operator estimates enter the returned diagnostics and must have at least
+the diagnostic precision or be exact. To accept a lower-precision estimate
+explicitly, use `assume_exact(estimate).at(p)`. Refinement uses the stored
+working solution at residual precision when computing corrections.
 
 ## Matrix-Free Boundary
 

@@ -189,7 +189,7 @@ template <class C> void reciprocal_accuracy()
     auto const& reference = references[operation];
     reciprocal_error<C>(result, reference);
     auto error = abs(widen(result) - reference);
-    auto previous_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+    auto previous_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
     EXPECT_LT(error * 16, previous_error);
   }
 }

@@ -95,7 +95,7 @@ template <class C> void theta_accuracy()
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = math::abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = math::abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 8, previous_error);
   testing::Test::RecordProperty("theta_gamma_reference_error", format_scalar(error));
 

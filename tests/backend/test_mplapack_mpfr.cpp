@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <uni20/backend/mplapack/mpfr.hpp>
 #include <uni20/backend/mplapack/precision_scope.hpp>
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/core/math.hpp>
 
 namespace
@@ -64,7 +65,7 @@ TEST(MplapackMpfr, PackingRoundsElementsAtTheSelectedPrecision)
   a = std::vector<Real>{approximate}; // A new vector: element assignment keeps a's precision.
   std::vector<Real> d(1);             // The elements of c keep the low precision.
   provider::gemm(1, 1, 1, Real(1, high), a, b, Real(0, high), d, high);
-  EXPECT_EQ(d[0], approximate.at(high));
+  EXPECT_EQ(d[0], uni20::assume_exact(approximate).at(high));
   EXPECT_NE(d[0], Real("0.1", high));
 }
 

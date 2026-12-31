@@ -147,7 +147,7 @@ template <class C> void zeta_accuracy()
     check(x, math::zeta(widen(x)));
   testing::Test::RecordProperty("zeta_max_bound_fraction", format_scalar(maximum));
   testing::Test::RecordProperty("zeta_worst_input", format_scalar(worst));
-  EXPECT_EQ(math::zeta(worst), math::zeta(worst.at(Precision::bits(1024))).at(p));
+  EXPECT_EQ(math::zeta(worst), math::zeta(assume_exact(worst).at(Precision::bits(1024))).at(p));
   // Independent Bernoulli identities at negative odd arguments.
   for (auto [n, numerator, denominator] : {std::tuple{1, -1, 12}, std::tuple{3, 1, 120}, std::tuple{5, -1, 252},
                                            std::tuple{7, 1, 240}, std::tuple{9, -1, 132}})
@@ -163,7 +163,7 @@ template <class C> void zeta_accuracy()
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 16, previous_error);
 }
 } // namespace

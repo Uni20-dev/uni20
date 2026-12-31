@@ -765,7 +765,7 @@ TEST(SymmetrySymbols, BorrowedEntriesSurviveTableGrowth)
   EXPECT_EQ(&indicator, &same.kappa(h));
   EXPECT_EQ(&twist, &same.twist(h));
   EXPECT_EQ(&dimension, &same.dimension(h));
-  EXPECT_EQ(entry, mpreal(-0.5, p));
+  EXPECT_EQ(entry, mpreal("-0.5", p));
   EXPECT_EQ((view[0, 0]), entry);
   EXPECT_EQ(exchange, mpreal(-1, p));
   EXPECT_EQ(indicator, mpreal(-1, p));

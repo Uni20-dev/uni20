@@ -97,6 +97,9 @@ Consider only dimensions relevant to the operation, but check them explicitly:
 
 - real and complex scalars;
 - supported precision types, including binary128 where configured;
+- the [precision policy](../tensor/precision_policy.md): no value gains digits
+  without `assume_exact`, every `assume_exact` has a reason, and no rounded
+  `double` literal such as `0.1` enters a result of a wider type;
 - row-major, column-major, conjugating, and supported strided layouts;
 - rank-0, rank-1, singleton, zero-extent, and empty cases;
 - negative or unsupported strides;

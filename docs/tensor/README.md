@@ -18,6 +18,9 @@ front-end operation semantics.
   generated values, layout-aware materialization, and reshape behavior.
 - [Scalar Policy](scalar_policy.md) defines Uni20 scalar spellings, concepts,
   promotion boundaries, numeric limits, and optional binary128 behavior.
+- [Precision and Rounding](precision_policy.md) explains what happens when a
+  value has another precision than the operation: rounding is automatic, and
+  raising needs `assume_exact`.
 - [Arbitrary-Precision Scalars](mpreal.md) defines exact and finite-precision
   real/complex values, [assignment](mpreal.md#a-value-keeps-its-precision)
   and [tensor precision](mpreal.md#tensor-precision).

@@ -289,7 +289,13 @@ template <detail::LogGammaReal R> class log_gamma_context {
       }
       return p;
     }
-    template <class T> R number(T const& x) const { return scalar_at_precision<R>(x, work_); }
+    template <class T> R number(T const& x) const
+    {
+      if constexpr (has_runtime_precision_v<T>)
+        return assume_exact(x).at(work_);
+      else
+        return scalar_at_precision<R>(x, work_);
+    }
     template <class T> T output(T const& x) const { return scalar_at_precision<T>(x, precision_); }
     void check_input_precision(Precision p) const
     {
@@ -299,7 +305,7 @@ template <detail::LogGammaReal R> class log_gamma_context {
     {
       this->check_input_precision(precision_of(z));
       if (!uni20::isfinite(z) || !(z.real() > 0)) throw std::invalid_argument("log-Gamma requires finite Re(z)>0");
-      return scalar_at_precision<complex_type>(z, work_);
+      return scalar_at_precision<complex_type>(assume_exact(z), work_);
     }
     // Scaling avoids overflow of abs(z), and avoids squaring tiny components.
     R scale(complex_type const& z) const { return std::max(math::abs(z.real()), math::abs(z.imag())); }

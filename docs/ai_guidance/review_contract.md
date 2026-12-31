@@ -92,6 +92,26 @@ report it as a broken decline. An operation is also not required to validate
 its arguments first, unless its documentation promises that. See the
 [output contract](../tensor/operations.md#output-contract).
 
+### Precision
+
+A value may lose digits when it enters an operation, but it must not silently
+gain them. Raising a value needs `assume_exact`, for built-in types as well as for
+`mpreal`. The [precision policy](../tensor/precision_policy.md) is the canonical
+description.
+
+Report these as defects:
+
+- an operand with fewer bits than the operation that is accepted without a mark;
+- a rounded `float` or `double` value, including a literal such as `0.1`, that is
+  converted to a wider type and enters a result. A literal that is exact in binary,
+  such as `0.5`, is correct;
+- an `assume_exact` that hides a loss of digits, because its input was computed or
+  rounded with too few bits.
+
+Do not report rounding to a lower precision, or a tolerance with few bits. When a
+precision error occurs, do not suggest `assume_exact` as the repair before you
+have found where the digits were lost.
+
 ### Symmetry preservation
 
 Symmetry metadata is mathematical state. A symmetry-typed operation must not

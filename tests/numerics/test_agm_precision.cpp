@@ -128,7 +128,8 @@ template <class C> void agm_accuracy()
   testing::Test::RecordProperty("agm_worst_a", format_scalar(worst_a));
   testing::Test::RecordProperty("agm_worst_b", format_scalar(worst_b));
   auto wider = Precision::bits(1024);
-  EXPECT_EQ(math::agm(worst_a, worst_b), math::agm(worst_a.at(wider), worst_b.at(wider)).at(p));
+  EXPECT_EQ(math::agm(worst_a, worst_b),
+            math::agm(assume_exact(worst_a).at(wider), assume_exact(worst_b).at(wider)).at(p));
 
   // K(sqrt(3/4)) = pi/2 * sum [(binomial(2n,n)/4^n)^2 * (3/4)^n].
   // Hence AGM(1,1/2)=1/sum. The omitted tail after 2000 terms is
@@ -152,7 +153,7 @@ template <class C> void agm_accuracy()
                            : bits <= 128 ? 113
                                          : 128;
   auto error = abs(widen(result) - reference);
-  auto previous_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 16, previous_error);
 }
 } // namespace

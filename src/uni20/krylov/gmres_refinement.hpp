@@ -115,9 +115,9 @@ auto gmres_refine_with_info(
       !uni20::isfinite(options.absolute_tolerance) || options.absolute_tolerance < 0)
     throw std::invalid_argument("GMRES refinement requires finite nonnegative tolerances");
   RR relative = options.relative_tolerance
-                    ? scalar_at_precision<RR>(*options.relative_tolerance, rs.precision)
+                    ? scalar_at_precision<RR>(assume_exact(*options.relative_tolerance), rs.precision)
                     : gmres_detail::convert_scalar<RR>(numeric_limits<WR>::epsilon(ws.precision), rs.precision);
-  RR absolute = scalar_at_precision<RR>(options.absolute_tolerance, rs.precision);
+  RR absolute = scalar_at_precision<RR>(assume_exact(options.absolute_tolerance), rs.precision);
   if (!uni20::isfinite(relative) || !uni20::isfinite(absolute))
     throw std::invalid_argument("GMRES refinement tolerance is not representable at residual precision");
   auto rone = scalar_at_precision<R>(1, rs.precision);

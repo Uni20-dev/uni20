@@ -136,7 +136,7 @@ TEST(MprealSpecial, BinaryProviderWiringAndMixedPrecision)
       EXPECT_EQ(f.scalar(a, b).precision(), p);
       EXPECT_EQ(f.generic(q("5/4"), b), expected);
       EXPECT_EQ(f.generic(a, q("1/4")), expected);
-      auto high = a.at(Precision::bits(320));
+      auto high = uni20::assume_exact(a).at(Precision::bits(320));
       EXPECT_THROW(f.scalar(high, b), std::invalid_argument);
       EXPECT_EQ(f.with_precision(high, b, p), expected);
       EXPECT_EQ(f.generic_with_precision(high, b, p), expected);
@@ -203,9 +203,9 @@ TEST(MprealSpecial, LogGammaSignsAndDomains)
     EXPECT_EQ(result.value.precision(), p);
     EXPECT_EQ(result.sign, sign);
     EXPECT_EQ(m::lgamma(x), result.value);
-    EXPECT_EQ(m::lgamma_sign(x.at(Precision::bits(256)), p).value, result.value);
-    EXPECT_EQ(m::lgamma_sign(x.at(Precision::bits(256)), p).sign, sign);
-    EXPECT_EQ(m::lgamma(x.at(Precision::bits(256)), p), result.value);
+    EXPECT_EQ(m::lgamma_sign(uni20::assume_exact(x).at(Precision::bits(256)), p).value, result.value);
+    EXPECT_EQ(m::lgamma_sign(uni20::assume_exact(x).at(Precision::bits(256)), p).sign, sign);
+    EXPECT_EQ(m::lgamma(uni20::assume_exact(x).at(Precision::bits(256)), p), result.value);
   }
   EXPECT_EQ(m::lgamma_sign(mpreal("-1/2", p)).sign, -1);
   EXPECT_EQ(m::lgamma_sign(mpreal("-3/2", p)).sign, 1);

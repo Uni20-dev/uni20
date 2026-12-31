@@ -54,7 +54,8 @@ Uni20 already contains several connected, tested vertical slices:
   decompositions, and matrix-free Krylov algorithms;
 - real and complex `float`/`double` paths across the supported host and CUDA operations,
   binary80 and binary128 via MPLAPACK, and arbitrary-precision MPFR/MPC values
-  whose precision is fixed per value and per tensor;
+  whose precision is fixed per value and per tensor, with
+  [one rule for rounding](docs/tensor/precision_policy.md) in all types;
 - a presentation and diagnostics layer with selectable Unicode/emoji/ASCII
   terminal rendering, display-width-aware tables and tensor previews,
   structured kernel-dispatch failure reports, and stacktrace formatting.

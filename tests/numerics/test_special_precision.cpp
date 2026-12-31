@@ -72,7 +72,7 @@ template <class C> void accuracy(typename C::real_type const& result, mpreal con
                            : bits <= 128 ? 113
                                          : 128;
   auto error = abs(widen(result) - reference);
-  auto low_error = abs(reference.at(Precision::bits(previous)).at(reference.precision()) - reference);
+  auto low_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_GT(error, 0);
   EXPECT_LE(error, widen(C::epsilon()) * abs(reference) * epsilon_multiple);
   EXPECT_LT(error * 16, low_error);
@@ -262,12 +262,13 @@ UNI20_PRECISION_TEST(NumericalScalar, MpfrExtensionsStableArithmetic)
     auto check = [&](mpreal const& result, mpreal const& reference) {
       C::expect_precision(result);
       EXPECT_GT(abs(result), 0);
-      EXPECT_LE(abs(result.at(high) - reference), C::epsilon().at(high) * abs(reference) * 2);
+      EXPECT_LE(abs(assume_exact(result).at(high) - reference),
+                assume_exact(C::epsilon()).at(high) * abs(reference) * 2);
     };
-    check(math::exp2m1(x), x.at(high) * ln2);
-    check(math::exp10m1(x), x.at(high) * ln10);
-    check(math::log2p1(x), x.at(high) / ln2);
-    check(math::log10p1(x), x.at(high) / ln10);
+    check(math::exp2m1(x), assume_exact(x).at(high) * ln2);
+    check(math::exp10m1(x), assume_exact(x).at(high) * ln10);
+    check(math::log2p1(x), assume_exact(x).at(high) / ln2);
+    check(math::log10p1(x), assume_exact(x).at(high) / ln10);
   }
   auto large = C::power_of_two(C::digits() - 4);
   EXPECT_EQ(math::sinpi(large), 0);

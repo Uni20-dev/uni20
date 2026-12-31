@@ -159,7 +159,7 @@ template <class C, class F> void accuracy_improvement()
                              : bits <= 128 ? 113
                                            : 128;
     auto error = abs(widen(actual) - reference);
-    auto lower_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+    auto lower_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
     EXPECT_LT(error * 16, lower_error);
   };
   // Independent analytic identities and an atan series, rather than calls

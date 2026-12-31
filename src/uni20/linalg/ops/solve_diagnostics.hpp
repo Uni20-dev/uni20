@@ -38,7 +38,7 @@ To convert(From const& value, Precision p)
     return To(convert<R>(value.real(), p), convert<R>(value.imag(), p));
   }
   else if constexpr (has_runtime_precision_v<To>)
-    return scalar_at_precision<To>(value, p);
+    return scalar_at_precision<To>(assume_exact(value), p);
   else
   {
     require_precision<To>(p);

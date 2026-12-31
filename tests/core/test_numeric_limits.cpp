@@ -38,6 +38,16 @@ TEST(NumericLimitsTest, DelegatesToStdNumericLimitsForBuiltins)
   EXPECT_EQ(uni20::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity());
 }
 
+TEST(NumericLimitsTest, NonfiniteValuesRequireNativePrecision)
+{
+  using limits = uni20::numeric_limits<double>;
+  constexpr auto p = uni20::Precision::bits(limits::digits());
+  static_assert(limits::infinity(p) == limits::infinity());
+  EXPECT_NE(limits::quiet_NaN(p), limits::quiet_NaN(p));
+  EXPECT_THROW((void)limits::infinity(uni20::Precision::bits(24)), std::invalid_argument);
+  EXPECT_THROW((void)limits::quiet_NaN(uni20::Precision::exact()), std::invalid_argument);
+}
+
 TEST(NumericLimitsTest, SupportsUni20CustomSpecializations)
 {
   static_assert(uni20::has_numeric_limits_v<CustomScalar>);
