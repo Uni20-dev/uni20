@@ -162,7 +162,7 @@ template <TensorView T> struct fill_scalar<T>
 template <class T> using fill_scalar_t = typename fill_scalar<T>::type;
 
 template <class Output, class Value>
-concept FillValue = use_integer_or_mp_literal_or_assume_exact_or_destination_type<Value, fill_scalar_t<Output>>;
+concept FillValue = OperationValueFor<Value, fill_scalar_t<Output>>;
 } // namespace detail
 
 /// \brief Fill a fixed-shape mdspan or Tensor without reading its old values.

@@ -63,6 +63,7 @@ static_assert(check_inputs<Matrix, NarrowMatrix, float, false>());
 static_assert(check_inputs<async::Async<Matrix>, async::Async<NarrowMatrix>, float, false>());
 static_assert(check_inputs<DenseMatrix<cdouble>, DenseMatrix<cfloat>, cfloat, false>());
 static_assert(!CanGemm<async::Async<Matrix>, async::Async<float>>);
+static_assert(!CanFill<Matrix, cdouble> && !CanFill<Matrix, AssumedExact<cdouble>>);
 static_assert(check_inputs<NarrowMatrix, Matrix, double, true>());
 #if UNI20_HAS_FLOAT128
 using WideMatrix = DenseMatrix<float128>;
@@ -121,6 +122,40 @@ TEST(FixedOperands, RoundsBinary128CoefficientsAndMatrices)
   EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.1);
   linalg::gemm(result, x, input, assume_exact(input), 0);
   EXPECT_DOUBLE_EQ((result.get_wait(scheduler)[0, 0]), 0.001);
+}
+#endif
+
+#if UNI20_HAS_MPREAL
+TEST(FixedOperands, ChecksRuntimeDigitsBeforeChangingFixedOutput)
+{
+  mpreal const low("0.1", Precision::bits(24));
+  mpreal const equal("0.1", native_precision<double>());
+  mpreal const high("0.1", Precision::bits(128));
+  Matrix out(1, 1);
+  uni20::fill(out, 7);
+  EXPECT_THROW(uni20::fill(out, low), std::invalid_argument);
+  EXPECT_EQ((out[0, 0]), 7.);
+  uni20::fill(out, assume_exact(low));
+  EXPECT_EQ((out[0, 0]), static_cast<double>(0.1f));
+  uni20::fill(out, equal);
+  EXPECT_EQ((out[0, 0]), 0.1);
+
+  Matrix a(1, 1);
+  uni20::fill(a, 2);
+  EXPECT_THROW(linalg::gemm(out, low, a, a, 0), std::invalid_argument);
+  EXPECT_EQ((out[0, 0]), 0.1);
+  linalg::gemm(out, high, a, a, 0);
+  EXPECT_EQ((out[0, 0]), 0.4);
+
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  async::Async<Matrix> result(std::move(out));
+  EXPECT_THROW(uni20::fill(result, low), std::invalid_argument);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.4);
+  uni20::fill(result, high);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.1);
+  uni20::fill(result, assume_exact(low));
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), static_cast<double>(0.1f));
 }
 #endif
 

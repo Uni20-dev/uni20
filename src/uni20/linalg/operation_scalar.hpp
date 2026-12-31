@@ -31,11 +31,10 @@ template <class Value, class S>
 concept ProductScalar =
     uni20::detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<Value, S> &&
     (OperationScalar<Value, S> ||
-     (uni20::detail::FixedFloating<S> &&
-      (std::same_as<std::remove_cvref_t<Value>, decimal_literal>
+     (uni20::detail::FixedFloating<S> && (std::same_as<std::remove_cvref_t<Value>, decimal_literal>
 #if UNI20_HAS_MPREAL
-       || ExactRationalSource<Value>
+                                          || ExactRationalSource<Value>
 #endif
-       || (uni20::detail::FixedFloating<Value> && uni20::detail::ScalarCastableTo<Value, S>))) ||
+                                          || (RealOrComplex<Value> && uni20::detail::ScalarCastableTo<Value, S>))) ||
      (AssumedExactScalar<Value> && requires(Value const& v, Precision p) { scalar_at_precision<S>(v, p); }));
 } // namespace uni20::linalg

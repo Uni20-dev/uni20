@@ -156,9 +156,11 @@ For native floating-point results, Uni20 compares significand widths at
 compile time. The output type supplies the precision for dense `gemm`,
 `contract`, `assign_product`, `add_product`, `fill` and tensor `copy`.
 In-place block `scale` uses the tensor's type. A complex scalar contributes
-the precision of its real component. Wider inputs round to the destination
-format. A narrower input is refused, even if its value happens to be zero.
-Integers and exact inputs fit. These rules apply to asynchronous calls too.
+the precision of its real component.
+Wider inputs round to the destination format, including `float128` inputs
+to `float`, `double` and `float80`. A narrower input is refused, even if its
+value happens to be zero. Integers and exact inputs fit. These rules apply
+to asynchronous calls too.
 
 ```cpp
 #include <uni20/core/decimal_literal.hpp>
@@ -178,8 +180,11 @@ requires GMP.
 
 For a `double` tensor, `fill(a, 0.1f)` would preserve a binary32 approximation.
 Use `fill(a, 0.1_mp)` for the decimal value or `fill(a, assume_exact(x))`
-if the bits of a stored `float x` are the intended input. Likewise
-`copy(out, assume_exact(input))` accepts the stored entries of a narrower
+if the bits of a stored `float x` are the intended input. For an `mpreal x`,
+`fill(a, x)` checks the [precision of the value](precision_policy.md)
+before writing or scheduling the fill. A finite 24-bit `x` throws
+`std::invalid_argument`. At 53 bits or more the conversion succeeds.
+Likewise `copy(out, assume_exact(input))` accepts the stored entries of a narrower
 tensor. The marker retains the input accessor and borrows its storage.
 Element assignment and ordinary scalar arithmetic follow their C++ rules.
 
