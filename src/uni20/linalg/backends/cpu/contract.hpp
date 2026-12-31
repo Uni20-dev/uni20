@@ -43,8 +43,16 @@ KernelAttempt execute(Operation const& operation, Output& output, S const& alpha
   auto output_access = acquire_host_write_access_sync(output);
   auto lhs_access = acquire_host_read_access_sync(lhs);
   auto rhs_access = acquire_host_read_access_sync(rhs);
-  auto left = cpu::detail::product_operand(lhs_access.mdspan());
-  auto right = cpu::detail::product_operand(rhs_access.mdspan());
+  // A diagonal contraction reads individual factors with arithmetic.read.
+  // Only add_product can consume the underlying marked digits directly.
+  auto operand = [](auto span) {
+    if constexpr (DiagonalMdspecLike<host_read_mdspan_t<Lhs>> || DiagonalMdspecLike<host_read_mdspan_t<Rhs>>)
+      return span;
+    else
+      return cpu::detail::product_operand(span);
+  };
+  auto left = operand(lhs_access.mdspan());
+  auto right = operand(rhs_access.mdspan());
   cpu::contract(output_access.mdspan(), alpha, left, right, beta, operation.axes, std::move(arithmetic));
   return KernelAttempt::success;
 }
