@@ -46,6 +46,9 @@ later distributed-execution targets rather than defining current capability.
 - [Abelian HOTRG](abelian_hotrg.md) documents the block-tensor HOTRG engine
   shared by the XY and the clock and Potts examples, generic over the bosonic
   Abelian symmetries of the library, with its cut rules, rings, and checks.
+- [Abelian TRG](abelian_trg.md) documents the block-tensor TRG engine on the
+  same site tensor and cut rules: its step and mirrored step, the cut record,
+  the flow in rounds, and checks.
 
 ## TensorContraction Integration Reference
 

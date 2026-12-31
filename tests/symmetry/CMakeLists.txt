@@ -84,6 +84,13 @@ if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas)
   )
 endif()
 
+if(TARGET uni20_backend_cutensor AND TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
+  add_test_module(abelian_trg_cuda GPU
+    SOURCES test_abelian_trg_cuda.cpp
+    LIBS uni20_symmetry uni20_krylov uni20_linalg
+  )
+endif()
+
 if(TARGET uni20_backend_cusolver)
   add_test_module(cuda_sector_svd GPU
     SOURCES test_cuda_sector_svd.cpp test_cuda_graded_svd.cpp

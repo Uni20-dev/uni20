@@ -3,6 +3,7 @@ add_test_module(models
     test_spin_half_heisenberg.cpp
     test_dense_hotrg.cpp
     test_dense_trg.cpp
+    test_abelian_trg.cpp
     test_u1_hotrg.cpp
     test_zn_hotrg.cpp
     test_abelian_hotrg_labels.cpp
