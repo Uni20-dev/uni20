@@ -233,23 +233,32 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, ReordersRealSchurComplexBlockAsUni
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  uni20::DenseMatrix<R> a(3, 3);
+  using Z = uni20::complex<R>;
+  // Supply the Schur form directly so the provider cannot put the pair first.
+  uni20::DenseMatrix<R> a(3, 3), q(3, 3);
   a[0, 0] = R{5};
   a[1, 1] = a[2, 2] = R{1};
   a[2, 1] = -R{2};
   a[1, 2] = R{2};
-  auto schur = uni20::krylov::real_schur(a, true);
-  ASSERT_EQ(schur.blocks.size(), 2);
-  auto const block = schur.blocks.front().size == 2 ? 0u : 1u;
-  auto const reordered = uni20::krylov::reorder_real_schur(std::move(schur), {block});
+  q[0, 0] = q[1, 1] = q[2, 2] = R{1};
+  uni20::krylov::RealSchurDecomposition<R> schur{
+      .schur_form = a,
+      .schur_vectors = std::move(q),
+      .eigenvalues = {Z{5}, Z{1, 2}, Z{1, -2}},
+      .blocks = {{.begin = 0, .size = 1, .first_eigenvalue = Z{5}},
+                 {.begin = 1, .size = 2, .first_eigenvalue = Z{1, 2}, .second_eigenvalue = Z{1, -2}}}};
+  auto const reordered = uni20::krylov::reorder_real_schur(std::move(schur), {1});
   ASSERT_EQ(reordered.blocks.size(), 2);
   EXPECT_EQ(reordered.blocks[0].begin, 0);
   EXPECT_EQ(reordered.blocks[0].size, 2);
   EXPECT_EQ(reordered.blocks[1].begin, 2);
   ASSERT_EQ(reordered.eigenvalues.size(), 3);
-  expect_error_at_most(reordered.eigenvalues[0], uni20::complex<R>{1, 2}, R{32} * C::epsilon());
-  expect_error_at_most(reordered.eigenvalues[1], uni20::complex<R>{1, -2}, R{32} * C::epsilon());
-  expect_schur_reconstruction(a, reordered, R{32} * C::epsilon());
+  auto const tol = R{32} * C::epsilon();
+  expect_error_at_most(reordered.eigenvalues[0], Z{1, 2}, tol);
+  expect_error_at_most(reordered.eigenvalues[1], Z{1, -2}, tol);
+  // The block list and eigenvalues are permuted separately from the factors.
+  expect_error_at_most(reordered.schur_form[2, 2], R{5}, tol);
+  expect_schur_reconstruction(a, reordered, tol);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, ReordersRealSchurBlocks, KrylovCases::ProjectedReal)
