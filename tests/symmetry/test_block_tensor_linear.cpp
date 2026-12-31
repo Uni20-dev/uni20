@@ -21,9 +21,9 @@ using namespace uni20::symmetry;
 template <class Output, class Input>
 concept CanCopyBlockTensor = requires(Output& output, Input const& input) { uni20::copy(output, input); };
 
-template <class Output, class Input>
+template <class Output, class Input, class V = double>
 concept CanAssignScaleBlockTensor =
-    requires(Output& output, Input const& input) { uni20::assign_scale(output, 2.0, input); };
+    requires(Output& output, Input const& input, V factor) { uni20::assign_scale(output, factor, input); };
 
 template <class Output, class Lhs, class Rhs>
 concept CanAddBlockTensor = requires(Output& output, Lhs const& lhs, Rhs const& rhs) { uni20::add(output, lhs, rhs); };
@@ -31,8 +31,9 @@ concept CanAddBlockTensor = requires(Output& output, Lhs const& lhs, Rhs const& 
 template <class Output, class Input>
 concept CanAddInplaceBlockTensor = requires(Output& output, Input const& input) { uni20::add_inplace(output, input); };
 
-template <class Output, class Input>
-concept CanAxpyBlockTensor = requires(Output& output, Input const& input) { uni20::axpy(output, 2.0, input); };
+template <class Output, class Input, class V = double>
+concept CanAxpyBlockTensor =
+    requires(Output& output, Input const& input, V factor) { uni20::axpy(output, factor, input); };
 
 template <class Lhs, class Rhs>
 concept CanDefaultAddBlockTensor = requires(Lhs const& lhs, Rhs const& rhs) { uni20::add(lhs, rhs); };
@@ -47,14 +48,25 @@ concept CanAddBlockTensorWithStorage =
 
 using ImmediateLinearConceptTensor =
     BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, PackedSparseBlockStorage<>>;
-template <class V>
-concept CanScale = requires(ImmediateLinearConceptTensor& t, V v) { uni20::scale(t, v); };
-static_assert(!CanScale<float>);
-static_assert(CanScale<int> && CanScale<double> && CanScale<long double>);
-static_assert(CanScale<decimal_literal> && CanScale<AssumedExact<float>>);
-
 using AsyncLinearConceptTensor =
     BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, AsyncSeparateSparseBlockStorage<>>;
+
+template <class Tensor, class V>
+concept CanScale = requires(Tensor& t, V v) { uni20::scale(t, v); };
+
+template <class Tensor, class V> consteval bool check_factor(bool expected)
+{
+  return CanScale<Tensor, V> == expected && CanAssignScaleBlockTensor<Tensor, Tensor, V> == expected &&
+         CanAxpyBlockTensor<Tensor, Tensor, V> == expected;
+}
+template <class Tensor> consteval bool check_factors()
+{
+  return check_factor<Tensor, float>(false) && check_factor<Tensor, int>(true) && check_factor<Tensor, double>(true) &&
+         check_factor<Tensor, long double>(true) && check_factor<Tensor, decimal_literal>(true) &&
+         check_factor<Tensor, AssumedExact<float>>(true);
+}
+static_assert(check_factors<ImmediateLinearConceptTensor>());
+static_assert(check_factors<AsyncLinearConceptTensor>());
 
 static_assert(CanAddBlockTensorWithStorage<PackedSparseBlockStorage<>, ImmediateLinearConceptTensor,
                                            ImmediateLinearConceptTensor>);
@@ -134,6 +146,20 @@ TYPED_TEST(BlockTensorLinearTest, AppliesLinearOperationsWithSparseZeroSemantics
   EXPECT_DOUBLE_EQ(output.block(key00)[], -0.5);
   EXPECT_DOUBLE_EQ(output.block(key01)[], -3.5);
   EXPECT_DOUBLE_EQ(output.block(key10)[], 3.0);
+
+#if UNI20_HAS_MPREAL
+  mpreal const low("0.1", Precision::bits(24));
+  EXPECT_THROW(assign_scale(output, low, lhs), std::invalid_argument);
+  EXPECT_THROW(axpy(output, low, lhs), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(output.block(key00)[], -0.5);
+#endif
+  assign_scale(output, 0.1_mp, lhs);
+  EXPECT_DOUBLE_EQ(output.block(key00)[], 0.2);
+  axpy(output, assume_exact(0.1f), lhs);
+  EXPECT_DOUBLE_EQ(output.block(key00)[], 0.2 + 2.0 * 0.1f);
+  assign_scale(output, assume_exact(0.5f), output);
+  axpy(output, 1_mp, output);
+  EXPECT_DOUBLE_EQ(output.block(key00)[], 0.2 + 2.0 * 0.1f);
 
   auto sum = add(lhs, rhs);
   static_assert(std::same_as<typename decltype(sum)::storage_policy, TypeParam>);
@@ -278,6 +304,20 @@ void expect_three_sector_inner_product(async::DebugSchedulerOrder order)
 TEST(BlockTensorInnerProductReplay, Fifo) { expect_three_sector_inner_product(async::DebugSchedulerOrder::fifo); }
 TEST(BlockTensorInnerProductReplay, Reverse) { expect_three_sector_inner_product(async::DebugSchedulerOrder::reverse); }
 
+TEST(BlockTensorLinearTest, RealFactorStaysRealWhenAxpyAliasesComplexInput)
+{
+  using namespace uni20::literals;
+  Symmetry const sym{"N:U(1)"};
+  LocalSpace const space(sym, {QNum::identity(sym)}, "space");
+  using Tensor = BlockTensor<cdouble, Codomain<LocalSpace>, Domain<LocalSpace>, PackedSparseBlockStorage<>>;
+  Tensor::key_type const key{{0, 0}};
+  Tensor x(sym, Codomain{space}, Domain{space}, {key});
+  auto const inf = uni20::numeric_limits<double>::infinity();
+  x.block(key)[] = cdouble{2., inf};
+  axpy(x, 0.5_mp, x);
+  EXPECT_EQ(x.block(key)[], cdouble(3., inf));
+}
+
 TYPED_TEST(BlockTensorLinearTest, ComputesComplexInnerProductsAndNormsAcrossDenseBlocks)
 {
   using Scalar = uni20::complex<double>;
@@ -402,6 +442,14 @@ TEST(BlockTensorLinearTest, AsyncStorageSchedulesLinearUpdatesAndSupportsBlockin
   EXPECT_DOUBLE_EQ(result.async_block(key10).get_wait(scheduler)[], 4.5);
   EXPECT_DOUBLE_EQ(inner_product_host(lhs, rhs), 10.0);
   EXPECT_DOUBLE_EQ(norm_host(lhs), std::sqrt(13.0));
+
+  using namespace uni20::literals;
+  assign_scale(result, assume_exact(0.1f), lhs);
+  axpy(result, 0.1_mp, lhs);
+  EXPECT_DOUBLE_EQ(result.async_block(key00).get_wait(scheduler)[], 2.0 * 0.1f + 0.2);
+  assign_scale(result, 0.5_mp, result);
+  axpy(result, assume_exact(1.f), result);
+  EXPECT_DOUBLE_EQ(result.async_block(key00).get_wait(scheduler)[], 2.0 * 0.1f + 0.2);
 
   set_zero(result);
   scheduler.run_all();

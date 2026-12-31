@@ -436,8 +436,7 @@ void set_zero(Tensor& tensor)
 /// \brief Multiply every stored numerical block by a scalar in place.
 /// \details The stored key pattern is unchanged, including when the factor is zero.
 template <MutableBlockTensorView Tensor, class Scalar>
-  requires PlanarBlockTensor<Tensor> &&
-           detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<Scalar, block_tensor_value_t<Tensor>>
+  requires PlanarBlockTensor<Tensor> && detail::ScaleFactorFor<Scalar, block_tensor_value_t<Tensor>>
 void scale(Tensor& tensor, Scalar input)
 {
   auto factor = detail::scale_factor<block_tensor_value_t<Tensor>>(input);
@@ -478,14 +477,16 @@ void scale(Tensor& tensor, Scalar input)
 /// \throws std::invalid_argument If the symmetry or boundary values differ, or
 ///         the output omits an input key.
 template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
-  requires detail::CompatibleBlockTensorValues<Output, Input> &&
+  requires detail::ScaleFactorFor<Scalar, block_tensor_value_t<Output>> &&
+           detail::CompatibleBlockTensorValues<Output, Input> &&
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
            ((!MutableAsyncBlockTensorView<Output> && !AsyncBlockTensorView<Input>) ||
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
-void assign_scale(Output& output, Scalar factor, Input const& input)
+void assign_scale(Output& output, Scalar coefficient, Input const& input)
 {
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
+  auto factor = detail::scale_factor<block_tensor_value_t<Output>>(coefficient);
   if (detail::same_block_tensor_object(output, input))
   {
     scale(output, std::move(factor));
@@ -494,7 +495,7 @@ void assign_scale(Output& output, Scalar factor, Input const& input)
 
 #if UNI20_BACKEND_CUDA
   if constexpr (detail::CudaPartitionedBlockTensor<Output> && detail::CudaPartitionedBlockTensor<Input> &&
-                linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, Scalar>)
+                linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, decltype(factor)>)
   {
     if (detail::same_packed_layout(output, input))
     {
@@ -735,23 +736,27 @@ void add_inplace(Output& output, Input const& input)
 /// \throws std::invalid_argument If the symmetry or boundary values differ, or
 ///         the output omits an input key.
 template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
-  requires detail::CompatibleBlockTensorValues<Output, Input> &&
+  requires detail::ScaleFactorFor<Scalar, block_tensor_value_t<Output>> &&
+           detail::CompatibleBlockTensorValues<Output, Input> &&
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
            ((!MutableAsyncBlockTensorView<Output> && !AsyncBlockTensorView<Input>) ||
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
-void axpy(Output& output, Scalar factor, Input const& input)
+void axpy(Output& output, Scalar coefficient, Input const& input)
 {
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
+  auto factor = detail::scale_factor<block_tensor_value_t<Output>>(coefficient);
   if (detail::same_block_tensor_object(output, input))
   {
     using value_type = block_tensor_value_t<Output>;
-    scale(output, value_type{1} + factor);
+    // Keep a real factor real even when the entries are complex.
+    using unit_type = std::conditional_t<detail::FixedFloating<value_type>, decltype(factor), value_type>;
+    scale(output, unit_type{1} + factor);
     return;
   }
 #if UNI20_BACKEND_CUDA
   if constexpr (detail::CudaPartitionedBlockTensor<Output> && detail::CudaPartitionedBlockTensor<Input> &&
-                linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, Scalar>)
+                linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, decltype(factor)>)
   {
     if (detail::same_packed_layout(output, input))
     {

@@ -155,8 +155,8 @@ solves the same system with `double` and, when configured, MPFR at 128 and 256 b
 For native floating-point results, Uni20 compares significand widths at
 compile time. The output type supplies the precision for dense `gemm`,
 `contract`, `assign_product`, `add_product`, `fill` and tensor `copy`.
-In-place block `scale` uses the tensor's type. A complex scalar contributes
-the precision of its real component.
+Block `scale`, `assign_scale` and `axpy` use the output tensor's type for
+the factor. A complex scalar contributes the precision of its real component.
 Wider inputs round to the destination format, including `float128` inputs
 to `float`, `double` and `float80`. A narrower input is refused, even if its
 value happens to be zero. Integers and exact inputs fit. These rules apply
