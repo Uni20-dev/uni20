@@ -18,7 +18,11 @@ template <> struct backend_selector_default<gemm_op, HostStorage>
 {
     static constexpr auto select(gemm_op, HostStorage::backend_selector_type)
     {
-      return backend_list{LapackBackend{}, BlasBackend{}, LayoutRepair<BlasBackend>{}, CpuReferenceBackend{}};
+      return backend_list{LapackBackend{},
+#if UNI20_HAS_MPREAL
+                          CpuTilingBackend{},
+#endif
+                          BlasBackend{}, LayoutRepair<BlasBackend>{}, CpuReferenceBackend{}};
     }
 };
 

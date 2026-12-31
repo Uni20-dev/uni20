@@ -7,6 +7,7 @@
  */
 
 #include <uni20/core/scalar_concepts.hpp>
+#include <uni20/linalg/backends/cpu/product_operand.hpp>
 #include <uni20/linalg/cpu/contract.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -42,8 +43,9 @@ KernelAttempt execute(Operation const& operation, Output& output, S const& alpha
   auto output_access = acquire_host_write_access_sync(output);
   auto lhs_access = acquire_host_read_access_sync(lhs);
   auto rhs_access = acquire_host_read_access_sync(rhs);
-  cpu::contract(output_access.mdspan(), alpha, lhs_access.mdspan(), rhs_access.mdspan(), beta, operation.axes,
-                std::move(arithmetic));
+  auto left = cpu::detail::product_operand(lhs_access.mdspan());
+  auto right = cpu::detail::product_operand(rhs_access.mdspan());
+  cpu::contract(output_access.mdspan(), alpha, left, right, beta, operation.axes, std::move(arithmetic));
   return KernelAttempt::success;
 }
 

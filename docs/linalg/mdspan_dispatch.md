@@ -1109,7 +1109,15 @@ permits it. For example, a 64 × 64 result uses a 2 × 2 grid at two or four
 participants, 2 × 3 at three and 2 × 4 at eight. Remainders are distributed
 as for native BLAS.
 
-Binary128 uses direct BLAS descriptors. For binary80 and MPFR/MPC, GEMM
+For ordinary real `mpreal` arrays, `CpuTilingBackend` uses this grid for
+GEMM and for GEMV with one output column. Each tile holds at most 32
+running sums at a time. It reads the inputs directly, including stored
+digits marked with `assume_exact`, and uses the caller's MPFR exponent
+bounds. A wider input is rounded to the operation precision before each
+fused multiply-add. The inner index advances in the same order for every
+thread count. Exact operations use the reference path.
+
+Binary128 uses direct BLAS descriptors. For binary80 and MPFR/MPC, MPLAPACK GEMM
 checks A, B and C independently. A compact column-major host matrix with
 the default accessor lends its elements to the synchronous MPLAPACK
 adapter. Other views, including padded and conjugated matrices, use a

@@ -3,6 +3,9 @@
 
 #include <uni20/async/debug_scheduler.hpp>
 #include <uni20/async/tbb_scheduler.hpp>
+#if UNI20_HAS_MPREAL
+#include <uni20/core/detail/mpfr_exponent_range.hpp>
+#endif
 #include <uni20/linalg/backends/blas/packed_gemm.hpp>
 #include <uni20/linalg/blas/gemm_tiles.hpp>
 #include <uni20/mdspan/transform_view.hpp>
@@ -398,7 +401,7 @@ struct NarrowRangeScheduler : RecordingScheduler
       auto const emax = mpfr_get_emax();
       EXPECT_NE(bits, 173);
       EXPECT_GT(emax, 8);
-      mplapack::ScopedExponentRange range(mpfr_get_emin(), 8);
+      uni20::detail::ScopedExponentRange range(mpfr_get_emin(), 8);
       mpfr_set_default_prec(37);
       RecordingScheduler::execute_batch_impl(tasks);
       EXPECT_EQ(mpfr_get_emax(), 8);
@@ -423,13 +426,20 @@ TEST(ExtendedGemmTiles, EachTileAndWholeBatchEntryUsesCallerRange)
   auto const bits = mpfr_get_default_prec();
   auto const emax = mpfr_get_emax();
   async::ScopedScheduler use(&scheduler);
+  auto check = [&] {
+    EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{8}));
+    EXPECT_EQ(mpfr_get_default_prec(), bits);
+    EXPECT_EQ(mpfr_get_emax(), emax);
+    for (int i = 0; i < 32; ++i)
+      for (int j = 0; j < 32; ++j)
+        ASSERT_EQ((c[i, j]), expected);
+  };
   linalg::gemm(BlasBackend{}, c, 1, a, a, 0, Case::precision());
-  EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{8}));
-  EXPECT_EQ(mpfr_get_default_prec(), bits);
-  EXPECT_EQ(mpfr_get_emax(), emax);
-  for (int i = 0; i < 32; ++i)
-    for (int j = 0; j < 32; ++j)
-      ASSERT_EQ((c[i, j]), expected);
+  check();
+  scheduler.sizes.clear();
+  c = Case::matrix(32, 32);
+  linalg::gemm(c, 1, a, a, 0, Case::precision());
+  check();
 }
 
 TEST(ExtendedGemmTiles, MpfrCompactAndPadded)
