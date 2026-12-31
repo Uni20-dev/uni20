@@ -24,8 +24,9 @@ concept GemmCompatible =
     uni20::MutableRankedMdspanLike<OutputMdspan, 2> && uni20::Scalar<Scalar> && uni20::RankedMdspanLike<LhsMdspan, 2> &&
     uni20::RankedMdspanLike<RhsMdspan, 2> &&
     std::same_as<std::remove_cv_t<typename std::remove_cvref_t<OutputMdspan>::element_type>, Scalar> &&
-    std::same_as<std::remove_cv_t<typename std::remove_cvref_t<LhsMdspan>::element_type>, Scalar> &&
-    std::same_as<std::remove_cv_t<typename std::remove_cvref_t<RhsMdspan>::element_type>, Scalar> &&
+    (!has_runtime_precision_v<Scalar> ||
+     (std::same_as<std::remove_cv_t<typename std::remove_cvref_t<LhsMdspan>::element_type>, Scalar> &&
+      std::same_as<std::remove_cv_t<typename std::remove_cvref_t<RhsMdspan>::element_type>, Scalar>)) &&
     requires(OutputMdspan& output, LhsMdspan& lhs, RhsMdspan& rhs,
              typename std::remove_cvref_t<OutputMdspan>::index_type index,
              typename std::remove_cvref_t<LhsMdspan>::index_type inner, Scalar value) {

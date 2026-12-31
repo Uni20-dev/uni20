@@ -7,6 +7,7 @@
  */
 
 #include <uni20/common/trace.hpp>
+#include <uni20/core/runtime_precision.hpp>
 #include <uni20/linalg/backends/cpu/strided_transform.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -23,13 +24,29 @@ namespace uni20::linalg
 {
 namespace detail::cpu_reference
 {
+// Preserve direct assignment (including proxy references) when possible.
+// Some native floating conversions, notably _Float128 to double, are explicit.
+template <class Output> struct copy_value
+{
+    template <class V> decltype(auto) operator()(V&& value) const
+    {
+      using S = typename Output::value_type;
+      if constexpr (!std::is_assignable_v<typename Output::reference, V&&> && uni20::detail::FixedFloating<S> &&
+                    uni20::detail::FixedFloating<V> && uni20::detail::ScalarCastableTo<V, S>)
+        return static_cast<S>(value);
+      else
+        return std::forward<V>(value);
+    }
+};
+
 template <class OutputMdspan, class InputMdspan, std::size_t... Axis>
 consteval bool copy_element_is_assignable(std::index_sequence<Axis...>)
 {
   using output_index = typename OutputMdspan::index_type;
   using input_index = typename InputMdspan::index_type;
   return requires(OutputMdspan& output, InputMdspan& input, output_index output_i, input_index input_i) {
-    output.operator[](((void)Axis, output_i)...) = input.operator[](((void)Axis, input_i)...);
+    output.operator[](((void)Axis, output_i)...) =
+        copy_value<OutputMdspan>{}(input.operator[](((void)Axis, input_i)...));
   };
 }
 
@@ -39,7 +56,8 @@ void copy_element(OutputMdspan& output, InputMdspan& input,
                   std::index_sequence<Axis...>)
 {
   using input_index = typename InputMdspan::index_type;
-  output.operator[](index[Axis]...) = input.operator[](static_cast<input_index>(index[Axis])...);
+  output.operator[](index[Axis]...) =
+      copy_value<OutputMdspan>{}(input.operator[](static_cast<input_index>(index[Axis])...));
 }
 
 template <std::size_t Depth, bool ColumnMajor, class OutputMdspan, class InputMdspan>
@@ -92,8 +110,7 @@ KernelAttempt copy(OutputMdspan&& output, InputMdspan&& input)
 
   if constexpr (uni20::AffineMdspanLike<output_type> && uni20::AffineMdspanLike<std::remove_cvref_t<InputMdspan>>)
   {
-    cpu::detail::transform_strided<false>(
-        output, [](auto&& value) -> decltype(auto) { return std::forward<decltype(value)>(value); }, input);
+    cpu::detail::transform_strided<false>(output, copy_value<output_type>{}, input);
   }
   else
   {

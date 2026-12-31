@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -224,6 +225,20 @@ bool same_tensor(uni20::examples::abelian_hotrg::site_tensor<R> const& a,
             if (x[l, d, u, r] != y[l, d, u, r]) return false;
   }
   return true;
+}
+
+// The message of the std::invalid_argument a call throws; empty if it throws nothing.
+template <class Call> std::string refusal(Call&& call)
+{
+  try
+  {
+    call();
+  }
+  catch (std::invalid_argument const& error)
+  {
+    return error.what();
+  }
+  return {};
 }
 
 // The pairs rule with a largest bond dimension.

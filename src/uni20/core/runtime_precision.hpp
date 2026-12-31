@@ -69,11 +69,29 @@ constexpr void require_precision(Precision p)
     if (p != native_precision<T>()) throw std::invalid_argument("fixed-precision scalar requires its native precision");
 }
 
+namespace detail
+{
+template <class T>
+concept FixedFloating =
+    is_real_or_complex_v<T> && !has_runtime_precision_v<std::remove_cvref_t<T>> && requires { native_precision<T>(); };
+
+// An explicit cast also covers GCC's _Float128 conversions to native types.
+template <class From, class To>
+concept ScalarCastableTo = requires(From const& value) { static_cast<To>(value); };
+
+// Keep the remedy in the diagnostic when a source would gain bits.
+template <class From, class To>
+concept use_integer_or_mp_literal_or_assume_exact_or_destination_type =
+    !FixedFloating<From> || !FixedFloating<To> ||
+    (native_precision<From>().bit_count() >= native_precision<To>().bit_count());
+} // namespace detail
+
 /// \brief Round a scalar to the requested precision.
-/// \throws std::invalid_argument If a finite input has fewer digits than requested.
+/// \throws std::invalid_argument If the input has fewer bits of precision than requested.
 template <class S, class V>
-  requires((requires { native_precision<S>(); } && std::constructible_from<S, V const&>) ||
-           (has_runtime_precision_v<S> && std::constructible_from<S, V const&, Precision>))
+  requires detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<V, S> &&
+           ((requires { native_precision<S>(); } && detail::ScalarCastableTo<V, S>) ||
+            (has_runtime_precision_v<S> && std::constructible_from<S, V const&, Precision>))
 [[nodiscard]] constexpr S scalar_at_precision(V const& value, Precision p)
 {
   require_precision<S>(p);
@@ -81,7 +99,7 @@ template <class S, class V>
   if constexpr (has_runtime_precision_v<S>)
     return S(value, p);
   else
-    return S(value);
+    return static_cast<S>(value);
 }
 
 namespace detail

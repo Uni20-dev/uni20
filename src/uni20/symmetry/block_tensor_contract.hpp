@@ -180,12 +180,22 @@ struct PairwiseContractionOutputTraits
     using block_type = typename storage_type::mutable_block_type;
 };
 
+// Block contraction promotes the two element types to a common type.
+// Make that specific choice explicit at the dense boundary.
+template <class S, class Block> decltype(auto) promoted_block(Block const& block)
+{
+  if constexpr (use_integer_or_mp_literal_or_assume_exact_or_destination_type<tensor_element_t<Block>, S>)
+    return (block);
+  else
+    return assume_exact(block);
+}
+
 template <class OutputBlock, class Left, class Right, std::size_t Count>
 concept SupportedBlockContraction =
     (!DiagonalBlockTensorView<Left> && !DiagonalBlockTensorView<Right>) ||
     requires(OutputBlock& out, pairwise_const_block_t<Left> const& left, pairwise_const_block_t<Right> const& right,
              pairwise_contraction_value_t<Left, Right> scale) {
-      linalg::contract(out, scale, left, right,
+      linalg::contract(out, scale, promoted_block<decltype(scale)>(left), promoted_block<decltype(scale)>(right),
                        std::array<std::pair<std::size_t, std::size_t>,
                                   PairwiseContractionTraits<Left, Right, Count>::contracted_dense_count>{},
                        scale);
@@ -527,7 +537,8 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
       auto const left_block = std::as_const(left).block_by_ordinal(binding.left_ordinal);
       auto const right_block = std::as_const(right).block_by_ordinal(binding.right_ordinal);
       value_type const beta = index == first ? value_type{0} : value_type{1};
-      linalg::contract(output_block, value_type{1}, left_block, right_block, axes, beta, p);
+      linalg::contract(output_block, value_type{1}, promoted_block<value_type>(left_block),
+                       promoted_block<value_type>(right_block), axes, beta, p);
     }
   };
 

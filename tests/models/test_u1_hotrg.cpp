@@ -404,7 +404,8 @@ template <class State> void fill(State& state, std::uint64_t seed)
     auto block = state.block(key);
     for_each_block_index(block, [&](auto... index) {
       seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-      block[index...] = hotrg::detail::real<R>(static_cast<double>(seed >> 11) * 0x1.0p-53 - 0.5, p);
+      double const sample = static_cast<double>(seed >> 11) * 0x1.0p-53 - 0.5;
+      block[index...] = hotrg::detail::real<R>(assume_exact(sample), p);
     });
   }
 }

@@ -12,9 +12,10 @@ The symmetries are those of the HOTRG engine: the bosonic Abelian symmetries of
 the library, none included. The site tensor is the HOTRG's `site_tensor`
 `T : (l, d) <- (u, r)`,
 [described there](abelian_hotrg.md#the-site-tensor-and-its-mirror), and the
-model modules give it as they do for the HOTRG. A step takes the real
-element types for which `uni20::block_svd` has a provider
-(`uni20::LapackScalar`).
+model modules give it as they do for the HOTRG. The steps and the flow take
+the HOTRG's [element types](abelian_hotrg.md#element-types)
+(`abelian_hotrg::cut_scalar`): `fp32` and `fp64`, and with the MPLAPACK kernels
+`fp80`, `fp128` and `mpreal`.
 
 The header includes `abelian_hotrg.hpp`. It has the two cuts, the step, the step
 back and the flow. It has no ring reader and no replay of its own.
@@ -79,9 +80,9 @@ the host for every storage, and the record `cut`. The new bonds are labelled
 anti cut the vertical one. A step does not normalize.
 
 `step` throws `std::invalid_argument` if `A.r` and `B.l`, `A.d` and `B.u`, `B.d`
-and `A.u`, or `B.r` and `A.l` differ as spaces, if a rule's `method` is not
-`svd`, if a key of its `sector_counts` is not a charge of the tensors' symmetry,
-or if a rule keeps no state.
+and `A.u`, or `B.r` and `A.l` differ as spaces, if the two tensors differ in
+precision, if a rule's `method` is not `svd`, if a key of its `sector_counts` is
+not a charge of the tensors' symmetry, or if a rule keeps no state.
 
 ## The second step
 
@@ -130,6 +131,17 @@ The library never joins values at or below 32 epsilon of the largest to a
 cluster, so with a cutoff of zero the global rule can split a pair in the null
 space.
 
+A step does not enforce that equality. In a longer flow rounding errors can grow
+until the values of `q` and `-q` differ by more than the tolerance of
+`clusters`, epsilon^(3/8) or about `1e-6` in `fp64`. The global rule can then
+keep different counts for them. `conjugate_pairs` keeps equal counts, but the
+values can separate there too. `conjugate_asymmetry` shows the separation of the
+values that both keep, and `kept` whether the counts differ. For the clock model
+with `q = 5`, `K = 0.7`, 16 states and a cutoff of 512 epsilon in `fp64` on
+macOS arm64 the asymmetry is below `1e-14` in the first four rounds, `5e-9` in
+the fifth and `0.06` in the sixth, where the global rule first keeps different
+counts.
+
 | Field of `cut_record<R>` | Meaning |
 | --- | --- |
 | `spectrum` | singular values per charge, descending |
@@ -137,7 +149,7 @@ space.
 | `squared_norm` | the sum of the squares of all singular values |
 | `discarded` | the dropped fraction of `squared_norm` |
 | `gap` | `(smallest kept - largest dropped) / smallest kept`; 1 if nothing is dropped, 0 if the smallest kept value is zero; can be negative |
-| `conjugate_asymmetry` | as in the HOTRG: the largest relative mismatch between the kept values of `q` and of its dual |
+| `conjugate_asymmetry` | as in the HOTRG: the largest relative mismatch between the `k`-th values of `q` and of its dual, over the `k` that both keep |
 
 A negative `gap` means that a dropped value is larger than a kept one: the
 counts are not those of the leading states. Explicit counts and `allowed` can
@@ -195,13 +207,13 @@ is none. The numbers of the flow do not depend on it. The `seconds` of a round
 include `on_step` and not `observe`.
 
 **Errors.** `flow` throws `std::invalid_argument` if `rounds` is negative,
-`log_prefactor` is not finite, the method of `schedule.rule` is not `svd`,
-opposite faces of `t` differ as spaces, a table of sector counts has a key that
-is not a charge of the symmetry, a tensor has no positive finite norm, or a cut
-keeps no state. A call refused for its arguments or for the norm of the input
-leaves `t` as it was. A throw from a round, its step observer included, leaves
-`t` normalized, as it stood after the last completed round, or as the normalized
-input.
+`log_prefactor` is not finite or has another precision than `t`, the method of
+`schedule.rule` is not `svd`, opposite faces of `t` differ as spaces, a table of
+sector counts has a key that is not a charge of the symmetry, a tensor has no
+positive finite norm, or a cut keeps no state. A call refused for its arguments
+or for the norm of the input leaves `t` as it was. A throw from a round, its
+step observer included, leaves `t` normalized, as it stood after the last
+completed round, or as the normalized input.
 
 The [ring readers](abelian_hotrg.md#readers-and-the-twist) of the HOTRG take the
 tensor after a round as it is.
@@ -230,18 +242,22 @@ on `ln Z / N` of each round and on the discarded weight of each step:
 | no symmetry | Ising `K = 0.5`, `h = -0.1` (8, 8); clock `q = 3`, `K = 0.9`, `h = 0.2` (9, 6) |
 | Z(q) blocks against the dense spin vertex | `q = 2`, `K = 0.4` (8, 6); `q = 3`, `K = 0.6` (9, 6); `q = 5`, `K = 0.7` (11, 4) |
 
-The bound on the relative difference of `ln Z / N` is 32 epsilon in both.
+The bound on the relative difference of `ln Z / N` is 32 epsilon in both. In
+`mpreal` the same models run with (4, 3) at `q = 2`, (5, 3) at `q = 3` and
+(7, 2) at `q = 5`.
 
 ## Checks
 
-`tests/models/test_abelian_trg.cpp` runs in `fp32`, `fp64` and, with MPLAPACK,
-`fp128`, over Z(q), U(1) and no symmetry, not every test over each.
+`tests/models/test_abelian_trg.cpp` runs in `fp32`, `fp64` and, with the
+MPLAPACK kernels, in `fp80`, `fp128` and `mpreal` at 128 and 256 bits, over
+Z(q), U(1) and no symmetry, not every test over each. In `mpreal` the
+comparisons with the dense flow and the tensors without symmetry are smaller.
 
 | Subject | What is checked |
 | --- | --- |
-| step | two different tensors keep the 2 x 2 chessboard torus, summed by loops; the spaces and labels of the new bonds; `step(t)` equals `step(t, t)` and `glue` of its pieces; refusals |
+| step | two different tensors keep the 2 x 2 chessboard torus, summed by loops; the spaces and labels of the new bonds; `step(t)` equals `step(t, t)` and `glue` of its pieces; refusals, two precisions among them |
 | round | untruncated, the tori of 2 x 2, 2 x 4 and 4 x 2 sites, and the ring levels, **per charge**; `step_back` is the mirrored step; unequal bonds |
-| cut | the record against its definition, with a negative gap and without charge conjugation; the pieces miss the tensor by the discarded weight; null-space states go with a cutoff; `q` and `-q` stay together under both rules |
-| flow | the dense flow, as above; the small torus of clock and XY vertices; Onsager's free energy and the levels of critical Ising (`fp64` and wider) |
+| cut | the record against its definition, with a negative gap, without charge conjugation and with unequal counts of `q` and `-q`; the pieces miss the tensor by the discarded weight; null-space states go with a cutoff; `q` and `-q` stay together under both rules |
+| flow | the dense flow, as above; the small torus of clock and XY vertices; Onsager's free energy and the levels of critical Ising (`fp64` and `fp128`) |
 | control | explicit counts replay a flow and reach their own cuts; observers see every step and change nothing; what is left after a throw, in the first round too; refusals; a negative trace costs one `lnz` |
 | storage | a round in the parallel block storage gives the blocks and elements of the serial one; no test runs on several threads |

@@ -52,7 +52,7 @@ TEST(ContractionPrecision, MixedFixedInputsUseOutputArithmetic)
   DenseMatrix<double> b(1, 1), out(1, 1);
   a[0, 0] = 1;
   b[0, 0] = 1 + numeric_limits<double>::epsilon();
-  linalg::contract(out, 1., a, b, matrix_axes, 0.);
+  linalg::contract(out, 1., assume_exact(a), b, matrix_axes, 0.);
   EXPECT_EQ((out[0, 0]), (b[0, 0]));
   EXPECT_NE((out[0, 0]), 1.);
 }

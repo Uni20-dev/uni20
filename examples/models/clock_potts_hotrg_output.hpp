@@ -1,14 +1,8 @@
-// Shared options and output destinations for the clock and Potts HOTRG executable.
-//
-// The counts reader and writer, cluster_mode, the cut schedule and the tables in
-// clock_potts_hotrg_example.cpp are copies of their XY counterparts, which live in an anonymous
-// namespace of xy_hotrg_example.cpp.  The two counts readers differ: this one refuses duplicate
-// labels and labels outside 0 .. q-1.
+// Options and entry points of the clock and Potts HOTRG executable.
 #pragma once
 
-#include <uni20/common/output_session.hpp>
+#include "program_outputs.hpp"
 
-#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -42,27 +36,12 @@ struct options
     std::optional<int> cuda_device = {}; ///< Visible device ordinal for "cuda"; the first one if empty.
     /// \brief fp32, fp64, or fp80, fp128 and mpreal when configured; fp32 or fp64 with "cuda".
     std::string precision = "fp64";
-    std::optional<int> bits = {};        ///< Working precision of "mpreal" in bits; 128 if empty.
-    bool check = false;                  ///< Run the reference checks instead of a flow.
+    std::optional<int> bits = {}; ///< Working precision of "mpreal" in bits; 128 if empty.
+    bool check = false;           ///< Run the reference checks instead of a flow.
 };
 
-/// \brief The destinations of the executable's tables and of the counts it writes.
-/// \details Every destination receives the main result.  Terminal and named JSON can also carry
-///          successive tables (`multi`).  Large per-sector inventories go only to the full named
-///          record (`records`).
-struct outputs
-{
-    output_session& session;               ///< The session every table attaches to.
-    std::ofstream& counts;                 ///< The file of --write-counts; open only when requested.
-    std::vector<std::size_t> multi = {};   ///< Destinations that take successive tables.
-    std::vector<std::size_t> records = {}; ///< Destinations that take the full named record.
-
-    /// \brief Attach a further table to `destinations`, replaying all its rows there.
-    template <class Table> void additional(Table& table, std::string name, std::vector<std::size_t> const& destinations)
-    {
-      if (!destinations.empty()) session.attach(table, std::move(name), presentation::sink_replay::all, destinations);
-    }
-};
+/// \brief The output destinations, shared by the block HOTRG programs.
+using program_run::outputs;
 
 /// \brief Refuse a field that the options `o` cannot run, before any output is opened.
 /// \throws std::invalid_argument If the field is not a finite decimal number, if it is not zero with

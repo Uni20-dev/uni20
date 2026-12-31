@@ -39,10 +39,33 @@
 
 namespace uni20::linalg
 {
+namespace detail
+{
+template <class Output, class Input>
+concept MatrixProductInput =
+    uni20::detail::TensorPrecisionFor<Input, Output> &&
+    (std::same_as<tensor_element_t<Output>, tensor_element_t<Input>> ||
+     (uni20::detail::FixedFloating<tensor_element_t<Output>> && !has_runtime_precision_v<tensor_element_t<Input>> &&
+      uni20::detail::ScalarCastableTo<tensor_element_t<Input>, tensor_element_t<Output>>));
+
+template <class Output, class A, class B>
+concept CompatibleMatrixProductTensors = MatrixProductInput<Output, A> && MatrixProductInput<Output, B>;
+
+template <class S, class A, class B>
+Precision product_precision(A const& a, B const& b, std::optional<Precision> requested)
+{
+  if (requested) return *requested;
+  if constexpr (has_runtime_precision_v<S>)
+    return common_default_precision(a, b);
+  else
+    return native_precision<S>();
+}
+} // namespace detail
+
 /// \brief Update a fixed-size matrix as `output = alpha * lhs * rhs + beta * output`.
 /// \details For `lhs` of shape `m x k` and `rhs` of shape `k x n`, `output` must already
-///          have shape `m x n`; it is never resized. Operands use the same scalar
-///          type. An explicit precision must match fixed result types; otherwise
+///          have shape `m x n`; it is never resized. Fixed operands are converted to the
+///          output scalar before multiplication. An explicit precision must match fixed result types; otherwise
 ///          input defaults infer precision (including the output when beta is nonzero).
 ///          Coefficients are converted to the output scalar type. Runtime-precision
 ///          coefficients also accept integers or exact literals. An input with fewer bits
@@ -55,7 +78,8 @@ namespace uni20::linalg
 /// \note Use `assign_product` for an overwrite operation that may resize its output.
 template <class BackendSelector, uni20::MutableRankedTensorView<2> OutputTensor, class Alpha, class Beta,
           uni20::RankedTensorView<2> LhsTensor, uni20::RankedTensorView<2> RhsTensor>
-  requires(ProductScalar<Alpha, tensor_element_t<OutputTensor>> && ProductScalar<Beta, tensor_element_t<OutputTensor>>)
+  requires detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
+           (ProductScalar<Alpha, tensor_element_t<OutputTensor>> && ProductScalar<Beta, tensor_element_t<OutputTensor>>)
 void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs,
           Beta beta, std::optional<Precision> requested = {})
 {
@@ -63,7 +87,7 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
   ERROR_IF(lhs.extent(1) != rhs.extent(0) || output.extent(0) != lhs.extent(0) || output.extent(1) != rhs.extent(1),
            "GEMM operand shapes do not agree");
   auto output_span = uni20::mdspec_of(output);
-  auto p = requested ? *requested : common_default_precision(lhs, rhs);
+  auto p = detail::product_precision<scalar_type>(lhs, rhs, requested);
   if (requested)
   {
     uni20::detail::require_tensor_precision(lhs, p, "left operand");
@@ -82,7 +106,8 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
 /// \brief Apply the fixed-storage `gemm` contract using the operands' default backend selector.
 template <uni20::MutableRankedTensorView<2> OutputTensor, class Alpha, class Beta, uni20::RankedTensorView<2> LhsTensor,
           uni20::RankedTensorView<2> RhsTensor>
-  requires(ProductScalar<Alpha, tensor_element_t<OutputTensor>> && ProductScalar<Beta, tensor_element_t<OutputTensor>>)
+  requires detail::CompatibleMatrixProductTensors<OutputTensor, LhsTensor, RhsTensor> &&
+           (ProductScalar<Alpha, tensor_element_t<OutputTensor>> && ProductScalar<Beta, tensor_element_t<OutputTensor>>)
 void gemm(OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs, Beta beta,
           std::optional<Precision> p = {})
 {

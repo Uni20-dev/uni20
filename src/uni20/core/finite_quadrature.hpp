@@ -115,8 +115,7 @@ quadrature_result<R, N> tanh_sinh_integrate_impl(F const& f, R const& lo, R cons
       throw std::invalid_argument("quadrature requires nonnegative tolerances, with a positive target per component");
 
   quadrature_result<R, N> out;
-  // Infinity is only a diagnostic sentinel; no finite input is converted via double.
-  R const infinity = number(assume_exact(numeric_limits<double>::infinity()));
+  R const infinity = numeric_limits<R>::infinity(p);
   out.value.fill(zero);
   out.error.fill(infinity);
   out.absolute_integral.fill(zero);

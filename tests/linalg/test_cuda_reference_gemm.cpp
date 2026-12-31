@@ -1,4 +1,6 @@
 #include <uni20/async/debug_cuda_scheduler.hpp>
+#include <uni20/linalg/async/contract.hpp>
+#include <uni20/linalg/async/copy.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/copy.hpp>
@@ -31,6 +33,43 @@ auto matrix_view(Tensor& tensor, std::size_t offset, index_type rows, index_type
   return M{base.data_descriptor().offset_by(offset), typename Layout::template mapping<E>(E(rows, cols), strides),
            base.accessor()};
 }
+
+#if UNI20_BACKEND_CUBLAS
+TEST_F(CudaReferenceGemm, MarkedOperandsKeepCublasDispatch)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}});
+  DenseMatrix<double> host(2, 2);
+  host[0, 1] = 2.;
+  host[1, 0] = 3.;
+  auto input = to_device(host, 0);
+  auto output = to_device(host, 0);
+  auto const marked = assume_exact(input);
+  static_assert(!ImmediateTensorView<decltype(marked)>);
+  auto const direct = DirectGemmContractionBackend{CublasBackend{}};
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{1, 0}}};
+  gemm(CublasBackend{}, output, 1., marked, marked, 0.);
+  EXPECT_EQ((to_host(output)[0, 0]), 6.);
+  assign_product(CublasBackend{}, output, marked, marked, 2.);
+  EXPECT_EQ((to_host(output)[0, 0]), 12.);
+  contract(direct, output, -1., marked, marked, axes, 0.);
+  EXPECT_EQ((to_host(output)[0, 0]), -6.);
+  uni20::copy(output, marked);
+  EXPECT_EQ((to_host(output)[0, 1]), 2.);
+
+  async::DebugCudaScheduler scheduler(uni20::cuda::Device::get(0));
+  async::ScopedScheduler scoped(&scheduler);
+  async::Async<CudaMatrix<double>> a = std::move(input), c = std::move(output);
+  auto const x = assume_exact(a);
+  gemm(CublasBackend{}, c, -1., x, x, 0.);
+  EXPECT_EQ((to_host(c.get_wait(scheduler))[0, 0]), -6.);
+  assign_product(CublasBackend{}, c, x, x, 2.);
+  EXPECT_EQ((to_host(c.get_wait(scheduler))[0, 0]), 12.);
+  contract(direct, c, 1., x, x, axes, 0.);
+  EXPECT_EQ((to_host(c.get_wait(scheduler))[0, 0]), 6.);
+  uni20::copy(c, x);
+  EXPECT_EQ((to_host(c.get_wait(scheduler))[1, 0]), 3.);
+}
+#endif
 
 TEST_F(CudaReferenceGemm, DefaultFallbackUsesOriginalStridesAndOffset)
 {

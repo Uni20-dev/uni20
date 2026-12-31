@@ -258,6 +258,35 @@ KernelAttempt try_kernel(FailSecondCorrection backend, lu_solve_op const& op, A&
 }
 } // namespace
 
+namespace
+{
+using MixedPrecision = LuRefinementPrecision<float, double, long double>;
+template <class A, class B>
+concept CanRefine = requires(A& a, B& b, MixedPrecision p) { lu_refine_with_info(a, b, p); };
+template <class A, class B>
+concept CanReuseFactors =
+    requires(LuFactorization<float> const& f, A& a, B& b, MixedPrecision p) { lu_refine_with_info(f, a, b, p); };
+using Narrow = DenseMatrix<float>;
+using Work = DenseMatrix<double>;
+using Marked = decltype(assume_exact(std::declval<Narrow&>()));
+static_assert(!CanRefine<Narrow, Work> && !CanRefine<Work, Narrow>);
+static_assert(!CanReuseFactors<Narrow, Work> && !CanReuseFactors<Work, Narrow>);
+static_assert(CanRefine<Marked, Marked> && CanReuseFactors<Marked, Marked>);
+
+TEST(LuRefinementApi, MarkedFloatDataCanDefineADoublePrecisionProblem)
+{
+  Narrow a(1, 1), b(1, 1);
+  a[0, 0] = 3;
+  b[0, 0] = 1;
+  auto const p = MixedPrecision::native();
+  auto factor = lu_factor(CpuReferenceBackend{}, a);
+  auto result = lu_refine_with_info(CpuReferenceBackend{}, factor, assume_exact(a), assume_exact(b), p);
+  ASSERT_TRUE(result.info.succeeded());
+  ASSERT_TRUE(result.solution);
+  EXPECT_EQ(((*result.solution)[0, 0]), 1.0 / 3);
+}
+} // namespace
+
 TEST(LuRefinementApi, LaterSolveFailurePreservesPublishedIterate)
 {
   DenseMatrix<double> a(1, 1), b(1, 1);

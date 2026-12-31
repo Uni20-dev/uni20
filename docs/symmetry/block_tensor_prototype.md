@@ -761,6 +761,11 @@ auto value = inner_product(lhs, rhs);
 auto magnitude = norm(tensor);
 ```
 
+For native floating-point blocks, `scale`, `assign_scale` and `axpy`
+convert the factor once using the [output precision](../tensor/scalar_policy.md#fixed-precision-inputs-and-decimal-literals).
+For example, a `double` block accepts `0.1_mp` or `assume_exact(0.1f)`
+and rejects plain `0.1f`. A real factor stays real for complex blocks.
+
 `set_zero` is an overwrite operation implemented with constant fill. It does
 not multiply the existing values by zero, because newly allocated storage may
 be uninitialized and IEEE NaNs would survive multiplication by zero.

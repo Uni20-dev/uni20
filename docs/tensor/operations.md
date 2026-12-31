@@ -193,6 +193,9 @@ named alias; use `make_tensor<Layout>(view)` when the destination layout must be
 changed. A runtime optional layout is intentionally not used because layout is
 part of the concrete return type.
 
+The [fixed-precision input rule](scalar_policy.md#fixed-precision-inputs-and-decimal-literals)
+applies to `copy(out, in)`. A narrower floating-point tensor must be marked
+with `assume_exact(in)` if its stored digits are the intended input.
 `copy` observes accessor semantics. A raw pointer-shaped data handle is not
 enough to bypass an accessor; a provider backend may do so only for a default
 accessor or a recognized accessor whose semantics it lowers explicitly.
