@@ -202,6 +202,10 @@ matrix-vector products on a four-site open chain in the one-down-spin sector
 with dense diagonalization and the exact energy $-1/4-\sqrt{2}/2$.
 It also checks the normalized vector and its residual. This exercises the
 local eigensolver independently of MPS/MPO contractions and truncation.
+The graded Hermitian test checks the imaginary part of later projected
+diagonals and rejects a non-Hermitian diagonal at each scale. The breakdown
+test puts a small coupling after a much larger diagonal and checks the
+iteration count across the same scales.
 
 `KrylovRange` tests basis directions and Ritz values from subnormal
 starts through magnitudes close to the largest finite value. It covers

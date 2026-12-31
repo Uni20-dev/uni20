@@ -195,11 +195,70 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ProjectionImaginaryToleranceUsesTheLoc
   using Scalar = uni20::complex<R>;
   Scalar const projected{C::real(-1), R{256} * C::epsilon()};
 
-  EXPECT_THROW((void)uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected), std::runtime_error);
+  EXPECT_THROW((void)uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected, C::real(1)),
+               std::runtime_error);
   EXPECT_NO_THROW({
     R const real_part = uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected, R{8});
     expect_equal(real_part, projected.real());
   });
+}
+
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, GradedHermitianProjection, KrylovCases::LanczosComplex)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  using namespace uni20::krylov;
+  using uni20::tensor_network::dmrg_lanczos_ground_state;
+  constexpr int n = 12;
+  for (R scale : {C::real(1) / C::real(1000000), C::real(1), C::real(1000000)})
+  {
+    // D H D with D_ii = 2^-i. Later projections can be much smaller
+    // than the entries that contributed to their rounding errors.
+    std::vector<S> matrix(n * n);
+    DenseHostVector<S> start;
+    for (int i = 0; i < n; ++i)
+    {
+      start.values.push_back(C::scalar(i + 1, 2 - i));
+      for (int j = 0; j <= i; ++j)
+      {
+        S const entry = C::scalar((7 * i + 5 * j) % 13 - 6, i == j ? 0 : (i + 3 * j) % 7 - 3);
+        matrix[i * n + j] = entry * (scale * C::power_of_two(-i - j));
+        matrix[j * n + i] = uni20::math::conj(matrix[i * n + j]);
+      }
+    }
+    DenseHostVectorOps<S> op(n, std::move(matrix));
+    auto const result = dmrg_lanczos_ground_state<S>(op, start, {.matvec_iterations = 8}, C::precision());
+    EXPECT_EQ(result.matvec_count, 8);
+    EXPECT_LT(result.energy, -C::real(5) * scale);
+    EXPECT_GT(result.energy, -C::real(10) * scale);
+
+    // A diagonal imaginary part well above roundoff remains an error
+    // even when the whole operator is small.
+    S const invalid = C::scalar(scale, C::real(1024) * C::epsilon() * scale);
+    DenseHostVectorOps<S> nonhermitian(1, {invalid});
+    DenseHostVector<S> unit{{C::scalar(1)}};
+    EXPECT_THROW((void)dmrg_lanczos_ground_state<S>(nonhermitian, unit, {}, C::precision()), std::runtime_error);
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, BreakdownUsesEarlierDiagonal, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  using namespace uni20::krylov;
+  S const zero = C::scalar(0);
+  DenseHostVector<S> start{{C::scalar(1), zero, zero}};
+  for (R scale : {C::real(1) / C::real(1000000), C::real(1), C::real(1000000)})
+  {
+    S const a = C::scalar(scale, C::real(0));
+    S const b = a / C::real(32);
+    S const c = a * C::epsilon();
+    DenseHostVectorOps<S> op(3, {a, b, zero, b, zero, c, zero, c, zero});
+    auto result = uni20::tensor_network::dmrg_lanczos_ground_state<S>(op, start, {}, C::precision());
+    EXPECT_EQ(result.matvec_count, 2);
+  }
 }
 
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, SupportsComplexHermitianLocalWavefunctions, KrylovCases::LanczosComplex)

@@ -234,12 +234,21 @@ The DMRG solver therefore:
 - performs at most `DmrgLanczosOptions::matvec_iterations` Hamiltonian
   applications, with a default of four;
 - uses the Hermitian three-term recurrence without full reorthogonalization;
-- stops early only on invariant-subspace breakdown or when the local problem
+- stops early only on numerical breakdown or when the local problem
   dimension is smaller than the requested work;
 - solves the resulting small real tridiagonal problem and returns its smallest
   Ritz vector unconditionally;
 - reports a residual estimate for diagnostics, not as an acceptance criterion;
 - never restarts and does not accept a local convergence tolerance.
+
+Rounding in a later direction can reflect large terms from earlier steps.
+The solver tracks the largest magnitude of the diagonal and subdiagonal
+entries so far. For complex vectors it also includes the norm of
+$Hq_j-\beta_{j-1}q_{j-1}$ before removing the diagonal term. With this
+running scale $s$, an imaginary diagonal larger than $100\epsilon s$ in
+magnitude raises `std::runtime_error`. A residual norm at most
+$10\epsilon s$ ends the recurrence before a new direction is normalized.
+Both tests scale with the Hamiltonian, including when its norm is below one.
 
 The local solver uses the same scalar domain as symmetric Lanczos.
 For runtime scalars call `dmrg_lanczos_ground_state<S>(ops, initial, options, p)`.
