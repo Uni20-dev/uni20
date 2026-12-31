@@ -156,15 +156,19 @@ A significantly negative real self-product raises `std::invalid_argument`.
 The test follows any subnormal retries. For generalized Lanczos, the sum of
 the absolute dot-product terms is at most $\|x\|\,\|Bx\|$. Near a null
 direction, cancellation in the application of $B$ can matter more than
-rounding in the dot product. For $y=Bx$ the solver therefore also estimates
-the scale of $B$ along $y$. It treats negative squares within
+rounding in the dot product. Even $y=Bx$ can consist of rounding noise
+pointing almost along the null space. Starting with $y$, the solver
+estimates the scale of $B$ with up to three normalized products.
+It treats a negative square as zero as soon as its magnitude is within
 
 $$
-16 n \epsilon \max\left(\|x\|\,\|y\|,\;\|x\|^2 \frac{\|By\|}{\|y\|}\right)
+16 n \epsilon \max\left(\|x\|\,\|y\|,\;\|x\|^2 \|Bv\|\right),
+\qquad v = y / \|y\|.
 $$
 
-as zero. Here $n$ is the problem dimension. The extra products occur only
-on a negative square. Even a fused metric backend must supply the matching
+If necessary the next direction is $Bv / \|Bv\|$. A zero image leaves
+the scale unresolved. Here $n$ is the problem dimension. Extra products
+occur only on a negative square. Even a fused metric backend must supply the matching
 action of $B$ for this check. If the scale cannot be resolved, the solver
 keeps the zero norm. This diagnostic catches many invalid metrics. It
 cannot certify definiteness from the directions visited by the solver.

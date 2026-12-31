@@ -128,8 +128,9 @@ class SymmetricBMetricOps {
 
     // Only a negative square needs extra products. The absolute sum of
     // the dot-product terms is bounded by ||x|| ||Bx||. Near the kernel
-    // of B, cancellation in Bx itself can dominate that bound. One more
-    // application along Bx estimates the operator scale in that case.
+    // of B, cancellation in Bx itself can dominate that bound. Even
+    // the rounding noise in Bx can point almost along the kernel, so
+    // allow a few power iterations to reveal the scale of B.
     bool negative_square_is_roundoff(Vector const& x, make_real_t<Scalar> const& square)
     {
       using R = make_real_t<Scalar>;
@@ -151,11 +152,19 @@ class SymmetricBMetricOps {
       R const negative = math::sqrt(-square) / *nx;
       if (negative <= threshold * (math::sqrt(*ny) / math::sqrt(*nx))) return true;
 
-      normalize<Scalar>(op_ops_, *scratch_, *ny);
       Vector image = b_ops_.allocate_like(x);
-      b_ops_.matvec(image, *scratch_);
-      auto const scale = length(image);
-      return !scale || negative <= threshold * math::sqrt(*scale);
+      Vector* direction = &*scratch_;
+      Vector* output = &image;
+      auto scale = ny;
+      for (int i = 0; i < 3; ++i)
+      {
+        normalize<Scalar>(op_ops_, *direction, *scale);
+        b_ops_.matvec(*output, *direction);
+        scale = length(*output);
+        if (!scale || *scale == 0 || negative <= threshold * math::sqrt(*scale)) return true;
+        std::swap(direction, output);
+      }
+      return false;
     }
 
     void normalize_start(Vector& start, Precision p)

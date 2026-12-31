@@ -186,6 +186,40 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, DenseRankOneMetricAllowsRoundoff, KrylovCa
   }
 }
 
+TEST(KrylovRange, RoundedRankOneMetricWithNearlyNullImage)
+{
+  using V = DenseHostVector<double>;
+  using Ops = DenseHostVectorOps<double>;
+  // Store the rounded outer product and its null direction verbatim.
+  Ops b(2, {0x1.0000301f8dac1p+1, -0x1.0455c61d55067p+1, -0x1.0455c61d55067p+1, 0x1.08be256474f4dp+1});
+  V const v{{-0x1.0b41c624460a5p-5, -0x1.06ceafa0c0253p-5}};
+  detail::SymmetricBMetricOps<double, V, Ops, Ops, Ops> metric(b, b, b);
+  expect_equal(norm_or_inner_product<double>(metric, v), 0.0);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, MetricImageCanPointBackIntoTheKernel, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  using Ops = DenseHostVectorOps<S>;
+  // B is the rounded outer product of (1+d, -1+d). Choose d^2 between
+  // epsilon/6 and epsilon/4, so the d^2 terms disappear from B. With
+  // separate products Bx rounds to (-epsilon, -epsilon), almost parallel
+  // to x. The first normalized product then misses the scale of B.
+  constexpr int exponent = C::digits() - 1;
+  R const d = C::real(exponent % 2 ? 5 : 7) * C::power_of_two(-exponent / 2 - 4);
+  S const a = C::scalar(1);
+  S const delta = C::scalar(d, C::real(0));
+  R const scale = C::real(3) / C::real(2);
+  V const v{{(a - delta) * scale, (a + delta) * scale}};
+  Ops b(2, {a + delta + delta, -a, -a, a - delta - delta});
+  detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(b, b, b);
+  ASSERT_LT(uni20::math::real(metric.inner_product(v, v)), C::real(0));
+  expect_equal(norm_or_inner_product<S>(metric, v), C::real(0));
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovRange, RoundedMetricSquareCanBeNegative, KrylovCases::Fixed)
 {
   using C = TypeParam;
