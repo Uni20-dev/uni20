@@ -123,8 +123,8 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
   {
     if ((precision.is_exact() || ...) || !output.mapping().is_unique()) return KernelAttempt::unsupported_instance;
     auto direct = [&](auto& c, auto& a, auto& b) {
-      detail::real_product<false>(c, alpha, cpu::detail::product_operand(a), cpu::detail::product_operand(b), beta,
-                                  precision...);
+      detail::real_product<false>(c, alpha, cpu::detail::product_operand<S>(a), cpu::detail::product_operand<S>(b),
+                                  beta, precision...);
     };
     if (detail::gemm_batch::try_whole_products(op, output, lhs, rhs, true, direct)) return KernelAttempt::success;
   }

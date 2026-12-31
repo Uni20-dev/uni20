@@ -173,7 +173,7 @@ TEST(GemvPrecision, UndeclaredMatrixChecksEveryEntryAndMarkedReadsBorrowStorage)
   auto marked = assume_exact(a);
   auto operand = uni20::detail::operand_at_precision(marked, high);
   auto access = acquire_host_read_access_sync(operand);
-  auto values = cpu::detail::product_operand(access.mdspan());
+  auto values = cpu::detail::product_operand<mpreal>(access.mdspan());
   EXPECT_EQ((&values[0, 1]), (&a[0, 1]));
   gemv(y, 1, marked, x, 0, high);
   EXPECT_EQ(y[0], 8);

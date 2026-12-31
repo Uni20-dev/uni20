@@ -49,7 +49,7 @@ KernelAttempt execute(Operation const& operation, Output& output, S const& alpha
     if constexpr (DiagonalMdspecLike<host_read_mdspan_t<Lhs>> || DiagonalMdspecLike<host_read_mdspan_t<Rhs>>)
       return span;
     else
-      return cpu::detail::product_operand(span);
+      return cpu::detail::product_operand<S>(span);
   };
   auto left = operand(lhs_access.mdspan());
   auto right = operand(rhs_access.mdspan());

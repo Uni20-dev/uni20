@@ -66,8 +66,8 @@ KernelAttempt try_kernel(CpuReferenceBackend, gemv_op const&, OutputMdspan& outp
   auto matrix_access = acquire_host_read_access_sync(matrix);
   auto input_access = acquire_host_read_access_sync(input);
   auto output_span = output_access.mdspan();
-  auto matrix_span = cpu::detail::product_operand(matrix_access.mdspan());
-  auto input_span = cpu::detail::product_operand(input_access.mdspan());
+  auto matrix_span = cpu::detail::product_operand<Scalar>(matrix_access.mdspan());
+  auto input_span = cpu::detail::product_operand<Scalar>(input_access.mdspan());
   uni20::linalg::cpu::gemv(output_span, alpha, matrix_span, input_span, beta,
                            cpu::detail::ProductArithmetic<Scalar>{precision...});
   return KernelAttempt::success;

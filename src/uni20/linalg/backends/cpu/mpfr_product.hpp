@@ -111,8 +111,8 @@ template <class Op, MutableMdspecLike C, RankedMdspecLike<2> A, MdspecLike B>
           std::same_as<typename B::value_type, mpreal>
 consteval auto kernel_accepts_types(CpuTilingBackend, Op const&, C&, mpreal const&, A&, B&, mpreal const&, Precision)
 {
-  using L = decltype(cpu::detail::product_operand(std::declval<host_read_mdspan_t<A>>()));
-  using R = decltype(cpu::detail::product_operand(std::declval<host_read_mdspan_t<B>>()));
+  using L = decltype(cpu::detail::product_operand<mpreal>(std::declval<host_read_mdspan_t<A>>()));
+  using R = decltype(cpu::detail::product_operand<mpreal>(std::declval<host_read_mdspan_t<B>>()));
   if constexpr (DefaultAccessorMdspanLike<host_write_mdspan_t<C>> && DefaultAccessorMdspanLike<L> &&
                 DefaultAccessorMdspanLike<R>)
     return kernel_types_maybe;
@@ -130,8 +130,8 @@ KernelAttempt try_kernel(CpuTilingBackend, Op const&, C& c, mpreal const& alpha,
   if (!ca.mdspan().mapping().is_unique()) return KernelAttempt::unsupported_instance;
   auto aa = acquire_host_read_access_sync(a);
   auto ba = acquire_host_read_access_sync(b);
-  detail::real_product(ca.mdspan(), alpha, cpu::detail::product_operand(aa.mdspan()),
-                       cpu::detail::product_operand(ba.mdspan()), beta, p);
+  detail::real_product(ca.mdspan(), alpha, cpu::detail::product_operand<mpreal>(aa.mdspan()),
+                       cpu::detail::product_operand<mpreal>(ba.mdspan()), beta, p);
   return KernelAttempt::success;
 }
 } // namespace uni20::linalg
