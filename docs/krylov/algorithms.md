@@ -361,6 +361,14 @@ auto result = uni20::krylov::taylor_exponential_action<uni20::mpreal>(
 This path uses matrix-vector products and vector algebra. It needs no
 projected eigensolver or matrix exponential.
 
+The Hermitian and Arnoldi actions check the projected coefficients, the
+norm of the reconstructed action and the selected error estimate in both
+fixed and adaptive modes. A nonfinite value raises `std::runtime_error` by
+default. With `throw_on_nonconvergence = false`, the result and retained
+diagnostics have `converged = false` and an infinite `error_estimate`.
+Even at exact breakdown a zero defect says nothing about overflow in
+the exponential. A zero input returns zero directly without a projection.
+
 For adaptive Hermitian actions, automatic unitary acceptance requires an
 exactly zero real part of the time coefficient. Other times require the
 caller to verify nonexpansiveness and set `assume_nonexpansive`. A small
@@ -551,7 +559,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `estimate_safety_factor` | `1` | Hermitian adaptive exponential action | Multiplier applied to the direct defect-integral estimate before comparing with `relative_tolerance * ||v||`. |
 | `breakdown_tolerance` | `0` | Hermitian and nonsymmetric exponential actions | Absolute Hermitian threshold or the threshold passed to `arnoldi_factorize`. Zero selects `10 * epsilon`. |
 | `assume_nonexpansive` | `false` | Hermitian adaptive exponential action | Allows adaptive acceptance when the caller has verified nonexpansiveness but the time coefficient is not automatically recognized as unitary. |
-| `throw_on_nonconvergence` | `true` | Hermitian adaptive exponential action | Throw if the adaptive cap is reached before satisfying `relative_tolerance`. |
+| `throw_on_nonconvergence` | `true` | Hermitian and nonsymmetric exponential actions | Throw for a nonfinite action or estimate, or an unmet adaptive Hermitian tolerance. |
 | `diagnostics` | `None` | Hermitian and nonsymmetric exponential actions | Optional projected-dimension, residual, and matvec diagnostics. |
 
 ### TaylorExponentialParams<Scalar>

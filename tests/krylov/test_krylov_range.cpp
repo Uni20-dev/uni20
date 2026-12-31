@@ -265,6 +265,78 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsUnrepresentableNorm, KrylovCases::P
   reject(dot, quiet_nan<C>());
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovRange, ProjectedNonfiniteResultsRespectThrowOption, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  auto check = [&](auto& op, DenseHostVector<S> const& initial, R time, bool finite_action, int dimension = 1) {
+    for (bool hermitian : {true, false})
+    {
+      KrylovExponentialParams<R> options{.krylov_dimension = dimension, .diagnostics = KrylovDiagnosticsLevel::Summary};
+      auto action = [&] {
+        return hermitian ? hermitian_krylov_exponential_action<S>(op, initial, time, options)
+                         : nonsymmetric_krylov_exponential_action<S>(op, initial, time, options);
+      };
+      EXPECT_THROW(action(), std::runtime_error);
+      options.throw_on_nonconvergence = false;
+      auto result = action();
+      EXPECT_FALSE(result.converged);
+      if (dimension == 1)
+      {
+        EXPECT_EQ(result.happy_breakdown, !finite_action);
+      }
+      EXPECT_TRUE(uni20::math::isinf(result.error_estimate));
+      ASSERT_TRUE(result.diagnostics);
+      EXPECT_FALSE(result.diagnostics->converged);
+      EXPECT_TRUE(uni20::math::isinf(result.diagnostics->error_estimate));
+      EXPECT_EQ(uni20::isfinite(result.action.values[0]), finite_action);
+    }
+  };
+
+  // exp(a) overflows even though the one-dimensional projection has zero residual.
+  R const a = uni20::math::log(uni20::numeric_limits<R>::max()) + R{10};
+  for (R scale : {R{1} / R{1000000}, R{1}, R{1000000}})
+  {
+    DenseHostVectorOps<S> op(1, {S(scale)});
+    DotOnly<S> dot(1, {S(scale)});
+    check(op, {{S{1}}}, a / scale, false);
+    check(dot, {{S{1}}}, a / scale, false);
+  }
+
+  // T = [0]. The action fits, but both the phi_1(0) and endpoint estimates
+  // contain the product of the initial norm and the residual norm.
+  R const big = large_scale<C>();
+  DenseHostVectorOps<S> op(2, {0, S(big), S(big), 0});
+  DotOnly<S> dot(2, {0, S(big), S(big), 0});
+  check(op, {{S(big), S{0}}}, R{1}, true);
+  check(dot, {{S(big), S{0}}}, R{1}, true);
+
+  // For v = (x,x), the coefficients are sqrt(2) x times cosh(1) and
+  // sinh(1). Both fit, but their first component sums to e x > max.
+  S const x = S((uni20::numeric_limits<R>::max() / R{8}) * R{3});
+  DenseHostVectorOps<S> diagonal(2, {1, 0, 0, -1});
+  DotOnly<S> diagonal_dot(2, {1, 0, 0, -1});
+  check(diagonal, {{x, x}}, R{1}, false, 2);
+  check(diagonal_dot, {{x, x}}, R{1}, false, 2);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, ProjectedZeroActionsStayFinite, KrylovCases::Projected)
+{
+  using S = typename TypeParam::scalar_type;
+  using R = typename TypeParam::real_type;
+  DenseHostVectorOps<S> op(1, {S{1}});
+  DenseHostVector<S> zero{{S{0}}};
+  for (auto const& result : {hermitian_krylov_exponential_action<S>(op, zero, R{1}),
+                             nonsymmetric_krylov_exponential_action<S>(op, zero, R{1})})
+  {
+    EXPECT_TRUE(result.converged);
+    EXPECT_EQ(result.matvec_count, 0);
+    expect_equal(result.error_estimate, R{0});
+    expect_equal(result.action.values[0], S{0});
+  }
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovRange, TaylorNonfiniteIteratesRespectThrowOption, KrylovCases::All)
 {
   using C = TypeParam;

@@ -214,6 +214,10 @@ both ends of the spectrum against the sine modes, with direct and
 shift-invert operators across the exponent range.
 The fixed-precision cases also check both shift signs, implicit QR
 similarity and the unit floor in the departure from normality.
+The projected action tests distinguish overflow in the exponential at exact
+breakdown, overflow in the error estimate with a finite action and overflow
+during reconstruction with finite coefficients. Both norm interfaces cover
+the throwing and status-returning modes.
 Across all twelve scalar cases, `TaylorNonfiniteIteratesRespectThrowOption`
 checks both norm interfaces with an invalid initial vector, a NaN
 matrix-vector product and an overflowing action. For the wider exponent
