@@ -35,19 +35,19 @@ TEST(BlockTensorPrecisionCoverage, ConfiguredCases)
                                 UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR disabled");
 }
 
-TEST(BlockTensorPrecision, FixedPromotionUsesResultType)
+TEST(BlockTensorPrecision, FixedPromotionRequiresMarkedSource)
 {
   Spaces g;
   Matrix<float> a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
   Matrix<double> b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
   a.block(g.k00)[0, 0] = 2;
   b.block(g.k00)[0, 0] = 3. + 0x1p-40;
-  auto out = contract<1, 0>(a, b);
+  auto out = contract<1, 0>(assume_exact(a), b);
   static_assert(std::same_as<typename decltype(out)::value_type, double>);
   EXPECT_EQ((out.block(g.k00)[0, 0]), 6. + 0x1p-39);
-  contract_adjacent<1>(out, a, b);
+  contract_adjacent<1>(out, assume_exact(a), b);
   EXPECT_EQ((out.block(g.k00)[0, 0]), 6. + 0x1p-39);
-  EXPECT_THROW((contract<1, 0>(out, a, b, Precision::bits(128))), std::invalid_argument);
+  EXPECT_THROW((contract<1, 0>(out, assume_exact(a), b, Precision::bits(128))), std::invalid_argument);
   EXPECT_EQ((out.block(g.k00)[0, 0]), 6. + 0x1p-39);
   EXPECT_THROW((Matrix<double>(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, Precision::bits(128))),
                std::invalid_argument);

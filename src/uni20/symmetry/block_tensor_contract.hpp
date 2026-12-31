@@ -180,22 +180,13 @@ struct PairwiseContractionOutputTraits
     using block_type = typename storage_type::mutable_block_type;
 };
 
-// Block contraction promotes the two element types to a common type.
-// Make that specific choice explicit at the dense boundary.
-template <class S, class Block> decltype(auto) promoted_block(Block const& block)
-{
-  if constexpr (use_integer_or_mp_literal_or_assume_exact_or_destination_type<tensor_element_t<Block>, S>)
-    return (block);
-  else
-    return assume_exact(block);
-}
-
 template <class OutputBlock, class Left, class Right, std::size_t Count>
 concept SupportedBlockContraction =
-    (!DiagonalBlockTensorView<Left> && !DiagonalBlockTensorView<Right>) ||
+    use_assume_exact_or_at_precision<tensor_element_t<OutputBlock>, pairwise_const_block_t<Left>> &&
+    use_assume_exact_or_at_precision<tensor_element_t<OutputBlock>, pairwise_const_block_t<Right>> &&
     requires(OutputBlock& out, pairwise_const_block_t<Left> const& left, pairwise_const_block_t<Right> const& right,
-             pairwise_contraction_value_t<Left, Right> scale) {
-      linalg::contract(out, scale, promoted_block<decltype(scale)>(left), promoted_block<decltype(scale)>(right),
+             tensor_element_t<OutputBlock> scale) {
+      linalg::contract(out, scale, left, right,
                        std::array<std::pair<std::size_t, std::size_t>,
                                   PairwiseContractionTraits<Left, Right, Count>::contracted_dense_count>{},
                        scale);
@@ -417,8 +408,10 @@ template <class OutputTensor, class LeftTensor, class RightTensor, std::size_t C
 concept CompatibleFixedPairwiseContractionOutput =
     PairwiseContractionSources<LeftTensor, RightTensor> && PlanarBlockTensor<OutputTensor, LeftTensor> &&
     MutableBlockTensorView<OutputTensor> &&
-    std::same_as<typename std::remove_cvref_t<OutputTensor>::value_type,
-                 pairwise_contraction_value_t<LeftTensor, RightTensor>> &&
+    (std::same_as<block_tensor_value_t<OutputTensor>, pairwise_contraction_value_t<LeftTensor, RightTensor>> ||
+     (MutableImmediateBlockTensorView<OutputTensor> && ImmediateBlockTensorView<LeftTensor> &&
+      ImmediateBlockTensorView<RightTensor> && FixedFloating<block_tensor_value_t<OutputTensor>> &&
+      FixedFloating<block_tensor_value_t<LeftTensor>> && FixedFloating<block_tensor_value_t<RightTensor>>)) &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::key_type,
                  typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::result_key_type> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::codomain_type,
@@ -537,8 +530,7 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
       auto const left_block = std::as_const(left).block_by_ordinal(binding.left_ordinal);
       auto const right_block = std::as_const(right).block_by_ordinal(binding.right_ordinal);
       value_type const beta = index == first ? value_type{0} : value_type{1};
-      linalg::contract(output_block, value_type{1}, promoted_block<value_type>(left_block),
-                       promoted_block<value_type>(right_block), axes, beta, p);
+      linalg::contract(output_block, value_type{1}, left_block, right_block, axes, beta, p);
     }
   };
 
@@ -748,8 +740,7 @@ void contract_adjacent(OutputTensor& output, LeftTensor const& left, RightTensor
 {
   using traits = detail::PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>;
   detail::validate_pairwise_contraction<traits>(left, right);
-  auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
-      requested, left, right);
+  auto const p = detail::block_operation_precision<block_tensor_value_t<OutputTensor>>(requested, left, right);
   auto bindings = detail::make_pairwise_contraction_worklist<traits>(left, right);
   auto const result_keys = detail::group_pairwise_contraction_worklist(bindings);
   detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);
@@ -929,6 +920,17 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
     }
   }
 }
+
+// Keep the remedies on the declaration line printed by C++23 compilers.
+template <class OutputStorage = detail::DefaultPairwiseContractionStorage, ImmediateBlockTensorView L,
+          ImmediateBlockTensorView R>
+  requires detail::PairwiseContractionSources<L, R> &&
+               (block_tensor_domain_t<L>::size() == block_tensor_codomain_t<R>::size()) &&
+               (!detail::use_assume_exact_or_at_precision<detail::pairwise_contraction_value_t<L, R>,
+                                                          block_tensor_const_block_t<L>> ||
+                !detail::use_assume_exact_or_at_precision<detail::pairwise_contraction_value_t<L, R>,
+                                                          block_tensor_const_block_t<R>>)
+void contract(L const&, R const&, std::optional<Precision> = {}) = delete; // Use assume_exact(x) or at_precision<S>(x).
 
 /// \brief Compose two maps, applying the right operand first.
 /// \details Every input of the left map must match the corresponding output

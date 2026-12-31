@@ -43,12 +43,134 @@ namespace detail
 {
 
 template <class Lhs, class Rhs>
-concept CompatibleBlockTensorValues =
+concept SameBlockBoundaries =
     PlanarBlockTensor<Lhs, Rhs> &&
-    std::same_as<typename block_tensor_type_t<Lhs>::value_type, typename block_tensor_type_t<Rhs>::value_type> &&
     std::same_as<typename block_tensor_type_t<Lhs>::key_type, typename block_tensor_type_t<Rhs>::key_type> &&
     std::same_as<typename block_tensor_type_t<Lhs>::domain_type, typename block_tensor_type_t<Rhs>::domain_type> &&
     std::same_as<typename block_tensor_type_t<Lhs>::codomain_type, typename block_tensor_type_t<Rhs>::codomain_type>;
+
+template <class S, class Input>
+concept LinearInputFor =
+    std::same_as<S, block_tensor_value_t<Input>> ||
+    (ImmediateBlockTensorView<Input> && FixedFloating<S> && FixedFloating<block_tensor_value_t<Input>> &&
+     PrecisionConversion<S, block_tensor_const_block_t<Input>>);
+
+template <class Output, class Input>
+concept CompatibleBlockTensorValues =
+    SameBlockBoundaries<Output, Input> && LinearInputFor<block_tensor_value_t<Output>, Input> &&
+    (ImmediateBlockTensorView<Output> || std::same_as<block_tensor_value_t<Output>, block_tensor_value_t<Input>>);
+
+template <class Lhs, class Rhs>
+using linear_result_t = std::remove_cvref_t<decltype(std::declval<block_tensor_value_t<Lhs>>() +
+                                                     std::declval<block_tensor_value_t<Rhs>>())>;
+
+template <class Lhs, class Rhs>
+concept CompatibleLinearInputs = SameBlockBoundaries<Lhs, Rhs> && LinearInputFor<linear_result_t<Lhs, Rhs>, Lhs> &&
+                                 LinearInputFor<linear_result_t<Lhs, Rhs>, Rhs>;
+
+// Resolve the precision before visiting any output key. Unlabelled operations
+// retain the element-wise rules, but a marker needs a finite working precision.
+template <class... Inputs> void require_linear_precision(std::optional<Precision> p, Inputs const&... inputs)
+{
+  if constexpr ((AssumedExactTensor<block_tensor_const_block_t<Inputs>> || ...))
+    if (!p || p->is_exact())
+      throw std::invalid_argument("assume_exact: use at_precision(x, p) to supply a finite working precision");
+  if (p) (require_block_precision(inputs, *p), ...);
+}
+
+template <class Output, class... Inputs>
+auto linear_output_precision(Output const& output, Inputs const&... inputs) -> std::optional<Precision>
+{
+  using S = block_tensor_value_t<Output>;
+  if constexpr (ImmediateBlockTensorView<Output> && has_runtime_precision_v<S>)
+  {
+    auto p = common_precision_label(output);
+    require_linear_precision(p, inputs...);
+    return p;
+  }
+  else if constexpr (FixedFloating<S>)
+    return native_precision<S>();
+  else
+    return {};
+}
+
+template <class Lhs, class Rhs> auto linear_result_precision(Lhs const& lhs, Rhs const& rhs) -> std::optional<Precision>
+{
+  using S = linear_result_t<Lhs, Rhs>;
+  if constexpr (has_runtime_precision_v<S>)
+  {
+    auto p = common_precision_label(lhs, rhs);
+    if constexpr (ImmediateBlockTensorView<Lhs>) require_linear_precision(p, lhs, rhs);
+    return p;
+  }
+  else if constexpr (FixedFloating<S>)
+    return native_precision<S>();
+  else
+    return {};
+}
+
+template <class S, bool Marked> struct round_linear_value
+{
+    using precision_transform_tag = void;
+    std::optional<Precision> p;
+
+    UNI20_HOST_DEVICE S operator()(S const& value) const
+    {
+      // Keep rational operands exact through arithmetic with a finite value.
+      // Rounding a fraction before the addition can change the final bit.
+      if (!p || (!Marked && value.is_exact())) return value;
+      return convert_tensor_element<S, S, Marked>{*p}(value);
+    }
+};
+
+// Keep each block's mapping and read logical entries at the operation precision.
+// In particular a diagonal is still a diagonal and no block is materialized.
+template <class S, BlockTensorView Input>
+auto linear_block(Input const& input, std::size_t ordinal, std::optional<Precision> p)
+{
+  auto block = input.block_by_ordinal(ordinal);
+  using From = block_tensor_value_t<Input>;
+  if constexpr (!ImmediateBlockTensorView<Input> || (std::same_as<From, S> && !has_runtime_precision_v<S>))
+    return block;
+  else
+  {
+    constexpr bool marked = AssumedExactTensor<decltype(block)>;
+    auto convert = [&] {
+      if constexpr (has_runtime_precision_v<S>)
+        return round_linear_value<S, marked>{p};
+      else
+        return convert_tensor_element<S, From, marked>{native_precision<S>()};
+    }();
+    auto span = transform_view(convert, conversion_input(block));
+    using Selector = std::remove_cvref_t<decltype(block.backend_selector())>;
+    return MdspecTensorView<decltype(span), decltype(span), tensor_storage_policy_t<decltype(block)>, Selector>{
+        span, span, {}, block.backend_selector()};
+  }
+}
+
+template <class Output, class V> auto linear_factor(Output const& output, V const& value)
+{
+  using S = block_tensor_value_t<Output>;
+  if constexpr (ImmediateBlockTensorView<Output> && has_runtime_precision_v<S>)
+  {
+    using R = scale_factor_t<S, V>;
+    if constexpr (AssumedExactScalar<V> || FixedFloating<V>)
+    {
+      auto p = precision_of(output);
+      if (p.is_exact()) throw std::invalid_argument("a stored coefficient needs a finite working precision");
+      return scalar_at_precision<R>(value, p);
+    }
+    else if constexpr (has_runtime_precision_v<V>)
+    {
+      if (auto p = common_precision_label(output); p && !value.is_exact()) return scalar_at_precision<R>(value, *p);
+      return value;
+    }
+    else
+      return value;
+  }
+  else
+    return scale_factor<S>(value);
+}
 
 template <class Output, class... Inputs>
 concept CompatibleLinearOutputRepresentation =
@@ -439,7 +561,7 @@ template <MutableBlockTensorView Tensor, class Scalar>
   requires PlanarBlockTensor<Tensor> && detail::ScaleFactorFor<Scalar, block_tensor_value_t<Tensor>>
 void scale(Tensor& tensor, Scalar input)
 {
-  auto factor = detail::scale_factor<block_tensor_value_t<Tensor>>(input);
+  auto factor = detail::linear_factor(tensor, input);
 #if UNI20_BACKEND_CUDA
   if constexpr (detail::CudaPartitionedBlockTensor<Tensor> &&
                 linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Tensor>, decltype(factor)>)
@@ -486,7 +608,8 @@ void assign_scale(Output& output, Scalar coefficient, Input const& input)
 {
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
-  auto factor = detail::scale_factor<block_tensor_value_t<Output>>(coefficient);
+  auto const p = detail::linear_output_precision(output, input);
+  auto factor = detail::linear_factor(output, coefficient);
   if (detail::same_block_tensor_object(output, input))
   {
     scale(output, std::move(factor));
@@ -516,7 +639,8 @@ void assign_scale(Output& output, Scalar coefficient, Input const& input)
                                          auto const& key = output.stored_keys()[ordinal];
                                          if (auto input_ordinal = detail::find_stored_key_ordinal(input, key))
                                          {
-                                           auto input_block = input.block_by_ordinal(*input_ordinal);
+                                           auto input_block = detail::linear_block<block_tensor_value_t<Output>>(
+                                               input, *input_ordinal, p);
                                            detail::assign_scale_block(output_block, factor, input_block);
                                          }
                                          else
@@ -579,6 +703,7 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
   detail::require_compatible_block_tensor_values(output, rhs);
   detail::require_stored_key_superset(output, lhs);
   detail::require_stored_key_superset(output, rhs);
+  auto const p = detail::linear_output_precision(output, lhs, rhs);
 
   if (detail::same_block_tensor_object(output, lhs))
   {
@@ -609,13 +734,16 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
                                          auto rhs_ordinal = detail::find_stored_key_ordinal(rhs, key);
                                          if (lhs_ordinal && rhs_ordinal)
                                          {
-                                           auto lhs_block = lhs.block_by_ordinal(*lhs_ordinal);
-                                           auto rhs_block = rhs.block_by_ordinal(*rhs_ordinal);
+                                           auto lhs_block =
+                                               detail::linear_block<block_tensor_value_t<Output>>(lhs, *lhs_ordinal, p);
+                                           auto rhs_block =
+                                               detail::linear_block<block_tensor_value_t<Output>>(rhs, *rhs_ordinal, p);
                                            detail::add_block(output_block, lhs_block, rhs_block);
                                          }
                                          else if (lhs_ordinal)
                                          {
-                                           auto lhs_block = lhs.block_by_ordinal(*lhs_ordinal);
+                                           auto lhs_block =
+                                               detail::linear_block<block_tensor_value_t<Output>>(lhs, *lhs_ordinal, p);
                                            if constexpr (DiagonalBlockTensorView<Lhs>)
                                              detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1},
                                                                         lhs_block);
@@ -624,7 +752,8 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
                                          }
                                          else if (rhs_ordinal)
                                          {
-                                           auto rhs_block = rhs.block_by_ordinal(*rhs_ordinal);
+                                           auto rhs_block =
+                                               detail::linear_block<block_tensor_value_t<Output>>(rhs, *rhs_ordinal, p);
                                            if constexpr (DiagonalBlockTensorView<Rhs>)
                                              detail::assign_scale_block(output_block, block_tensor_value_t<Output>{1},
                                                                         rhs_block);
@@ -687,6 +816,7 @@ void add_inplace(Output& output, Input const& input)
 {
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
+  auto const p = detail::linear_output_precision(output, input);
   if (detail::same_block_tensor_object(output, input))
   {
     using value_type = block_tensor_value_t<Output>;
@@ -713,7 +843,8 @@ void add_inplace(Output& output, Input const& input)
                                          auto const& key = input.stored_keys()[input_ordinal];
                                          auto const output_ordinal = *detail::find_stored_key_ordinal(output, key);
                                          auto output_block = output.block_by_ordinal(output_ordinal);
-                                         auto input_block = input.block_by_ordinal(input_ordinal);
+                                         auto input_block = detail::linear_block<block_tensor_value_t<Output>>(
+                                             input, input_ordinal, p);
                                          detail::add_inplace_block(output_block, input_block);
                                        });
   }
@@ -745,7 +876,8 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
 {
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
-  auto factor = detail::scale_factor<block_tensor_value_t<Output>>(coefficient);
+  auto const p = detail::linear_output_precision(output, input);
+  auto factor = detail::linear_factor(output, coefficient);
   if (detail::same_block_tensor_object(output, input))
   {
     using value_type = block_tensor_value_t<Output>;
@@ -776,7 +908,8 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
                                          auto const& key = input.stored_keys()[input_ordinal];
                                          auto const output_ordinal = *detail::find_stored_key_ordinal(output, key);
                                          auto output_block = output.block_by_ordinal(output_ordinal);
-                                         auto input_block = input.block_by_ordinal(input_ordinal);
+                                         auto input_block = detail::linear_block<block_tensor_value_t<Output>>(
+                                             input, input_ordinal, p);
                                          detail::axpy_block(output_block, factor, input_block);
                                        });
   }
@@ -804,7 +937,7 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
 ///         the inputs have different finite precisions.
 /// \tparam OutputStorage Sparse output policy, or `void` to preserve the left policy.
 template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
-  requires detail::CompatibleBlockTensorValues<Lhs, Rhs> &&
+  requires detail::CompatibleLinearInputs<Lhs, Rhs> &&
            SparseBlockStorage<detail::selected_linear_storage_t<OutputStorage, Lhs>> &&
            detail::CompatibleLinearOutputStorage<detail::selected_linear_storage_t<OutputStorage, Lhs>, Lhs, Rhs>
 [[nodiscard]] auto add(Lhs const& lhs, Rhs const& rhs)
@@ -812,7 +945,7 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   detail::require_compatible_block_tensor_values(lhs, rhs);
   using storage_type = detail::selected_linear_storage_t<OutputStorage, Lhs>;
   using lhs_type = block_tensor_type_t<Lhs>;
-  using result_type = BlockTensor<typename lhs_type::value_type, typename lhs_type::codomain_type,
+  using result_type = BlockTensor<detail::linear_result_t<Lhs, Rhs>, typename lhs_type::codomain_type,
                                   typename lhs_type::domain_type, storage_type, block_tensor_category_t<Lhs>>;
   auto allocate = [&](auto&... context) {
     return detail::block_tensor_access::allocate_from_canonical_keys<result_type>(
@@ -821,7 +954,7 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
   auto result = [&] {
     if constexpr (has_runtime_precision_v<typename result_type::value_type>)
     {
-      auto const p = detail::common_precision_label(lhs, rhs);
+      auto const p = detail::linear_result_precision(lhs, rhs);
       return p ? allocate(*p) : allocate();
     }
     else if constexpr (requires { lhs.allocation_context(); })
@@ -840,13 +973,13 @@ template <class OutputStorage = void, BlockTensorView Lhs, BlockTensorView Rhs>
 ///          explicitly blocking operation.
 /// \throws std::invalid_argument If the symmetry or boundary values differ.
 template <BlockTensorView Lhs, BlockTensorView Rhs>
-  requires detail::CompatibleBlockTensorValues<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
+  requires detail::CompatibleLinearInputs<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
                ((!AsyncBlockTensorView<Lhs> && !AsyncBlockTensorView<Rhs>) ||
                 (AsyncBlockTensorView<Lhs> && AsyncBlockTensorView<Rhs>))
-[[nodiscard]] auto inner_product_host(Lhs const& lhs, Rhs const& rhs) -> block_tensor_value_t<Lhs>
+[[nodiscard]] auto inner_product_host(Lhs const& lhs, Rhs const& rhs) -> detail::linear_result_t<Lhs, Rhs>
 {
   detail::require_compatible_block_tensor_values(lhs, rhs);
-  using value_type = block_tensor_value_t<Lhs>;
+  using value_type = detail::linear_result_t<Lhs, Rhs>;
 #if UNI20_BACKEND_CUBLAS
   if constexpr (detail::CudaPartitionedBlockTensor<Lhs> && detail::CudaPartitionedBlockTensor<Rhs> &&
                 cublas::CublasLevelOneScalar<value_type>)
@@ -863,6 +996,7 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
     }
   }
 #endif
+  auto const p = detail::linear_result_precision(lhs, rhs);
   auto const bindings = detail::stored_key_intersection_bindings(lhs, rhs);
   std::vector<value_type> partials(bindings.size());
   if constexpr (!AsyncBlockTensorView<Lhs>)
@@ -870,8 +1004,8 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
     detail::execute_linear_block_batch(detail::reduction_execution_policy_t<Lhs, Rhs>{}, bindings.size(),
                                        [&](std::size_t index) {
                                          auto const& binding = bindings[index];
-                                         auto lhs_block = lhs.block_by_ordinal(binding.lhs_ordinal);
-                                         auto rhs_block = rhs.block_by_ordinal(binding.rhs_ordinal);
+                                         auto lhs_block = detail::linear_block<value_type>(lhs, binding.lhs_ordinal, p);
+                                         auto rhs_block = detail::linear_block<value_type>(rhs, binding.rhs_ordinal, p);
                                          partials[index] = detail::inner_product_block_host(lhs_block, rhs_block);
                                        });
   }
@@ -901,18 +1035,20 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
     compensation = (updated - result) - corrected;
     result = updated;
   }
+  if constexpr (has_runtime_precision_v<value_type>)
+    if (p) return scalar_at_precision<value_type>(result, *p);
   return result;
 }
 
 /// \brief Return the BlockTensor inner product in a host rank-zero Tensor.
 /// \throws std::invalid_argument If the symmetry or boundary values differ.
 template <BlockTensorView Lhs, BlockTensorView Rhs>
-  requires detail::CompatibleBlockTensorValues<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
+  requires detail::CompatibleLinearInputs<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
            ((!AsyncBlockTensorView<Lhs> && !AsyncBlockTensorView<Rhs>) ||
             (AsyncBlockTensorView<Lhs> && AsyncBlockTensorView<Rhs>))
 [[nodiscard]] auto inner_product(Lhs const& lhs, Rhs const& rhs)
 {
-  using value_type = block_tensor_value_t<Lhs>;
+  using value_type = detail::linear_result_t<Lhs, Rhs>;
   ScalarTensor<value_type> result(uninitialized);
   detail::give_reduction_result_precision(result, lhs, rhs);
   result[] = inner_product_host(lhs, rhs);
@@ -985,11 +1121,20 @@ template <PlanarBlockTensor Tensor>
   requires RealOrComplex<block_tensor_value_t<Tensor>>
 [[nodiscard]] auto norm(Tensor const& tensor)
 {
-  using real_type = make_real_t<block_tensor_value_t<Tensor>>;
-  ScalarTensor<real_type> result(uninitialized);
-  detail::give_reduction_result_precision(result, tensor);
-  result[] = norm_host(tensor);
-  return result;
+  if constexpr (requires { tensor.stored_source(); })
+    return norm(tensor.stored_source());
+  else
+  {
+    using real_type = make_real_t<block_tensor_value_t<Tensor>>;
+    ScalarTensor<real_type> result(uninitialized);
+    auto value = norm_host(tensor);
+    if constexpr (detail::AssumedExactTensor<block_tensor_const_block_t<Tensor>> && has_runtime_precision_v<real_type>)
+      detail::declare_output_precision(result, precision_of(value), OutputValues::Overwritten);
+    else
+      detail::give_reduction_result_precision(result, tensor);
+    result[] = std::move(value);
+    return result;
+  }
 }
 
 } // namespace uni20
