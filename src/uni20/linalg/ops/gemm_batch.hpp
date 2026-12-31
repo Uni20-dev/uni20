@@ -65,6 +65,24 @@ template <> inline constexpr bool blas_backend<detail::blas_backend::UniformBlas
 #endif
 
 template <class M> using slice_t = decltype(slice(std::declval<M const&>(), std::size_t{}));
+
+#if UNI20_HAS_MPLAPACK_FLOAT80 || UNI20_HAS_MPREAL
+// Only immediate host slices with known accessors can run in parallel.
+// A task owns an entire product and never waits for inner tiles.
+template <class C, class A, class B, class Multiply>
+bool try_whole_products(gemm_batch_op const& op, C& output, A& lhs, B& rhs, bool runtime, Multiply multiply)
+{
+  double const work = static_cast<double>(output.extent(0)) * output.extent(1) * lhs.extent(1);
+  if (op.count <= 1 || op.count * work < blas::detail::extended_gemm_threshold) return false;
+  auto product = [&](std::size_t i) {
+    auto c = slice(output, i * op.output_stride);
+    auto a = slice(lhs, i * op.lhs_stride);
+    auto b = slice(rhs, i * op.rhs_stride);
+    multiply(c, a, b);
+  };
+  return blas::detail::try_extended_batch(op.count, work, runtime, std::cref(product));
+}
+#endif
 } // namespace detail::gemm_batch
 
 template <class Backend, MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLike<2> A, RankedMdspecLike<2> B,
@@ -97,10 +115,21 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
   CHECK_EQUAL(output.extent(1), rhs.extent(1));
   if (output.empty()) return KernelAttempt::success;
   bool const empty_inputs = lhs.extent(1) == 0;
+#if UNI20_HAS_MPREAL
+  if constexpr (std::same_as<Backend, CpuTilingBackend> && std::same_as<S, mpreal> && sizeof...(P) == 1 &&
+                RankedStridedMdspanLike<C, 2> && RankedStridedMdspanLike<A, 2> && RankedStridedMdspanLike<B, 2> &&
+                detail::backend_type_acceptance<CpuTilingBackend, gemm_op, C&, S, A&, B&, S, P...>() !=
+                    KernelTypeAcceptance::no)
+  {
+    if ((precision.is_exact() || ...) || !output.is_unique()) return KernelAttempt::unsupported_instance;
+    auto direct = [&](auto& c, auto& a, auto& b) {
+      detail::real_product<false>(c, alpha, cpu::detail::product_operand(a), cpu::detail::product_operand(b), beta,
+                                  precision...);
+    };
+    if (detail::gemm_batch::try_whole_products(op, output, lhs, rhs, true, direct)) return KernelAttempt::success;
+  }
+#endif
 #if UNI20_HAS_MPLAPACK_FLOAT80 || UNI20_HAS_MPLAPACK_MPREAL
-  // The portable selector also carries the binary80 and MPFR adapters.
-  // Parallelize only immediate, direct host slices. Deferred guards and
-  // arbitrary accessor state must retain the ordered dispatch below.
   if constexpr (detail::gemm_batch::blas_backend<Backend> && !BlasScalar<S> && RankedStridedMdspanLike<C, 2> &&
                 RankedStridedMdspanLike<A, 2> && RankedStridedMdspanLike<B, 2> &&
                 is_default_accessor_v<typename C::accessor_type> &&
@@ -110,18 +139,9 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
                     KernelTypeAcceptance::no)
   {
     if ((precision.is_exact() || ...)) return KernelAttempt::unsupported_instance;
-    double const work = static_cast<double>(output.extent(0)) * output.extent(1) * lhs.extent(1);
-    if (op.count > 1 && op.count * work >= blas::detail::extended_gemm_threshold)
-    {
-      auto product = [&](std::size_t i) {
-        auto c = detail::gemm_batch::slice(output, i * op.output_stride);
-        auto a = detail::gemm_batch::slice(lhs, i * op.lhs_stride);
-        auto b = detail::gemm_batch::slice(rhs, i * op.rhs_stride);
-        packed_detail::gemm(c, alpha, a, b, beta, nullptr, precision...);
-      };
-      if (blas::detail::try_extended_batch(op.count, work, sizeof...(P) != 0, std::cref(product)))
-        return KernelAttempt::success;
-    }
+    auto packed = [&](auto& c, auto& a, auto& b) { packed_detail::gemm(c, alpha, a, b, beta, nullptr, precision...); };
+    if (detail::gemm_batch::try_whole_products(op, output, lhs, rhs, sizeof...(P) != 0, packed))
+      return KernelAttempt::success;
   }
 #endif
   for (std::size_t i = 0; i < op.count; ++i)

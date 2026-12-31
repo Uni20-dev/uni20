@@ -195,24 +195,31 @@ template <class Case> void check_product()
       ASSERT_TRUE(scaled[i * shape.ldc + j] == Case::scalar(-2) * value(i + j));
 }
 
-template <class Case> void check_batch(RecordingScheduler& scheduler)
+template <class Case, class Selector>
+void check_batch(RecordingScheduler& scheduler, Selector selector, index_type n = 16)
 {
   using S = typename Case::scalar_type;
-  // Each entry is below the threshold. Eight shared-input products reach it exactly.
-  batch::Case const shape{"interleaved", {8, 0, 0, 16}, 16, 16, 16, 128};
-  std::vector<S> const a(256, Case::scalar(3)), b(256, Case::scalar(5));
-  std::vector<S> c(2048, Case::scalar(7));
+  // Eight shared-input products of order 16 reach the threshold together.
+  // At order 32 each entry could tile on its own, but must not nest tasks.
+  batch::Case const shape{"interleaved", {8, 0, 0, std::size_t(n)}, n, n, n, 8 * n};
+  std::vector<S> const a(n * n, Case::scalar(3)), b(n * n, Case::scalar(5));
+  std::vector<S> c(8 * n * n, Case::scalar(7));
   auto lhs = batch::span(a.data(), shape.lhs());
   auto rhs = batch::span(b.data(), shape.rhs());
   auto out = batch::span(c.data(), shape.output());
   scheduler.sizes.clear();
   async::ScopedScheduler use(&scheduler);
-  auto selector = backend_list{BlasBackend{}, PortableGemmBatchBackend{BlasBackend{}}};
   linalg::detail::dispatch_at_precision<S>(selector, shape.batch, Case::precision(), out, Case::scalar(2), lhs, rhs,
                                            Case::scalar(-3));
   EXPECT_EQ(scheduler.sizes, (std::vector<std::size_t>{8}));
+  auto const expected = Case::scalar(30 * n - 21);
   for (auto const& x : c)
-    ASSERT_TRUE(x == Case::scalar(459));
+    ASSERT_TRUE(x == expected);
+}
+
+template <class Case> void check_batch(RecordingScheduler& scheduler)
+{
+  check_batch<Case>(scheduler, backend_list{BlasBackend{}, PortableGemmBatchBackend{BlasBackend{}}});
 }
 
 #if UNI20_HAS_MPLAPACK_FLOAT80 || UNI20_HAS_MPLAPACK_MPREAL
@@ -390,7 +397,7 @@ TEST(ExtendedGemmTiles, Binary80CompactAndPadded)
     (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
 TEST(ExtendedGemmTiles, Binary128) { check_family<PrecisionKind::float128>(); }
 #endif
-#if UNI20_HAS_MPLAPACK_MPREAL
+#if UNI20_HAS_MPREAL
 // Simulate different worker defaults deterministically, including the
 // participant that would otherwise execute with the caller's own defaults.
 struct NarrowRangeScheduler : RecordingScheduler
@@ -410,6 +417,17 @@ struct NarrowRangeScheduler : RecordingScheduler
     }
 };
 
+TEST(ExtendedGemmTiles, DefaultRealBatchSchedulesWholeEntriesAtCallerRange)
+{
+  NarrowRangeScheduler scheduler;
+  auto selector = select_backend_for_storage<HostStorage>(gemm_batch_op{});
+  using Case = test::PrecisionContext<mpreal, false, 173>;
+  check_batch<Case>(scheduler, selector);
+  check_batch<Case>(scheduler, selector, 32);
+}
+#endif
+
+#if UNI20_HAS_MPLAPACK_MPREAL
 TEST(ExtendedGemmTiles, EachTileAndWholeBatchEntryUsesCallerRange)
 {
   NarrowRangeScheduler scheduler;

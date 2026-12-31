@@ -1150,14 +1150,18 @@ uses of `async::execute_batch`.
 
 Uniform batches of the extended types use the **32,768** threshold on
 `count * M * N * K`. Binary128 follows the direct batch rules, with no
-vendor grouped or strided call. The portable binary80 and MPFR/MPC adapters
-can schedule whole products for immediate host spans with default accessors
+vendor grouped or strided call. The default real MPFR kernel schedules
+whole products at this threshold even without BLAS or MPLAPACK. Each task
+reads its operands directly, uses the caller's MPFR exponent bounds and
+runs one product without submitting inner tiles. The portable binary80
+and packed MPFR/MPC adapters can also schedule whole products for
+immediate host spans with default accessors
 or conjugated inputs over default accessors. If there are fewer products
 than participants and each product reaches the threshold, the caller
 visits them in order and tiles each one. This keeps packing and the
 thread-local MPFR environment of a whole batch entry within one worker.
 Deferred access and other accessors keep their ordered loop. With one
-participant or no scheduler the packed adapters retain the serial loop.
+participant or no scheduler the caller runs the products in order.
 
 For a [looped host contraction](tensor_contraction.md) with multiple
 participants, the planner can prove independence across several regular

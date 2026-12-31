@@ -80,10 +80,10 @@ bool try_extended_batch(std::size_t count, double entry_work, [[maybe_unused]] b
                         std::function<void(std::size_t)> const& product)
 {
   auto const participants = async::batch_concurrency();
-  // For a few large packed products let the caller tile each in turn.
+  // For a few large products let the caller tile each in turn.
   // Whole entries never wait inside the worker's MPFR environment.
   if (participants <= 1 || (count < participants && entry_work >= extended_gemm_threshold)) return false;
-#if UNI20_HAS_MPLAPACK_MPREAL
+#if UNI20_HAS_MPREAL
   if (runtime_precision)
   {
     auto const emin = mpfr_get_emin(), emax = mpfr_get_emax();

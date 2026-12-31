@@ -7,6 +7,9 @@
 #include <uni20/linalg/cpu/product_arithmetic.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
+#if !UNI20_BACKEND_BLAS && UNI20_HAS_MPLAPACK_MPREAL
+#include <uni20/storage/host_storage.hpp>
+#endif
 #include <uni20/tensor/access.hpp>
 
 #include <algorithm>
@@ -34,7 +37,7 @@ template <class Span> decltype(auto) product_entry(Span& span, std::size_t row, 
     return span[row, col];
 }
 
-template <class C, class A, class B>
+template <bool Tile = true, class C, class A, class B>
 void real_product(C c, mpreal const& alpha, A a, B b, mpreal const& beta, Precision p)
 {
   std::size_t const m = a.extent(0), k = a.extent(1);
@@ -87,7 +90,8 @@ void real_product(C c, mpreal const& alpha, A a, B b, mpreal const& beta, Precis
       }
     }
   };
-  if (blas::detail::extended_gemm_runner(m, n, k)) return blas::detail::execute_mpfr_product(m, n, tile);
+  if constexpr (Tile)
+    if (blas::detail::extended_gemm_runner(m, n, k)) return blas::detail::execute_mpfr_product(m, n, tile);
   tile(0, 0, m, n);
 }
 } // namespace detail

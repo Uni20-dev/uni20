@@ -29,7 +29,7 @@ if(UNI20_BACKEND_BLAS OR UNI20_BACKEND_CUBLAS)
 endif()
 
 add_test_module(gemm_batch SOURCES test_gemm_batch.cpp LIBS uni20_linalg uni20_async uni20_tbb)
-if(UNI20_HAS_MPLAPACK_FLOAT80 OR UNI20_HAS_MPLAPACK_MPREAL OR (UNI20_BACKEND_BLAS AND UNI20_HAS_MPLAPACK_FLOAT128))
+if(UNI20_HAS_MPLAPACK_FLOAT80 OR UNI20_HAS_MPREAL OR (UNI20_BACKEND_BLAS AND UNI20_HAS_MPLAPACK_FLOAT128))
   add_test_module(extended_gemm_tiles SOURCES test_extended_gemm_tiles.cpp LIBS uni20_linalg uni20_async uni20_tbb)
 endif()
 add_test_module(omatcopy SOURCES test_omatcopy.cpp LIBS uni20_linalg)
