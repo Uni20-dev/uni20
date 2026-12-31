@@ -639,6 +639,14 @@ eigenvectors, real/ambiguous/complex classification for real arithmetic solves,
 converged count, iteration count, matvec count, status, and optional
 diagnostics.
 
+Both `EigenResult` and `NonsymmetricEigenResult` report `converged[i]`
+alongside `eigenvalues[i]` and `residual_bounds[i]`, even when eigenvectors
+and diagnostics are disabled. Each flag records the solver's Ritz test.
+`converged_count` counts true flags in the returned values. They need
+not form a prefix. For a transformed solve the test uses the transformed
+problem before the eigenvalues are mapped back. Restarted Lanczos filters
+its converged-only results and their flags together.
+
 Diagnostics can include projected eigenvalues, Ritz residual bounds, final
 Lanczos or Arnoldi residual norm, restart counts, and projected departure from
 normality where implemented. For the projected matrix `H`, the departure

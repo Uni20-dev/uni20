@@ -146,6 +146,8 @@ template <uni20::Real Scalar, typename Vector> struct NonsymmetricEigenResult
 {
     std::vector<uni20::complex<Scalar>> eigenvalues;
     std::vector<Scalar> residual_bounds;
+    /// \brief Ritz convergence test for each returned eigenvalue, in the same order as `residual_bounds`.
+    std::vector<bool> converged;
     std::vector<Vector> right_eigenvectors;
     std::vector<RitzReality> reality;
     int converged_count = 0;
@@ -360,6 +362,8 @@ template <typename Scalar, typename Vector> struct EigenResult
 {
     std::vector<Scalar> eigenvalues;
     std::vector<Scalar> residual_bounds;
+    /// \brief Ritz convergence test for each returned eigenvalue, in the same order as `residual_bounds`.
+    std::vector<bool> converged;
     std::vector<Vector> eigenvectors;
     int converged_count = 0;
     int iteration_count = 0;

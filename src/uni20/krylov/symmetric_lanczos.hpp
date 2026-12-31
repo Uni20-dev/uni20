@@ -472,30 +472,23 @@ make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20:
   result.iteration_count = iteration_count;
   result.matvec_count = matvec_count;
 
-  std::vector<std::size_t> selected = select_symmetric_ritz_indices(projected.eigenvalues, params);
-  if (policy == SymmetricResultPolicy::ConvergedWanted)
-  {
-    std::erase_if(selected, [&](std::size_t ritz_index) {
-      Real const residual_bound =
-          residual_norm * uni20::math::abs(projected.eigenvectors[projected.eigenvectors.rows() - 1, ritz_index]);
-      return !ritz_converged(uni20::math::abs(projected.eigenvalues[ritz_index]), residual_bound, tolerance,
-                             operator_scale);
-    });
-  }
-
+  auto const selected = select_symmetric_ritz_indices(projected.eigenvalues, params);
   result.eigenvalues.reserve(selected.size());
   result.residual_bounds.reserve(selected.size());
+  result.converged.reserve(selected.size());
   result.eigenvectors.reserve(params.compute_eigenvectors ? selected.size() : 0);
   for (std::size_t const ritz_index : selected)
   {
-    result.eigenvalues.push_back(projected.eigenvalues[ritz_index]);
+    Real const& value = projected.eigenvalues[ritz_index];
     Real const residual_bound =
         residual_norm * uni20::math::abs(projected.eigenvectors[projected.eigenvectors.rows() - 1, ritz_index]);
+    bool const converged = ritz_converged(uni20::math::abs(value), residual_bound, tolerance, operator_scale);
+    if (policy == SymmetricResultPolicy::ConvergedWanted && !converged) continue;
+
+    result.eigenvalues.push_back(value);
     result.residual_bounds.push_back(residual_bound);
-    if (ritz_converged(uni20::math::abs(projected.eigenvalues[ritz_index]), residual_bound, tolerance, operator_scale))
-    {
-      ++result.converged_count;
-    }
+    result.converged.push_back(converged);
+    if (converged) ++result.converged_count;
     if (params.compute_eigenvectors)
     {
       Vector vector = ops.allocate_like(basis.front());
