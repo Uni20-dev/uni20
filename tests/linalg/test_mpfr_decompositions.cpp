@@ -531,6 +531,33 @@ TYPED_TEST(MpfrDecomposition, TruncationRetainsPrecisionAndReportsDiscardedWeigh
   EXPECT_EQ(result.truncation.get_wait(scheduler).retained_rank, 1);
 }
 
+TYPED_TEST(MpfrDecomposition, TruncationThresholdsUseTheSpectrumPrecision)
+{
+  auto const p = Precision::bits(256);
+  DenseMatrix<TypeParam> a(3, 3, p);
+  a[0, 0] = TypeParam{16};
+  a[1, 1] = TypeParam{9};
+  a[2, 2] = TypeParam{1};
+  auto check_rank = [&](SvdTruncationPolicy<mpreal> policy, std::size_t expected) {
+    auto const result = truncated_svd(a, policy);
+    EXPECT_EQ(result.truncation.retained_rank, expected);
+    EXPECT_EQ(precision_of(result.truncation.discarded_weight), p);
+  };
+  for (int bits : {53, 320})
+  {
+    SCOPED_TRACE(bits);
+    auto const q = Precision::bits(bits);
+    // Squared weights are 256, 81 and 1 out of 338. The square-root gaps are 1 and 2.
+    EXPECT_NO_THROW(check_rank({.normalized_squared_singular_value_cutoff = mpreal(1, q) / 8}, 2));
+    EXPECT_NO_THROW(check_rank({.maximum_discarded_weight = mpreal(1, q) / 4}, 1));
+    EXPECT_NO_THROW(check_rank(
+        {.maximum_retained_extent = 1, .clusters = {.relative_tolerance = mpreal(1, q) / 16, .gap_window = 1}}, 2));
+  }
+  // At 256 bits this threshold rounds to 9, so equality includes the second value.
+  auto const high = Precision::bits(320);
+  check_rank({.singular_value_cutoff = mpreal(9, high) + math::ldexp(mpreal(1, high), -300)}, 2);
+}
+
 TYPED_TEST(MpfrDecomposition, RefusedDriverIsNamed)
 {
   ErrorModeGuard const throwing;
@@ -603,6 +630,18 @@ TYPED_TEST(MpfrDecomposition, AsyncRefusedDriverIsNamed)
   expect_refused_output(svd_right(async::Async<Matrix>(m), reduced, dc).singular_values, "svd_right");
   expect_refused_output(svd_left(LapackBackend{}, input, p, reduced, dc).left_singular_vectors, "svd_left");
   expect_refused_output(svd_right(LapackBackend{}, input, p, reduced, dc).singular_values, "svd_right");
+}
+
+TEST(MpfrDecompositions, TruncationAcceptsExactLeadingValues)
+{
+  auto const p = Precision::bits(256);
+  auto const low = Precision::bits(53);
+  SvdTruncationPolicy<mpreal> const policy{.maximum_discarded_weight = mpreal(1, low) / 4,
+                                           .clusters = {.relative_tolerance = mpreal(1, low) / 16, .gap_window = 1}};
+  mpreal const exact[] = {mpreal{16}, mpreal{9}, mpreal{1}};
+  mpreal const mixed[] = {mpreal{16}, mpreal(9, p), mpreal(1, p)};
+  EXPECT_EQ(select_svd_truncation<mpreal>(exact, policy).retained_rank, 2u);
+  EXPECT_EQ(select_svd_truncation<mpreal>(mixed, policy).retained_rank, 2u);
 }
 
 TEST(MpfrDecompositions, ClusterWidthUsesSpectrumPrecision)

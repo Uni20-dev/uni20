@@ -113,7 +113,8 @@ TEST(TwoSiteDmrgPrecision, TruncatedNeelBondAt256Bits)
   MpoEnvironmentCache cache(mps, mpo, 0, 0);
   TwoSiteDmrgRunOptions<R> options;
   options.maximum_sweeps = 2;
-  options.bond_options.truncation.maximum_retained_extent = 1;
+  // A stored 53-bit threshold alone must select rank one at 256 bits.
+  options.bond_options.truncation.maximum_discarded_weight = R("0.3", Precision::bits(53));
   auto const result = run_two_site_dmrg(mps, mpo, cache, options);
 
   // With the outer spin up, each bond sees [[-1/2, 1/2], [1/2, 0]]
