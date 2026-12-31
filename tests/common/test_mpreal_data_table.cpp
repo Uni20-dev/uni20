@@ -3,6 +3,7 @@
 #include <sstream>
 #include <uni20/common/data_table_sinks.hpp>
 #include <uni20/common/output_session.hpp>
+#include <uni20/core/assume_exact.hpp>
 
 #if UNI20_HAS_MPREAL
 namespace
@@ -16,23 +17,27 @@ TEST(MprealMetadata, Binary128ConversionPreservesPrecisionAndChecksOverflow)
 {
   auto native = uni20::float128(1) + numeric_limits<uni20::float128>::epsilon();
   auto exact = mpreal{1} + pow(mpreal{2}, mpreal{-112});
+  auto const precision = native_precision<uni20::float128>();
+  auto imported = metadata_value(native).as<mpreal>(precision);
+  EXPECT_EQ(imported.precision(), precision);
+  EXPECT_EQ(imported, exact);
+  EXPECT_TRUE(metadata_value(imported).as<uni20::float128>() == native);
+  EXPECT_TRUE(metadata_value(exact).as<uni20::float128>() == native);
+  EXPECT_EQ(metadata_value(std::optional<uni20::float128>(native)).as<mpreal>(precision), exact);
+  EXPECT_EQ(metadata_value(native).as<std::optional<mpreal>>(precision)->precision(), precision);
+  EXPECT_FALSE(metadata_value(std::optional<uni20::float128>{}).as<std::optional<mpreal>>(precision));
+  EXPECT_THROW((void)metadata_value(mpreal("1e10000", precision)).as<uni20::float128>(), std::out_of_range);
+  auto largest = numeric_limits<uni20::float128>::max();
+  EXPECT_TRUE(metadata_value(mpreal(largest, precision)).as<uni20::float128>() == largest);
+  auto overflow = mpreal(largest, precision) * 2;
+  EXPECT_THROW((void)metadata_value(overflow).as<uni20::float128>(), std::out_of_range);
+  EXPECT_THROW((void)metadata_value(-overflow).as<uni20::float128>(), std::out_of_range);
   for (auto bits : {128, 256})
   {
-    auto precision = Precision::bits(bits);
-    auto imported = metadata_value(native).as<mpreal>(precision);
-    EXPECT_EQ(imported.precision(), precision);
-    EXPECT_EQ(imported, exact);
-    EXPECT_TRUE(metadata_value(imported).as<uni20::float128>() == native);
-    EXPECT_TRUE(metadata_value(exact).as<uni20::float128>() == native);
-    EXPECT_EQ(metadata_value(std::optional<uni20::float128>(native)).as<mpreal>(precision), exact);
-    EXPECT_EQ(metadata_value(native).as<std::optional<mpreal>>(precision)->precision(), precision);
-    EXPECT_FALSE(metadata_value(std::optional<uni20::float128>{}).as<std::optional<mpreal>>(precision));
-    EXPECT_THROW((void)metadata_value(mpreal("1e10000", precision)).as<uni20::float128>(), std::out_of_range);
-    auto largest = numeric_limits<uni20::float128>::max();
-    EXPECT_TRUE(metadata_value(mpreal(largest, precision)).as<uni20::float128>() == largest);
-    auto overflow = mpreal(largest, precision) * 2;
-    EXPECT_THROW((void)metadata_value(overflow).as<uni20::float128>(), std::out_of_range);
-    EXPECT_THROW((void)metadata_value(-overflow).as<uni20::float128>(), std::out_of_range);
+    auto wider = Precision::bits(bits);
+    EXPECT_THROW((void)metadata_value(native).as<mpreal>(wider), std::invalid_argument);
+    EXPECT_THROW((void)metadata_value(std::optional<uni20::float128>(native)).as<std::optional<mpreal>>(wider),
+                 std::invalid_argument);
   }
   EXPECT_THROW((void)metadata_value(native).as<mpreal>(), std::invalid_argument);
   EXPECT_THROW((void)metadata_value(native).as<mpreal>(Precision::exact()), std::logic_error);
@@ -50,7 +55,7 @@ TEST(MprealDataTable, RetainsPerValuePrecisionAndRejectsUnsetBeforeDelivery)
     auto const& stored = std::get<0>(table.rows().back());
     EXPECT_EQ(stored, value);
     EXPECT_EQ(stored.precision(), precision);
-    EXPECT_NE(stored, mpreal(static_cast<long double>(stored), precision));
+    EXPECT_NE(stored, scalar_at_precision<mpreal>(assume_exact(static_cast<long double>(stored)), precision));
   }
   table.append(3, mpreal("1/3", Precision::exact()));
   EXPECT_TRUE(std::get<0>(table.rows().back()).is_exact());
@@ -191,7 +196,9 @@ TEST(MprealMetadata, RetainsAndConvertsOnlyWithExplicitPrecision)
   EXPECT_THROW((void)metadata_value(1.0).as<mpreal>(), std::invalid_argument);
   EXPECT_EQ(metadata_value("1/3").as<mpreal>(precision), mpreal("1/3", precision));
   EXPECT_TRUE(metadata_value("1/3").as<mpreal>(Precision::exact()).is_exact());
-  EXPECT_EQ(metadata_value(1.25L).as<mpreal>(precision), mpreal("5/4", precision));
+  EXPECT_THROW((void)metadata_value(1.25L).as<mpreal>(precision), std::invalid_argument);
+  auto const native = native_precision<long double>();
+  EXPECT_EQ(metadata_value(1.25L).as<mpreal>(native), mpreal("5/4", native));
   EXPECT_TRUE(metadata_value(7).as<mpreal>(Precision::exact()).is_exact());
   EXPECT_THROW((void)metadata_value(mpreal("1e10000", precision)).as<double>(), std::out_of_range);
   EXPECT_THROW((void)metadata_value(mpreal(uninitialized)), std::invalid_argument);
