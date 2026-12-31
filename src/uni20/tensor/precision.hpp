@@ -5,6 +5,7 @@
 #include "basic_tensor.hpp"
 #include "precision_source.hpp"
 #include <array>
+#include <tuple>
 
 namespace uni20
 {
@@ -45,8 +46,12 @@ void require_tensor_precision(Input const& input, Precision p, char const* argum
       auto visit = [&](auto const& self, std::size_t axis) -> void {
         if (axis == rank)
         {
-          S const& value = values[index];
-          if (value.initialized()) require_rounding(value, p, argument);
+          std::apply(
+              [&](auto... i) {
+                S const& value = values[i...];
+                if (value.initialized()) require_rounding(value, p, argument);
+              },
+              index);
           return;
         }
         for (index[axis] = 0; index[axis] < values.extent(axis); ++index[axis])
