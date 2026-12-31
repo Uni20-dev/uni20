@@ -218,7 +218,8 @@ template <uni20::MutableRankedTensorView<2> OutputTensor, uni20::RankedTensorVie
 void assign_product(async::Async<OutputTensor>& output, async::Async<LhsTensor> const& lhs,
                     async::Async<RhsTensor> const& rhs, Alpha&& alpha, std::optional<Precision> p = {})
 {
-  auto selector = select_backend_for<OutputTensor, LhsTensor, RhsTensor>(assign_product_op{});
+  auto selector =
+      select_backend_for<OutputTensor, LhsTensor, RhsTensor>(detail::assign_product_dispatch_op<OutputTensor>{});
   detail::schedule_async_assign_product(std::move(selector), output, lhs, rhs, async::read(std::forward<Alpha>(alpha)),
                                         p);
 }
@@ -271,7 +272,7 @@ template <uni20::AsyncTensorOutput Output, RankedTensorView<2> A, RankedTensorVi
 void assign_product(async::Async<Output>& output, async::Async<A> const& a, async::Async<B> const& b,
                     std::optional<Precision> p = {})
 {
-  assign_product(select_backend_for<Output, A, B>(assign_product_op{}), output, a, b, tensor_element_t<Output>{1}, p);
+  assign_product(output, a, b, tensor_element_t<Output>{1}, p);
 }
 /// \brief Schedule a unit-coefficient accumulation at inferred or explicit precision.
 template <KernelBackendSelector Selector, uni20::AsyncTensorOutput Output, RankedTensorView<2> A, RankedTensorView<2> B>

@@ -74,7 +74,7 @@ template <class S> class MpfrBackendDispatch : public testing::Test {};
 using Scalars = testing::Types<mpreal, complex<mpreal>>;
 TYPED_TEST_SUITE(MpfrBackendDispatch, Scalars);
 
-TYPED_TEST(MpfrBackendDispatch, DefaultSelectionUsesBlasAndLapackFamilies)
+TYPED_TEST(MpfrBackendDispatch, DefaultSelectionUsesTilingForRealProductsAndLapackForSolves)
 {
   using S = TypeParam;
   auto p = Precision::bits(192);
@@ -113,8 +113,10 @@ TYPED_TEST(MpfrBackendDispatch, DefaultSelectionUsesBlasAndLapackFamilies)
     EXPECT_EQ((x[i, 0].precision()), p);
   }
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
-  std::vector<std::pair<std::string, std::string>> const expected{
-      {"gemm", "blas"}, {"linear_solve", "lapack"}, {"lu_factor", "lapack"}, {"lu_solve", "lapack"}};
+  std::vector<std::pair<std::string, std::string>> const expected{{"gemm", Complex<S> ? "blas" : "cpu_tiling"},
+                                                                  {"linear_solve", "lapack"},
+                                                                  {"lu_factor", "lapack"},
+                                                                  {"lu_solve", "lapack"}};
   EXPECT_EQ(selected, expected);
 #endif
 }

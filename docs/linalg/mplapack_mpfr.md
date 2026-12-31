@@ -124,8 +124,10 @@ Use `gemm(BlasBackend{}, ...)` to request MPLAPACK explicitly. The
 default host selector first tries a [direct tiled loop](mdspan_dispatch.md#single-products-and-scheduled-batches)
 for ordinary real `mpreal` arrays, including marked inputs. It can change
 the last bits by fusing multiplication and addition. Complex GEMM still
-uses MPLAPACK by default when available. Runtime-precision GEMV uses the
-CPU kernels for both real and complex inputs.
+uses MPLAPACK by default when available. Synchronous and async `assign_product`
+use the same GEMM selector for runtime-precision scalars, with either a unit
+or an explicit coefficient. An explicit `BlasBackend{}` requests MPLAPACK.
+Runtime-precision GEMV uses the CPU kernels for both real and complex inputs.
 
 When both inputs are wider than the operation, rounding the same entries
 for many output columns can cost more than packing them. Round once with
