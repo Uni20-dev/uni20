@@ -375,6 +375,32 @@ that accessor silently changes the mathematical operation.
 
 ---
 
+### 3.8 Precision and Rounding
+
+The [precision policy](docs/tensor/precision_policy.md) applies to library code,
+examples and tests, for built-in types and for `mpreal`.
+
+* A value with more bits than the operation is rounded without a request. A value
+  with fewer bits is an error, also when the caller passes a precision.
+  `assume_exact(x)` is the only way to raise a value. Do not add another one.
+* **Never add `assume_exact` to remove an error or to make a test pass.** Find
+  where the digits were lost and compute the value with enough bits. It is right
+  for data whose stored digits are meant: the tensors of a residual, the iterate
+  of a correcting iteration, the argument of a function that works with guard
+  digits, or a binary value known to be exact. Add a comment if the reason is not
+  visible from the code.
+* In scalar-generic code, do not write a decimal such as `S(0.1)` for a value that
+  enters the result. It has the error of a `double` in every wider type. Use
+  integers, `S(1) / S(3)`, `0.1_mp`, text, or `uni20::pi<Real>`. A plain conversion
+  of a literal that is exact in binary, such as `S(0.5)`, is correct.
+* A new operation compares the precision of its operands with its own before it
+  prepares the output, using the shared checks. An output whose old value is read
+  is an operand. Mark tolerances inside the library.
+* Test all three cases: fewer bits are refused and the output is unchanged, more
+  bits are rounded, and a marked value is accepted.
+
+---
+
 ## 4. Testing
 
 ```bash
