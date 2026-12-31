@@ -2,8 +2,8 @@
 //
 // Scope: that of abelian_hotrg.hpp, a bosonic Abelian symmetry, none included.  The site tensor is its
 // `site_tensor` T : (l, d) <- (u, r), and its `cut_rule` chooses the states of a new bond, here from the
-// singular values of the site tensor.  A step takes element types uni20::block_svd has a provider for
-// (`uni20::LapackScalar`).
+// singular values of the site tensor.  A step takes the element types of the HOTRG's (`cut_scalar`), fp80 and
+// mpreal among them in a build that has their MPLAPACK kernels.
 //
 // One step on the two sublattices A and B of a checkerboard (plain TRG has A = B = T).  A bar marks a dual
 // space:
@@ -46,6 +46,7 @@ namespace uni20::examples::abelian_trg
 {
 
 using abelian_hotrg::cut_rule;
+using abelian_hotrg::cut_scalar;
 using abelian_hotrg::cut_schedule;
 using abelian_hotrg::idx;
 using abelian_hotrg::QNum;
@@ -175,14 +176,14 @@ template <uni20::Real R, class Storage>
 /// \brief The main cut: `out` is S1 : (ū, l) <- (n) and `in` is S2 : (n) <- (r, d̄).
 /// \details The split_result of that cut, for the storage policy of the site tensor.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 using main_split =
     decltype(detail::split_main(std::declval<site_tensor<R, Storage> const&>(), std::declval<cut_rule const&>()));
 
 /// \brief The anti cut: `out` is S4 : (l, d) <- (m) and `in` is S3 : (m) <- (u, r).
 /// \details The split_result of that cut, for the storage policy of the site tensor.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 using anti_split =
     decltype(detail::split_anti(std::declval<site_tensor<R, Storage> const&>(), std::declval<cut_rule const&>()));
 
@@ -218,7 +219,7 @@ template <class S1, class S2, class S3, class S4>
 /// \details The tensor is not normalized.  Of `step`, its horizontal bond comes from `main` and its vertical one from
 ///          `anti`; of `step_back`, the other way round.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
-  requires uni20::LapackScalar<R>
+  requires cut_scalar<R>
 struct step_result
 {
     site_tensor<R, Storage> tensor;
@@ -232,9 +233,10 @@ struct step_result
 ///          the square roots of the kept singular values.  A rule's `relative_cutoff` is a fraction of the
 ///          largest singular value.  A step does not normalize.
 /// \throws std::invalid_argument If A.r and B.l, A.d and B.u, B.d and A.u, or B.r and A.l differ as spaces,
-///         if a rule's method is not svd, if a key of its `sector_counts` is not a charge of the tensors'
-///         symmetry, or if a rule keeps no state.  Only the last is found after a factorization.
-template <uni20::LapackScalar R, class Storage>
+///         if the two tensors differ in precision, if a rule's method is not svd, if a key of its
+///         `sector_counts` is not a charge of the tensors' symmetry, or if a rule keeps no state.  Only the last
+///         is found after a factorization.
+template <cut_scalar R, class Storage>
 [[nodiscard]] step_result<R, Storage> step(site_tensor<R, Storage> const& a, site_tensor<R, Storage> const& b,
                                            cut_rule const& main_rule, cut_rule const& anti_rule)
 {
@@ -245,6 +247,8 @@ template <uni20::LapackScalar R, class Storage>
   require(a.codomain().template space<1>() == b.domain().template space<0>(), "step: A.d and B.u differ");
   require(b.codomain().template space<1>() == a.domain().template space<0>(), "step: B.d and A.u differ");
   require(b.domain().template space<1>() == a.codomain().template space<0>(), "step: B.r and A.l differ");
+  require(abelian_hotrg::detail::precision_of(a) == abelian_hotrg::detail::precision_of(b),
+          "step: the two tensors differ in precision");
   abelian_hotrg::detail::require_charges_of(a.symmetry(), main_rule.sector_counts);
   abelian_hotrg::detail::require_charges_of(a.symmetry(), anti_rule.sector_counts);
 
@@ -256,7 +260,7 @@ template <uni20::LapackScalar R, class Storage>
 
 /// \brief One TRG step of a uniform lattice: `step(t, t, main_rule, anti_rule)`.
 /// \throws std::invalid_argument As the form for two tensors.
-template <uni20::LapackScalar R, class Storage>
+template <cut_scalar R, class Storage>
 [[nodiscard]] step_result<R, Storage> step(site_tensor<R, Storage> const& t, cut_rule const& main_rule,
                                            cut_rule const& anti_rule)
 {
@@ -270,7 +274,7 @@ template <uni20::LapackScalar R, class Storage>
 ///          "main", and `anti_rule` those of its horizontal bond, labelled "anti".  A step back does not normalize.
 /// \throws std::invalid_argument As `step(exchange_axes(t), main_rule, anti_rule)`, whose messages name the legs of
 ///         the exchanged tensor.
-template <uni20::LapackScalar R, class Storage>
+template <cut_scalar R, class Storage>
 [[nodiscard]] step_result<R, Storage> step_back(site_tensor<R, Storage> const& t, cut_rule const& main_rule,
                                                 cut_rule const& anti_rule)
 {
@@ -326,7 +330,7 @@ template <uni20::Real R, class Storage> struct flow_step_result
 /// \details The pieces are released when `on_step` has returned.  Without a step observer they are released as
 ///          soon as the coarse tensor is glued, before it is exchanged back or normalized.
 /// \throws std::invalid_argument As step, or if the coarse tensor has no positive finite norm.
-template <uni20::LapackScalar R, class Storage, class StepObserver>
+template <cut_scalar R, class Storage, class StepObserver>
 [[nodiscard]] flow_step_result<R, Storage> flow_step(site_tensor<R, Storage> const& t, half which,
                                                      cut_rule const& main_rule, cut_rule const& anti_rule,
                                                      StepObserver& on_step)
@@ -390,7 +394,7 @@ template <uni20::LapackScalar R, class Storage, class StepObserver>
 ///         `schedule.rule.sector_counts` or of an entry of `schedule.moves` is not a charge of the tensor's
 ///         symmetry, a tensor has no positive finite norm, or a cut keeps no state.
 /// \param log_prefactor Logarithmic factor removed from one original site, the log_prefactor of its scaled_vertex.
-template <uni20::LapackScalar R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
+template <cut_scalar R, class Storage, class Observer = std::nullptr_t, class StepObserver = std::nullptr_t>
 [[nodiscard]] flow_record<R> flow(site_tensor<R, Storage>& t, R const& log_prefactor, cut_schedule const& schedule,
                                   int rounds, Observer observe = nullptr, StepObserver on_step = nullptr)
 {

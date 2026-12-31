@@ -12,9 +12,10 @@ The symmetries are those of the HOTRG engine: the bosonic Abelian symmetries of
 the library, none included. The site tensor is the HOTRG's `site_tensor`
 `T : (l, d) <- (u, r)`,
 [described there](abelian_hotrg.md#the-site-tensor-and-its-mirror), and the
-model modules give it as they do for the HOTRG. A step takes the real
-element types for which `uni20::block_svd` has a provider
-(`uni20::LapackScalar`).
+model modules give it as they do for the HOTRG. The steps and the flow take
+the HOTRG's [element types](abelian_hotrg.md#element-types)
+(`abelian_hotrg::cut_scalar`): `fp32` and `fp64`, and with the MPLAPACK kernels
+`fp80`, `fp128` and `mpreal`.
 
 The header includes `abelian_hotrg.hpp`. It has the two cuts, the step, the step
 back and the flow. It has no ring reader and no replay of its own.
@@ -79,9 +80,9 @@ the host for every storage, and the record `cut`. The new bonds are labelled
 anti cut the vertical one. A step does not normalize.
 
 `step` throws `std::invalid_argument` if `A.r` and `B.l`, `A.d` and `B.u`, `B.d`
-and `A.u`, or `B.r` and `A.l` differ as spaces, if a rule's `method` is not
-`svd`, if a key of its `sector_counts` is not a charge of the tensors' symmetry,
-or if a rule keeps no state.
+and `A.u`, or `B.r` and `A.l` differ as spaces, if the two tensors differ in
+precision, if a rule's `method` is not `svd`, if a key of its `sector_counts` is
+not a charge of the tensors' symmetry, or if a rule keeps no state.
 
 ## The second step
 
@@ -230,18 +231,22 @@ on `ln Z / N` of each round and on the discarded weight of each step:
 | no symmetry | Ising `K = 0.5`, `h = -0.1` (8, 8); clock `q = 3`, `K = 0.9`, `h = 0.2` (9, 6) |
 | Z(q) blocks against the dense spin vertex | `q = 2`, `K = 0.4` (8, 6); `q = 3`, `K = 0.6` (9, 6); `q = 5`, `K = 0.7` (11, 4) |
 
-The bound on the relative difference of `ln Z / N` is 32 epsilon in both.
+The bound on the relative difference of `ln Z / N` is 32 epsilon in both. In
+`mpreal` the same models run with (4, 3) at `q = 2`, (5, 3) at `q = 3` and
+(7, 2) at `q = 5`.
 
 ## Checks
 
-`tests/models/test_abelian_trg.cpp` runs in `fp32`, `fp64` and, with MPLAPACK,
-`fp128`, over Z(q), U(1) and no symmetry, not every test over each.
+`tests/models/test_abelian_trg.cpp` runs in `fp32`, `fp64` and, with the
+MPLAPACK kernels, in `fp80`, `fp128` and `mpreal` at 128 and 256 bits, over
+Z(q), U(1) and no symmetry, not every test over each. In `mpreal` the
+comparisons with the dense flow and the tensors without symmetry are smaller.
 
 | Subject | What is checked |
 | --- | --- |
-| step | two different tensors keep the 2 x 2 chessboard torus, summed by loops; the spaces and labels of the new bonds; `step(t)` equals `step(t, t)` and `glue` of its pieces; refusals |
+| step | two different tensors keep the 2 x 2 chessboard torus, summed by loops; the spaces and labels of the new bonds; `step(t)` equals `step(t, t)` and `glue` of its pieces; refusals, two precisions among them |
 | round | untruncated, the tori of 2 x 2, 2 x 4 and 4 x 2 sites, and the ring levels, **per charge**; `step_back` is the mirrored step; unequal bonds |
-| cut | the record against its definition, with a negative gap and without charge conjugation; the pieces miss the tensor by the discarded weight; null-space states go with a cutoff; `q` and `-q` stay together under both rules |
-| flow | the dense flow, as above; the small torus of clock and XY vertices; Onsager's free energy and the levels of critical Ising (`fp64` and wider) |
+| cut | the record against its definition, with a negative gap, without charge conjugation and with unequal counts of `q` and `-q`; the pieces miss the tensor by the discarded weight; null-space states go with a cutoff; `q` and `-q` stay together under both rules |
+| flow | the dense flow, as above; the small torus of clock and XY vertices; Onsager's free energy and the levels of critical Ising (`fp64` and `fp128`) |
 | control | explicit counts replay a flow and reach their own cuts; observers see every step and change nothing; what is left after a throw, in the first round too; refusals; a negative trace costs one `lnz` |
 | storage | a round in the parallel block storage gives the blocks and elements of the serial one; no test runs on several threads |

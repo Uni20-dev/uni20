@@ -42,15 +42,40 @@ namespace clock_model = uni20::examples::clock_model;
 namespace xy_model = uni20::examples::xy_model;
 using trg::idx;
 
-// The element types uni20::block_svd has a provider for.
+// The element types of abelian_hotrg::cut_scalar in a build.
 using Cases = testing::Types<PrecisionCase<PrecisionKind::float32, false>, PrecisionCase<PrecisionKind::float64, false>
+#if UNI20_HAS_MPLAPACK_FLOAT80
+                             ,
+                             PrecisionCase<PrecisionKind::float80, false>
+#endif
 #if UNI20_HAS_MPLAPACK_FLOAT128
                              ,
                              PrecisionCase<PrecisionKind::float128, false>
 #endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+                             ,
+                             PrecisionCase<PrecisionKind::mp128, false>, PrecisionCase<PrecisionKind::mp256, false>
+#endif
                              >;
 template <class C> class AbelianTrg : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(AbelianTrg, Cases);
+
+template <class R>
+concept takes_a_step =
+    requires(hotrg::site_tensor<R> const& t, trg::cut_rule const& rule) { trg::step(t, rule, rule); };
+// A type the library has no factorization for is refused by the engine.
+#if UNI20_HAS_FLOAT80 && !UNI20_HAS_MPLAPACK_FLOAT80
+static_assert(!takes_a_step<uni20::float80>);
+#endif
+#if UNI20_HAS_MPREAL && !UNI20_HAS_MPLAPACK_MPREAL
+static_assert(!takes_a_step<uni20::mpreal>);
+#endif
+
+TYPED_TEST(AbelianTrg, TakesTheTypesOfTheHotrg)
+{
+  using R = typename TypeParam::real_type;
+  static_assert(hotrg::cut_scalar<R> && takes_a_step<R>);
+}
 
 // The spaces of the test tensors.  h1 and v1 are the axes of the uniform tensor; h1, v1, h2 and v2 are the
 // four bonds of the pair.
@@ -76,7 +101,12 @@ spaces charged_spaces(std::string name, Symmetry const& symmetry, Charge const& 
   return {std::move(name), space(0, "x"), space(1, "y"), space(2, "x"), space(3, "y"), space(4, "x"), space(5, "y")};
 }
 
-std::vector<spaces> const& all_spaces()
+// A factorization in mpreal is slow, so some tests take smaller matrices there.
+template <class C> constexpr bool small_matrices = has_runtime_precision_v<typename C::real_type>;
+
+// Without a symmetry the second step of an untruncated round factors square matrices of the dimension (h1 v1)^2,
+// which is 144, and 36 in mpreal.
+template <class C> std::vector<spaces> const& all_spaces()
 {
   static std::vector<spaces> const table = [] {
     Symmetry const none = Symmetry::trivial();
@@ -85,6 +115,8 @@ std::vector<spaces> const& all_spaces()
     };
     auto const z3 = [](Symmetry const& symmetry, int k) { return make_qnum(symmetry, {{"Q", Z(3)(k)}}); };
     auto const u1 = [](Symmetry const& symmetry, int k) { return make_qnum(symmetry, {{"Q", U1{k}}}); };
+    int const h1 = small_matrices<C> ? 3 : 4;
+    int const v1 = small_matrices<C> ? 2 : 3;
     return std::vector<spaces>{
         charged_spaces("Z(3)", Symmetry{"Q:Z(3)"}, z3,
                        {{{0, 1}, {1, 2}, {2, 1}},
@@ -100,7 +132,7 @@ std::vector<spaces> const& all_spaces()
                         {{-1, 1}, {0, 1}, {2, 1}},
                         {{-1, 2}, {0, 1}, {1, 1}},
                         {{-1, 1}, {0, 2}}}),
-        {"none", plain(4, "x"), plain(3, "y"), plain(2, "x"), plain(5, "y"), std::nullopt, std::nullopt}};
+        {"none", plain(h1, "x"), plain(v1, "y"), plain(2, "x"), plain(5, "y"), std::nullopt, std::nullopt}};
   }();
   return table;
 }
@@ -183,7 +215,7 @@ TYPED_TEST(AbelianTrg, StepOfTwoTensorsKeepsTheChessboard)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     auto const a = pair_a<C>(s);
@@ -200,7 +232,7 @@ TYPED_TEST(AbelianTrg, StepOfTwoTensorsKeepsTheChessboard)
 TYPED_TEST(AbelianTrg, StepKeepsTheSpacesOfABond)
 {
   using C = TypeParam;
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     auto const result = trg::step(pair_a<C>(s), pair_b<C>(s), untruncated<C>(), untruncated<C>());
@@ -229,7 +261,7 @@ TYPED_TEST(AbelianTrg, StepKeepsTheSpacesOfABond)
 TYPED_TEST(AbelianTrg, StepOfOneTensorIsTheStepOfTwoEqualOnes)
 {
   using C = TypeParam;
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     auto const t = uniform_site<C>(s);
@@ -345,7 +377,7 @@ TYPED_TEST(AbelianTrg, RecordFollowsItsDefinition)
   }
 
   // A tensor without charge conjugation.
-  auto const generic = uniform_site<C>(all_spaces().at(1)); // U(1)
+  auto const generic = uniform_site<C>(all_spaces<C>().at(1)); // U(1)
   R const generic_norm = norm_host(generic);
   auto const everything = trg::step(generic, trg::cut_rule{}, trg::cut_rule{});
   // These counts drop the charges -1 and 1, with larger values than the smallest kept one.
@@ -422,7 +454,7 @@ TYPED_TEST(AbelianTrg, StepRefusesWhatDoesNotFit)
 {
   using C = TypeParam;
   trg::cut_rule const rule = untruncated<C>();
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     auto const a = uniform_site<C>(s);
@@ -469,6 +501,20 @@ TYPED_TEST(AbelianTrg, StepRefusesWhatDoesNotFit)
     EXPECT_EQ(refusal([&] { (void)trg::step(zero, rule, rule); }), "cut: the rule keeps no state");
   }
 }
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(AbelianTrgPrecision, StepRefusesTensorsOfTwoPrecisions)
+{
+  using Low = PrecisionCase<PrecisionKind::mp128, false>;
+  using High = PrecisionCase<PrecisionKind::mp256, false>;
+  auto const& s = all_spaces<Low>().front(); // Z(3)
+  auto const a = uniform_site<Low>(s);
+  auto const b = uniform_site<High>(s);
+  for (auto const& [first, second] : {std::pair{&a, &b}, std::pair{&b, &a}})
+    EXPECT_EQ(refusal([&] { (void)trg::step(*first, *second, trg::cut_rule{}, trg::cut_rule{}); }),
+              "step: the two tensors differ in precision");
+}
+#endif
 
 // A step and a step back that drop only the null space.
 template <class C, class Tensor> Tensor round_of(Tensor const& t)
@@ -518,10 +564,13 @@ template <class R> std::map<QNum, R> sector_tori(hotrg::site_tensor<R> const& t,
         for (idx l = 0; l < nh; ++l)
           for (idx r = 0; r < nh; ++r)
             site[l * nh + r] = full.at(us % nv, r, l, ds % nv);
-        strip = matrix_product(strip, site, nh);
+        if (w + 1 < width)
+          strip = matrix_product(strip, site, nh);
+        else // Only the trace of the last product is needed.
+          for (idx l = 0; l < nh; ++l)
+            for (idx r = 0; r < nh; ++r)
+              m[top * states + bottom] += strip[l * nh + r] * site[r * nh + l];
       }
-      for (idx i = 0; i < nh; ++i)
-        m[top * states + bottom] += strip[i * nh + i];
     }
   auto power = m;
   for (int h = 1; h < height; ++h)
@@ -575,7 +624,7 @@ TYPED_TEST(AbelianTrg, UntruncatedRoundKeepsEveryChargeSector)
   using C = TypeParam;
   using R = typename C::real_type;
   using math::abs;
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     auto const t = uniform_site<C>(s);
@@ -618,7 +667,7 @@ TYPED_TEST(AbelianTrg, RoundLeavesRingLevelsPerCharge)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     auto const t = uniform_site<C>(s);
@@ -626,7 +675,7 @@ TYPED_TEST(AbelianTrg, RoundLeavesRingLevelsPerCharge)
     for (auto const& [q, levels] : hotrg::ring_levels(round_of<C>(t)).eigenvalues)
       for (R const& level : levels)
         sums[q] += level;
-    // Largest measured, in epsilon of the largest sector: 10.1 in fp32 and 7.3 in fp64.
+    // Largest measured, in epsilon of the largest sector: 10.1 in fp32 and 7.2 in fp64.
     expect_sectors(sums, sector_tori(t, 2, 2), R(128 * C::epsilon()));
   }
 }
@@ -634,7 +683,7 @@ TYPED_TEST(AbelianTrg, RoundLeavesRingLevelsPerCharge)
 TYPED_TEST(AbelianTrg, StepBackIsTheMirroredStep)
 {
   using C = TypeParam;
-  for (auto const& s : all_spaces())
+  for (auto const& s : all_spaces<C>())
   {
     SCOPED_TRACE(s.name);
     // The tensor of a first step differs from its own mirror image by more than its norm, which shows a step back
@@ -744,8 +793,9 @@ TYPED_TEST(AbelianTrg, NoSymmetryMatchesTheDenseFlow)
     expect_dense_flow<C>(unit, uni20::examples::with_empty_symmetry(unit), states, rounds, R(32 * C::epsilon()),
                          R(C::epsilon() / 4));
   };
-  run(2, C::real(1) / 2, C::real(-1) / 10, 8, 8);
-  run(3, C::real(9) / 10, C::real(1) / 5, 9, 6);
+  constexpr bool small = small_matrices<C>;
+  run(2, C::real(1) / 2, C::real(-1) / 10, small ? 4 : 8, small ? 3 : 8);
+  run(3, C::real(9) / 10, C::real(1) / 5, small ? 5 : 9, small ? 3 : 6);
 }
 
 TYPED_TEST(AbelianTrg, BlocksMatchTheDenseFlow)
@@ -758,10 +808,11 @@ TYPED_TEST(AbelianTrg, BlocksMatchTheDenseFlow)
     expect_dense_flow<C>(clock_model::spin_vertex<R>(q, K), clock_model::block_vertex<R>(q, K), states, rounds,
                          R(32 * C::epsilon()), R(32 * C::epsilon()));
   };
-  run(2, C::real(2) / 5, 8, 6);
-  run(3, C::real(3) / 5, 9, 6);
+  constexpr bool small = small_matrices<C>;
+  run(2, C::real(2) / 5, small ? 4 : 8, small ? 3 : 6);
+  run(3, C::real(3) / 5, small ? 5 : 9, small ? 3 : 6);
   // In a fifth round rounding errors change the discarded weight by more than a tenth in fp32.
-  run(5, C::real(7) / 10, 11, 4);
+  run(5, C::real(7) / 10, small ? 7 : 11, small ? 2 : 4);
 }
 
 TYPED_TEST(AbelianTrg, UntruncatedRoundGivesTheSmallTorus)
@@ -1073,7 +1124,7 @@ TYPED_TEST(AbelianTrg, FlowRefusesBadInput)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  spaces const& s = all_spaces().front(); // Z(3)
+  spaces const& s = all_spaces<C>().front(); // Z(3)
   auto const good = uniform_site<C>(s);
   hotrg::cut_schedule const schedule = flow_schedule<C>(6);
   auto const refused = [&](auto const& input, R const& log_prefactor, hotrg::cut_schedule const& moves, int rounds) {
