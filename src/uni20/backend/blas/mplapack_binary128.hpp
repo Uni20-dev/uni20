@@ -18,7 +18,11 @@
 
 #if UNI20_HAS_MPLAPACK_FLOAT128 && defined(MPLAPACK_BINARY128_MODE) &&                                                 \
     (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
+// In GNU C++ mode MPBLAS can introduce the imaginary unit macro via <complex.h>.
+#pragma push_macro("I")
+#undef I
 #include <mpblas_binary128.h>
+#pragma pop_macro("I")
 
 namespace uni20::blas
 {

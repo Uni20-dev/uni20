@@ -1,4 +1,11 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Compile the umbrella header in separate translation units for both include orders.
+add_library(uni20_gnu_complex_headers OBJECT
+  test_gnu_linalg_header.cpp test_gnu_complex_first.cpp)
+target_link_libraries(uni20_gnu_complex_headers PRIVATE uni20_linalg)
+set_target_properties(uni20_gnu_complex_headers PROPERTIES CXX_EXTENSIONS ON UNITY_BUILD OFF
+  DISABLE_PRECOMPILE_HEADERS ON)
+
 add_executable(uni20_dispatch_profile_probe dispatch_profile_probe.cpp)
 target_link_libraries(uni20_dispatch_profile_probe PRIVATE uni20_linalg)
 add_test(NAME DispatchProfile.Environment
