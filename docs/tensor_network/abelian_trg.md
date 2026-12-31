@@ -131,6 +131,15 @@ The library never joins values at or below 32 epsilon of the largest to a
 cluster, so with a cutoff of zero the global rule can split a pair in the null
 space.
 
+A step does not enforce that equality. In a longer flow rounding errors can grow
+until the values of `q` and `-q` differ by more than `tie`, and the global rule
+can then keep different counts for them. `conjugate_pairs` keeps equal counts,
+but the values can separate there too. `conjugate_asymmetry` shows it. For the
+clock model with `q = 5`, `K = 0.7`, 16 states and a cutoff of 512 epsilon in
+`fp64` on macOS arm64 it is below `1e-14` in the first four rounds, `5e-9` in the
+fifth and `0.06` in the sixth, where the global rule first keeps different
+counts.
+
 | Field of `cut_record<R>` | Meaning |
 | --- | --- |
 | `spectrum` | singular values per charge, descending |
