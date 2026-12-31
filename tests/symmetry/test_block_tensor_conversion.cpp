@@ -205,6 +205,34 @@ TEST(BlockTensorConversion, LinearOperationsUseOutputOrUnmarkedSource)
   check.template operator()<PackedDiagonalBlockStorage<>>();
 }
 
+TEST(BlockTensorConversion, NormUsesTheSourcePrecisionThroughMarkedViews)
+{
+  Spaces g;
+  auto const p = Precision::bits(128);
+  auto check = [&]<class S>() {
+    Matrix<S> zeros(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
+    Matrix<S> empty(g.sym, Codomain{g.one}, Domain{g.one}, {}, p);
+    for (auto const* a : {&zeros, &empty})
+    {
+      auto mapped = adjoint(assume_exact(*a));
+      EXPECT_EQ(precision_of(mapped), Precision::exact());
+      auto result = norm(mapped);
+      EXPECT_EQ(result[], 0);
+      EXPECT_EQ(precision_of(result), p);
+      EXPECT_EQ(precision_of(norm(assume_exact(adjoint(*a)))), p);
+      EXPECT_EQ(precision_of(norm(permute<0, 1>(mapped))), p);
+    }
+    Matrix<S> unlabelled(uninitialized, g.sym, Codomain{g.one}, Domain{g.one}, {g.k00});
+    unlabelled.block(g.k00)[0, 0] = S(3, p);
+    auto result = norm(adjoint(assume_exact(unlabelled)));
+    EXPECT_EQ(result.default_precision_if_set(), norm(unlabelled).default_precision_if_set());
+    EXPECT_EQ(result[], 3);
+    EXPECT_EQ(precision_of(result[]), p);
+  };
+  check.template operator()<mpreal>();
+  check.template operator()<complex<mpreal>>();
+}
+
 TEST(BlockTensorConversion, StoredDoubleResidualAt256Bits)
 {
   Spaces g;

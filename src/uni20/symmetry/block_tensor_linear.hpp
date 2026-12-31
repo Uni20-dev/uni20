@@ -1147,12 +1147,11 @@ template <PlanarBlockTensor Tensor>
   {
     using real_type = make_real_t<block_tensor_value_t<Tensor>>;
     ScalarTensor<real_type> result(uninitialized);
-    auto value = norm_host(tensor);
-    if constexpr (detail::AssumedExactTensor<block_tensor_const_block_t<Tensor>> && has_runtime_precision_v<real_type>)
-      detail::declare_output_precision(result, precision_of(value), OutputValues::Overwritten);
+    if constexpr (requires { tensor.storage_precision_source(); })
+      detail::give_reduction_result_precision(result, tensor.storage_precision_source());
     else
       detail::give_reduction_result_precision(result, tensor);
-    result[] = std::move(value);
+    result[] = norm_host(tensor);
     return result;
   }
 }

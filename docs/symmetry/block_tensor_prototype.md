@@ -802,6 +802,11 @@ to supply a finite precision. Exact fractions in ordinary linear operations
 retain their scalar arithmetic rules. When all inputs are unmarked and have
 the working type and precision, the operation reads their blocks directly.
 
+`norm` keeps the source tensor's declared precision through `assume_exact`
+and mapped views, including when all entries are zero or no blocks are stored.
+For example, `norm(adjoint(assume_exact(a)))` and `norm(assume_exact(adjoint(a)))`
+both have the precision of `a`. An unlabelled source gives an unlabelled result.
+
 For native floating-point blocks, `scale`, `assign_scale` and `axpy`
 convert the factor once using the [output precision](../tensor/scalar_policy.md#fixed-precision-inputs-and-decimal-literals).
 For example, a `double` block accepts `0.1_mp` or `assume_exact(0.1f)`
