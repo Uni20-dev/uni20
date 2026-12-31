@@ -47,7 +47,7 @@ MPFR and MPC cases use 128 and 256 bits.
 | GMRES refinement and diagnostics | yes | yes | yes |
 | Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
 | Taylor action | yes | yes | yes |
-| Krylov range limits | Norms, spectral maps, QR and departure from normality | Same, plus projected solves with MPLAPACK | Taylor overflow and NaN handling |
+| Krylov range limits | Norms, spectral maps, QR and departure from normality | Same, plus projected solves with MPLAPACK | Taylor overflow and NaN handling, GMRES NaN input |
 | Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
@@ -196,6 +196,11 @@ unsupported; runtime Ritz-reality helpers do not certify those solvers.
 starts through magnitudes close to the largest finite value. It covers
 both norm interfaces, singular mass matrices, the Euclidean retry for
 a start with an unrepresentable metric norm, and subnormal residuals.
+For non-diagonal mass matrices the tests cover overflow with opposite
+signs and a positive squared norm that rounds negative. An eight-node
+finite-element test uses a backend `metric_inner_product` and checks
+both ends of the spectrum against the sine modes, with direct and
+shift-invert operators across the exponent range.
 The fixed-precision cases also check both shift signs, implicit QR
 similarity and the unit floor in the departure from normality.
 Across all twelve scalar cases, `TaylorNonfiniteIteratesRespectThrowOption`

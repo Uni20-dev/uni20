@@ -66,11 +66,14 @@ prototype or initial vector.
 
 A backend can supply a scaled `norm(x)` to avoid squaring extreme
 magnitudes. Otherwise the solver measures `inner_product(x, x)`. For
-fixed-precision types, a zero, subnormal or infinite square triggers up to
-two retries on a copy scaled by powers of two. Undoing the scale after
-the square root preserves small nonzero residuals and avoids reporting
-false convergence. Lanczos and Arnoldi reject nonfinite norms and zero
-start norms. The exponential actions return zero for a zero vector.
+fixed-precision types, the solver retries up to twice on a copy scaled
+by powers of two. It scales down for a nonfinite square and up for a
+finite square with a nonpositive or subnormal real part. Both cases can
+occur with a positive definite mass matrix. Terms of opposite signs in
+`x* B x` can overflow and sum to NaN, or round in the subnormal range
+and leave a zero or negative sum. The solver undoes the scale after
+taking the square root. Lanczos and Arnoldi reject nonfinite norms and
+zero start norms. The exponential actions return zero for a zero vector.
 
 When the Taylor action needs the initial norm, a nonfinite value raises
 `std::invalid_argument`. A nonfinite term or state norm during iteration

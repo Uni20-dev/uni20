@@ -131,12 +131,16 @@ template <RealOrComplex S, class Ops, class V> std::optional<make_real_t<S>> nor
   else
   {
     S square = scalar_at_precision<S>(ops.inner_product(v, v), p);
-    if (math::real(square) < 0) return {};
     if constexpr (!has_runtime_precision_v<S>)
-      return detail::inner_product_norm<S>(ops, v, square);
+    {
+      auto length = detail::inner_product_norm<S>(ops, v, square);
+      // A rounded negative square must recover a positive norm before GMRES can use it.
+      if (math::real(square) < 0 && length == R{}) return {};
+      return length;
+    }
     else
     {
-      if (!uni20::isfinite(square)) return {};
+      if (!uni20::isfinite(square) || math::real(square) < 0) return {};
       return math::sqrt(scalar_at_precision<R>(math::real(square), p));
     }
   }

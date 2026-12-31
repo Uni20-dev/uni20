@@ -6,6 +6,8 @@
 #include <uni20/krylov/symmetric_lanczos.hpp>
 #include <uni20/krylov/taylor_exponential.hpp>
 
+#include <array>
+
 namespace
 {
 using namespace uni20::krylov;
@@ -112,6 +114,134 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, MetricProductOutsideRange, KrylovCases::Pr
       expect_error_at_most(uni20::math::abs(result.eigenvectors.at(0).values[1]) * root, R{1}, R{64} * C::epsilon());
     }
   }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, OppositeSignsInMetricSquare, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  // OP = s B^-1 diag(1,3). The first residual has metric products
+  // -s^2/42 and 15s^2/42. Both overflow, with opposite signs.
+  R const s = large_scale<C>();
+  DenseHostVectorOps<S> op(2, {S(R{2} * s / R{3}), S(-s), S(-s / R{3}), S(R{2} * s)});
+  DenseHostVectorOps<S> b(2, {2, 1, 1, 2});
+  DenseHostVector<S> start{{5, -1}};
+  auto result = symmetric_lanczos_restarted_generalized_transformed<S>(op, b, start, {}, {});
+  ASSERT_EQ(result.status, 0);
+  expect_error_at_most(result.eigenvalues.at(0) / s, (R{4} + uni20::math::sqrt(R{7})) / R{3}, R{64} * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, RoundedMetricSquareCanBeNegative, KrylovCases::Fixed)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using Ops = DenseHostVectorOps<S>;
+  using V = DenseHostVector<S>;
+  using L = uni20::numeric_limits<R>;
+  // For x = h (-1,1,1), the terms in x* B x are (-12,7,7) h^2 / 16.
+  // Near h^2 = denorm_min they round to (-1,0,0) in units of denorm_min.
+  R const d = R{71} / R{16};
+  Ops b(3, {S(R{29} / R{4}), 4, 4, 4, S(d), 0, 4, 0, S(d)});
+  detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(b, b, b);
+  R const h = uni20::math::sqrt(L::denorm_min());
+  // The second case encounters the cancellation on the first scaled copy.
+  for (R x : {h, h * uni20::math::sqrt(L::min())})
+  {
+    V v{{S(-x), S(x), S(x)}};
+    R const expected = x * uni20::math::sqrt(R{1} / R{8});
+    R const tolerance = R{64} * C::epsilon() * x + L::denorm_min();
+    expect_error_at_most(norm_or_inner_product<S>(metric, v), expected, tolerance);
+
+    // An exact initial solution isolates the GMRES input norm from iteration.
+    Ops identity(3, {1, 0, 0, 0, 1, 0, 0, 0, 1});
+    V solution = v;
+    auto info = gmres_with_info<S>(metric, identity, solution, v, {}, C::precision());
+    ASSERT_TRUE(info.succeeded());
+    ASSERT_TRUE(info.residual);
+    expect_error_at_most(info.residual->rhs_norm, expected, tolerance);
+    metric.normalize_start(v);
+    expect_error_at_most(norm_or_inner_product<S>(metric, v), R{1}, R{64} * C::epsilon());
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, FiniteElementMassAndStiffness, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  using T = SymmetricSpectralTransform;
+  constexpr std::size_t n = 8;
+  // Dirichlet stiffness u K with K = tridiag(-1,2,-1) and mass M = I - K/6.
+  // The leading minors of 6M give its inverse without solving at extreme scales.
+  std::array<R, n + 1> minor{1, 4};
+  for (std::size_t i = 2; i <= n; ++i)
+    minor[i] = R{4} * minor[i - 1] - minor[i - 2];
+  std::vector<S> mass(n * n), direct(n * n), inverse(n * n);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = i; j < n; ++j)
+    {
+      R const delta = i == j ? R{1} : R{};
+      R const sign = (i + j) % 2 ? R{-1} : R{1};
+      R const m_inv = R{6} * sign * minor[i] * minor[n - 1 - j] / minor[n];
+      R const k_inv = static_cast<R>((i + 1) * (n - j)) / static_cast<R>(n + 1);
+      mass[i * n + j] = mass[j * n + i] = S((R{4} * delta + (j == i + 1 ? R{1} : R{})) / R{6});
+      direct[i * n + j] = direct[j * n + i] = S(R{6} * (m_inv - delta));
+      inverse[i * n + j] = inverse[j * n + i] = S(k_inv - delta / R{6});
+    }
+  DenseHostVectorOps<S> b(n, mass);
+  struct Metric
+  {
+      S metric_inner_product(V const& x, V const& y)
+      {
+        S sum{};
+        for (std::size_t i = 0; i < y.values.size(); ++i)
+        {
+          S row = (R{2} / R{3}) * y.values[i];
+          if (i > 0) row += y.values[i - 1] / R{6};
+          if (i + 1 < y.values.size()) row += y.values[i + 1] / R{6};
+          sum += uni20::conj(x.values[i]) * row;
+        }
+        return sum;
+      }
+  } metric;
+  V start{std::vector<S>(n)};
+  start.values[0] = S{1};
+  R const cosine = uni20::math::cos(uni20::pi<R> / static_cast<R>(n + 1));
+  // Four exponent bits of headroom keep both OP and its inverse representable.
+  R const small = R{4} * uni20::numeric_limits<R>::min();
+  for (R u : {small, R{1} / large_scale<C>(), uni20::math::sqrt(small), R{1}, R{1} / uni20::math::sqrt(small),
+              large_scale<C>(), R{1} / small})
+  {
+    SCOPED_TRACE(uni20::math::ilogb(u));
+    for (T transform : {T::GeneralizedInverse, T::ShiftInvert})
+    {
+      bool const inverted = transform == T::ShiftInvert;
+      auto matrix = inverted ? inverse : direct;
+      R const scale = inverted ? R{1} / u : u;
+      for (auto& a : matrix)
+        a *= scale;
+      DenseHostVectorOps<S> op(n, matrix);
+      for (auto selection : {SpectrumPart::LargestAlgebraic, SpectrumPart::SmallestAlgebraic})
+      {
+        SCOPED_TRACE(inverted ? "shift-invert" : "direct");
+        SCOPED_TRACE(selection == SpectrumPart::LargestAlgebraic ? "largest" : "smallest");
+        auto result = symmetric_lanczos_restarted_generalized_transformed<S>(
+            op, b, metric, start, {.spectrum = selection}, {.transform = transform});
+        ASSERT_EQ(result.status, 0);
+        // The common sine modes have cosines +/- cos(pi/(n+1)) at the two ends.
+        bool const smallest = (selection == SpectrumPart::SmallestAlgebraic) != inverted;
+        R const c = smallest ? cosine : -cosine;
+        R const expected = R{6} * (R{1} - c) / (R{2} + c);
+        expect_error_at_most(result.eigenvalues.at(0) / u, expected, R{256} * C::epsilon() * expected);
+        auto const& v = result.eigenvectors.at(0);
+        expect_error_at_most(metric.metric_inner_product(v, v), S{1}, R{128} * C::epsilon());
+      }
+    }
+  }
+  EXPECT_EQ(b.matvec_count(), 0);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsUnrepresentableNorm, KrylovCases::Projected)
@@ -352,6 +482,22 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, SmallOperatorDoesNotCauseFalseBreakdown, K
     check(R{4} * root);
     check(root / R{4});
   }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, GmresRejectsNaNWithEitherNormInterface, KrylovCases::All)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  DenseHostVector<S> x{{C::scalar(0)}}, rhs{{C::scalar(quiet_nan<C>(), C::real(0))}};
+  auto reject = [&](auto& op) {
+    auto info = gmres_with_info<S>(op, op, x, rhs, {.relative_tolerance = C::epsilon()}, C::precision());
+    EXPECT_EQ(info.status, GmresStatus::nonfinite_input);
+    EXPECT_EQ(info.operator_applications, 0);
+  };
+  DenseHostVectorOps<S> ops(1, {C::scalar(1)});
+  DotOnly<S> dot(1, {C::scalar(1)});
+  reject(ops);
+  reject(dot);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovRange, GmresMeasuresTinyRightHandSideWithoutNormHook, KrylovCases::Fixed)
