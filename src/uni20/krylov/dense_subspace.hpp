@@ -15,6 +15,10 @@
 namespace uni20::krylov
 {
 
+/// \brief A vector scalar whose real component has a configured tridiagonal eigensolver.
+template <class S>
+concept LanczosScalar = RealOrComplex<S> && linalg::TridiagonalEigenReal<make_real_t<S>>;
+
 /// \brief Eigenvalues and optional eigenvectors of a symmetric tridiagonal matrix.
 /// \tparam Scalar Real scalar type.
 
@@ -253,68 +257,34 @@ inline std::vector<std::size_t> complete_leading_index_order(std::size_t count,
 
 } // namespace detail
 
-template <uni20::LapackReal Scalar>
-std::vector<Scalar> symmetric_tridiagonal_eigenvalues(std::vector<Scalar> diagonal, std::vector<Scalar> subdiagonal)
+/// \brief Solve a symmetric tridiagonal projection in ascending eigenvalue order.
+/// \details The returned columns are normalized eigenvectors. Without vectors the
+///          matrix is empty. Runtime-precision diagonal entries must have at least
+///          the requested precision.
+/// \param p Finite working precision, required for runtime scalars.
+template <linalg::TridiagonalEigenReal Scalar>
+TridiagonalEigensystem<Scalar> symmetric_tridiagonal_eigensystem(std::vector<Scalar> diagonal,
+                                                                 std::vector<Scalar> subdiagonal, bool compute_vectors,
+                                                                 Precision p = native_precision<Scalar>())
 {
+  require_precision<Scalar>(p);
+  (void)p.bit_count();
   std::size_t const n = diagonal.size();
-  if (subdiagonal.size() + 1 != n && !(n == 0 && subdiagonal.empty()))
-  {
-    throw std::invalid_argument("symmetric_tridiagonal_eigenvalues received inconsistent diagonal sizes");
-  }
-  if (n == 0)
-  {
-    return diagonal;
-  }
+  if (subdiagonal.size() != (n ? n - 1 : 0))
+    throw std::invalid_argument("symmetric_tridiagonal_eigensystem received inconsistent diagonal sizes");
 
-  uni20::DenseMatrix<Scalar> no_eigenvectors(0, 0);
-  uni20::linalg::symmetric_tridiagonal_eigen(std::span<Scalar>(diagonal), std::span<Scalar>(subdiagonal),
-                                             no_eigenvectors, false);
-  return diagonal;
+  auto const order = compute_vectors ? n : 0;
+  DenseMatrix<Scalar> z(order, order, p);
+  if (n) linalg::symmetric_tridiagonal_eigen(std::span(diagonal), std::span(subdiagonal), z, compute_vectors, p);
+  return {std::move(diagonal), std::move(z)};
 }
 
-/// \brief Solve a real symmetric tridiagonal eigensystem through LAPACK `sterf` or `steqr`.
-///
-/// \details `diagonal` has length `n`; `subdiagonal` has length `n - 1`.
-///          Eigenvalues are returned in ascending order. If `compute_vectors`
-///          is false, LAPACK `sterf` is used. If `compute_vectors` is true,
-///          LAPACK `steqr` is used and `eigenvectors` is an `n`-by-`n`
-///          column-major matrix whose columns are the normalized eigenvectors.
-/// \tparam Scalar Real scalar type satisfying `uni20::LapackReal`.
-/// \param diagonal Main diagonal of the tridiagonal matrix.
-/// \param subdiagonal Subdiagonal/superdiagonal entries.
-/// \param compute_vectors Whether to compute eigenvectors.
-/// \return Eigenvalues and, optionally, eigenvectors.
-template <uni20::LapackReal Scalar>
-TridiagonalEigensystem<Scalar> symmetric_tridiagonal_eigensystem(std::vector<Scalar> diagonal,
-                                                                 std::vector<Scalar> subdiagonal, bool compute_vectors)
+/// \brief Return the ascending eigenvalues of a real symmetric tridiagonal projection.
+template <linalg::TridiagonalEigenReal Scalar>
+std::vector<Scalar> symmetric_tridiagonal_eigenvalues(std::vector<Scalar> diagonal, std::vector<Scalar> subdiagonal,
+                                                      Precision p = native_precision<Scalar>())
 {
-  std::size_t const n = diagonal.size();
-  if (subdiagonal.size() + 1 != n && !(n == 0 && subdiagonal.empty()))
-  {
-    throw std::invalid_argument("symmetric_tridiagonal_eigensystem received inconsistent diagonal sizes");
-  }
-
-  TridiagonalEigensystem<Scalar> result;
-  if (!compute_vectors)
-  {
-    result.eigenvalues = symmetric_tridiagonal_eigenvalues(std::move(diagonal), std::move(subdiagonal));
-    result.eigenvectors = uni20::DenseMatrix<Scalar>(0, 0);
-    return result;
-  }
-
-  result.eigenvalues = std::move(diagonal);
-  if (n == 0)
-  {
-    result.eigenvectors = uni20::DenseMatrix<Scalar>(0, 0);
-    return result;
-  }
-
-  uni20::DenseMatrix<Scalar> z(n, n);
-  uni20::linalg::symmetric_tridiagonal_eigen(std::span<Scalar>(result.eigenvalues), std::span<Scalar>(subdiagonal), z,
-                                             true);
-
-  result.eigenvectors = std::move(z);
-  return result;
+  return symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), false, p).eigenvalues;
 }
 
 /// \brief Solve a real symmetric tridiagonal eigensystem through LAPACK `stevd`.

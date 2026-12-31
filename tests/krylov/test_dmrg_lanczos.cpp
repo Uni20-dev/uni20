@@ -1,5 +1,7 @@
 #include "krylov_precision.hpp"
 #include <uni20/krylov/dense_host_vector.hpp>
+#include <uni20/krylov/symmetric_lanczos.hpp>
+#include <uni20/linalg/ops/self_adjoint_eigh.hpp>
 #include <uni20/tensor_network/dmrg_lanczos.hpp>
 
 #include <gtest/gtest.h>
@@ -7,10 +9,74 @@
 #include <cmath>
 #include <complex>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace
 {
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+// Accumulate products of the stored vector entries at twice the solver precision.
+class WideReductionOps : public uni20::krylov::DenseHostVectorOps<uni20::mpreal> {
+    using R = uni20::mpreal;
+    using Vector = uni20::krylov::DenseHostVector<R>;
+
+  public:
+    using DenseHostVectorOps::DenseHostVectorOps;
+
+    R inner_product(Vector const& x, Vector const& y)
+    {
+      auto const high = uni20::Precision::bits(256);
+      R sum(0, high);
+      for (std::size_t i = 0; i < x.values.size(); ++i)
+        sum += uni20::assume_exact(x.values[i]).at(high) * uni20::assume_exact(y.values[i]).at(high);
+      return sum;
+    }
+
+    R norm(Vector const& x) { return uni20::math::sqrt(this->inner_product(x, x)); }
+};
+
+TEST(LanczosPrecision, RoundsWiderReductionsAcrossRestarts)
+{
+  using namespace uni20::krylov;
+  using R = uni20::mpreal;
+  auto const p = uni20::Precision::bits(128);
+  auto const epsilon = uni20::numeric_limits<R>::epsilon(p);
+  std::vector<R> diagonal(16);
+  std::vector<R> identity(16);
+  for (int i = 0; i < 4; ++i)
+  {
+    diagonal[5 * i] = R{i + 1};
+    identity[5 * i] = R{1};
+  }
+  WideReductionOps ops(4, std::move(diagonal));
+  WideReductionOps metric(4, std::move(identity));
+  DenseHostVector<R> const start{{R{1}, R{1}, R{1}, R{1}}};
+  SymmetricEigenParams<R> params;
+  params.krylov_dimension = 4;
+  params.tolerance = R{64} * epsilon;
+  params.diagnostics = KrylovDiagnosticsLevel::Summary;
+  auto check = [&](auto const& result, bool restarted) {
+    ASSERT_EQ(result.status, 0);
+    ASSERT_EQ(result.eigenvalues.size(), 1u);
+    EXPECT_EQ(result.eigenvalues.front().precision(), p);
+    EXPECT_LE(uni20::math::abs(result.eigenvalues.front() - R{4}), R{128} * epsilon);
+    if (restarted)
+    {
+      ASSERT_TRUE(result.diagnostics.has_value());
+      EXPECT_GT(result.diagnostics->restart_count, 0);
+    }
+  };
+  check(symmetric_lanczos_standard<R>(ops, start, params, p), false);
+  auto const local = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, start, {}, p);
+  EXPECT_EQ(local.energy.precision(), p);
+  EXPECT_LE(uni20::math::abs(local.energy - R{1}), R{128} * epsilon);
+
+  params.krylov_dimension = 3;
+  check(symmetric_lanczos_restarted_standard<R>(ops, start, params, p), true);
+  check(symmetric_lanczos_restarted_generalized_transformed<R>(ops, metric, start, params, {}, p), true);
+}
+#endif
 
 TEST(DmrgCoverage, RegisteredProbesMatchDeclaredMatrix)
 {
@@ -18,7 +84,7 @@ TEST(DmrgCoverage, RegisteredProbesMatchDeclaredMatrix)
 }
 
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullReorthogonalization,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -29,7 +95,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullR
   uni20::krylov::DenseHostVectorOps<R> ops(6, std::move(matrix));
   Vector const initial{{R{1}, R{1}, R{1}, R{1}, R{1}, R{1}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial);
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {}, C::precision());
 
   EXPECT_EQ(result.iteration_count, 4);
   EXPECT_EQ(result.matvec_count, 4);
@@ -41,12 +107,12 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, PerformsExactlyFourMatvecsWithoutFullR
   EXPECT_LT(result.energy, R{11} / R{10});
   EXPECT_GT(result.residual_bound, R{0});
   R norm_squared = R{0};
-  for (R const value : result.vector.values)
+  for (R const& value : result.vector.values)
     norm_squared += value * value;
   expect_error_at_most(norm_squared, R{1}, R{64} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -54,7 +120,8 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown
   uni20::krylov::DenseHostVectorOps<R> ops(3, {R{2}, R{0}, R{0}, R{0}, R{3}, R{0}, R{0}, R{0}, R{4}});
   Vector const initial{{R{1}, R{0}, R{0}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {.matvec_iterations = 4});
+  auto const result =
+      uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {.matvec_iterations = 4}, C::precision());
 
   EXPECT_EQ(result.iteration_count, 1);
   EXPECT_EQ(result.matvec_count, 1);
@@ -64,7 +131,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown
   expect_error_at_most(uni20::math::abs(result.vector.values[0]), R{1}, R{8} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, KeepsTheFixedBudgetForAUniformlySmallHamiltonian, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, KeepsTheFixedBudgetForAUniformlySmallHamiltonian, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -75,14 +142,15 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, KeepsTheFixedBudgetForAUniformlySmallH
   uni20::krylov::DenseHostVectorOps<R> ops(6, std::move(matrix));
   Vector const initial{{R{1}, R{1}, R{1}, R{1}, R{1}, R{1}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial);
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {}, C::precision());
 
   EXPECT_EQ(result.matvec_count, 4);
   EXPECT_GT(result.energy, C::epsilon() * C::epsilon());
   EXPECT_LT(result.energy, R{11} / R{10} * C::epsilon() * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesUniformlyTinyInitialAndResidualVectors, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesUniformlyTinyInitialAndResidualVectors,
+                         KrylovCases::FixedLanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -91,7 +159,8 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesUniformlyTinyInitialAndResid
   uni20::krylov::DenseHostVectorOps<R> ops(2, {R{0}, tiny, tiny, R{0}});
   Vector const initial{{tiny, R{0}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {.matvec_iterations = 2});
+  auto const result =
+      uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {.matvec_iterations = 2}, C::precision());
 
   EXPECT_EQ(result.matvec_count, 2);
   EXPECT_TRUE(uni20::isfinite(result.energy));
@@ -101,7 +170,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesUniformlyTinyInitialAndResid
   expect_error_at_most(uni20::math::hypot(result.vector.values[0], result.vector.values[1]), R{1}, R{8} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBoundary, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBoundary, KrylovCases::FixedLanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -111,7 +180,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBound
   ASSERT_TRUE(uni20::math::isinf(R{1} / boundary));
   Vector const initial{{boundary}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial);
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {}, C::precision());
 
   ASSERT_EQ(result.vector.values.size(), 1U);
   EXPECT_TRUE(uni20::isfinite(result.vector.values[0]));
@@ -119,12 +188,12 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBound
 }
 
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ProjectionImaginaryToleranceUsesTheLocalActionScale,
-                         KrylovCases::ProjectedComplex)
+                         KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using Scalar = uni20::complex<R>;
-  Scalar const projected{-R{1}, R{256} * C::epsilon()};
+  Scalar const projected{C::real(-1), R{256} * C::epsilon()};
 
   EXPECT_THROW((void)uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected), std::runtime_error);
   EXPECT_NO_THROW({
@@ -133,7 +202,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ProjectionImaginaryToleranceUsesTheLoc
   });
 }
 
-UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, SupportsComplexHermitianLocalWavefunctions, KrylovCases::ProjectedComplex)
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, SupportsComplexHermitianLocalWavefunctions, KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -143,11 +212,51 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, SupportsComplexHermitianLocalWavefunct
       2, {Scalar{R{2}, R{0}}, Scalar{R{0}, R{1}}, Scalar{R{0}, -R{1}}, Scalar{R{3}, R{0}}});
   Vector const initial{{Scalar{R{1}, R{0}}, Scalar{R{0}, R{0}}}};
 
-  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<Scalar>(ops, initial, {.matvec_iterations = 4});
+  auto const result =
+      uni20::tensor_network::dmrg_lanczos_ground_state<Scalar>(ops, initial, {.matvec_iterations = 4}, C::precision());
 
   EXPECT_EQ(result.matvec_count, 2);
-  expect_error_at_most(result.energy, (R{5} - uni20::math::sqrt(R{5})) / R{2}, R{64} * C::epsilon());
+  expect_error_at_most(result.energy, (R{5} - uni20::math::sqrt(C::real(5))) / R{2}, R{64} * C::epsilon());
   EXPECT_LT(result.residual_bound, R{64} * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, HeisenbergChainMatchesExactDiagonalization, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  // Open spin-1/2 chain, sum of S_i dot S_{i+1}. Basis state i has
+  // one down spin at i. Each adjacent exchange moves it by one site.
+  constexpr int n = 4;
+  uni20::DenseMatrix<R> h(n, n, C::precision());
+  std::vector<S> matrix(n * n, C::scalar(0));
+  for (int i = 0; i < n; ++i)
+  {
+    h[i, i] = C::real(i == 0 || i == n - 1 ? 1 : -1) / C::real(4);
+    if (i > 0) h[i - 1, i] = h[i, i - 1] = C::real(1) / C::real(2);
+  }
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j)
+      matrix[i * n + j] = C::scalar(h[i, j], C::real(0));
+
+  // The end site is cyclic for this irreducible tridiagonal Hamiltonian.
+  uni20::krylov::DenseHostVectorOps<S> ops(n, std::move(matrix));
+  uni20::krylov::DenseHostVector<S> start{{C::scalar(1, 1), C::scalar(0), C::scalar(0), C::scalar(0)}};
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<S>(ops, start, {}, C::precision());
+  ASSERT_EQ(result.matvec_count, n);
+  C::expect_precision(result.energy);
+  auto const [eigenvalues, eigenvectors] = uni20::linalg::eigh(uni20::linalg::LapackBackend{}, h, C::precision());
+  R const tol = C::real(64) * C::epsilon();
+  expect_error_at_most(result.energy, eigenvalues[0], tol);
+  expect_error_at_most(result.energy, -C::real(1) / C::real(4) - uni20::math::sqrt(C::real(2)) / C::real(2), tol);
+
+  auto residual = ops.allocate_like(start);
+  ops.matvec(residual, result.vector);
+  ops.axpy(residual, C::scalar(-result.energy, C::real(0)), result.vector);
+  EXPECT_LE(ops.norm(residual), tol);
+  expect_error_at_most(ops.norm(result.vector), C::real(1), tol);
+  for (auto const& v : result.vector.values)
+    C::expect_precision(v);
 }
 
 TEST(DmrgLanczosTest, RejectsAZeroIterationBudget)

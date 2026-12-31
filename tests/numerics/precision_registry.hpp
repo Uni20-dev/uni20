@@ -451,9 +451,11 @@ template <class C> constexpr ProbeCoverage probe_coverage(PrecisionProbe probe)
       case ProjectedTridiagonalResolvesGap:
         if constexpr (C::is_complex) return {"not_applicable", "Hermitian tridiagonal projection is real"};
         [[fallthrough]];
+      case LanczosResolvesGapAndResidual:
+        if constexpr (!C::tridiagonal_eigen) return {"unavailable", "enable the real MPLAPACK eigensolver"};
+        break;
       case ScaledEigenpairs:
       case ProjectedScaleAtBreakdown:
-      case LanczosResolvesGapAndResidual:
       case ArnoldiResolvesGap:
       case ExponentialActionRetainsIncrement:
         if constexpr (!C::projected_lapack)

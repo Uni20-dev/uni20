@@ -95,6 +95,16 @@ template <typename Scalar> class DenseHostVectorAlgebra {
       dst.values = src.values;
     }
 
+    /// \brief Copy an initial vector into runtime-precision solver storage.
+    void copy(DenseHostVector<Scalar>& dst, DenseHostVector<Scalar> const& src, Precision p)
+      requires has_runtime_precision_v<Scalar>
+    {
+      require_same_size(dst, src);
+      ++copy_count_;
+      for (std::size_t i = 0; i < src.values.size(); ++i)
+        dst.values[i] = scalar_at_precision<Scalar>(src.values[i], p);
+    }
+
     void axpy(DenseHostVector<Scalar>& y, Scalar alpha, DenseHostVector<Scalar> const& x)
     {
       require_same_size(y, x);

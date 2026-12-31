@@ -40,6 +40,10 @@ template <PrecisionKind Kind, bool IsComplex> struct CaseInfo
     // accidentally removing a supported scalar must fail compilation/testing.
     static constexpr bool projected_lapack = Kind == PrecisionKind::float32 || Kind == PrecisionKind::float64 ||
                                              (Kind == PrecisionKind::float128 && UNI20_HAS_MPLAPACK_FLOAT128);
+    // Hermitian Lanczos uses a real projection even for complex vectors.
+    static constexpr bool tridiagonal_eigen = projected_lapack ||
+        (Kind == PrecisionKind::float80 && UNI20_HAS_MPLAPACK_FLOAT80) ||
+        ((Kind == PrecisionKind::mp128 || Kind == PrecisionKind::mp256) && UNI20_HAS_MPLAPACK_MPREAL);
     // GEMM/solve provider coverage can grow independently of projected solvers.
     static constexpr bool binary80_provider = Kind == PrecisionKind::float80;
 

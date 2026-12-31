@@ -7,6 +7,10 @@
  */
 
 #include "common.hpp"
+#if UNI20_HAS_MPLAPACK_MPREAL || UNI20_HAS_MPLAPACK_FLOAT80
+#include "packed_decomposition_capabilities.hpp"
+#include <uni20/linalg/backends/packed_matrix.hpp>
+#endif
 #include <uni20/backend/blas/blas_int.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/common/trace.hpp>
@@ -25,11 +29,19 @@
 
 namespace uni20::linalg
 {
+/// \brief Real scalar types with a configured symmetric tridiagonal eigensolver.
+template <class S>
+concept TridiagonalEigenReal = uni20::LapackReal<S>
+#if UNI20_HAS_MPLAPACK_MPREAL || UNI20_HAS_MPLAPACK_FLOAT80
+                               || (Real<S> && packed_detail::EighScalar<S>)
+#endif
+    ;
+
 namespace lapack_detail
 {
 
 /// \brief Report compile-time eligibility for resolved LAPACK tridiagonal eigensystem dispatch.
-template <uni20::LapackReal Scalar, uni20::MutableRankedStridedMdspanLike<2> EigenvectorMdspan>
+template <TridiagonalEigenReal Scalar, uni20::MutableRankedStridedMdspanLike<2> EigenvectorMdspan>
 consteval auto tridiagonal_eigen_acceptance()
 {
   using vector_scalar = std::remove_cv_t<typename EigenvectorMdspan::element_type>;
@@ -92,10 +104,12 @@ KernelAttempt try_tridiagonal_eigen(symmetric_tridiagonal_eigen_op const& op, st
 } // namespace lapack_detail
 
 /// \brief Report eligibility for a host-accessible mdspec tridiagonal eigensystem.
-template <uni20::LapackReal Scalar, uni20::MutableRankedStridedMdspecLike<2> EigenvectorMdspan>
-  requires uni20::HostWritableMdspec<EigenvectorMdspan>
+template <TridiagonalEigenReal Scalar, uni20::MutableRankedStridedMdspecLike<2> EigenvectorMdspan, class... P>
+  requires uni20::HostWritableMdspec<EigenvectorMdspan> &&
+           ((has_runtime_precision_v<Scalar> && sizeof...(P) == 1 && (std::same_as<P, Precision> && ...)) ||
+            (!has_runtime_precision_v<Scalar> && sizeof...(P) == 0))
 consteval auto kernel_accepts_types(LapackBackend const&, symmetric_tridiagonal_eigen_op const&, std::span<Scalar>&,
-                                    std::span<Scalar>&, EigenvectorMdspan&)
+                                    std::span<Scalar>&, EigenvectorMdspan&, P...)
 {
   using vector_span = uni20::host_write_mdspan_t<EigenvectorMdspan>;
   constexpr auto acceptance = lapack_detail::tridiagonal_eigen_acceptance<Scalar, vector_span>();
@@ -106,13 +120,43 @@ consteval auto kernel_accepts_types(LapackBackend const&, symmetric_tridiagonal_
 }
 
 /// \brief Resolve host access and run LAPACK tridiagonal eigenanalysis.
-template <class Scalar, class EigenvectorMdspan>
+template <class Scalar, class EigenvectorMdspan, class... P>
 KernelAttempt try_kernel(LapackBackend, symmetric_tridiagonal_eigen_op const& operation, std::span<Scalar> diagonal,
-                         std::span<Scalar> subdiagonal, EigenvectorMdspan& eigenvectors)
+                         std::span<Scalar> subdiagonal, EigenvectorMdspan& eigenvectors, P... precision)
 {
-  auto access = acquire_host_write_access_sync(eigenvectors);
-  auto span = access.mdspan();
-  return lapack_detail::try_tridiagonal_eigen(operation, diagonal, subdiagonal, span);
+#if UNI20_HAS_MPLAPACK_MPREAL || UNI20_HAS_MPLAPACK_FLOAT80
+  if constexpr (packed_detail::EighScalar<Scalar>)
+  {
+    // Use the same packed provider as dense eigh. Only the upper triangle is read.
+    auto const p = packed_detail::working_precision<Scalar>(precision...);
+    auto const n = diagonal.size();
+    if (!n) return KernelAttempt::success;
+    DenseMatrix<Scalar> work(n, n, p);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      work[i, i] = scalar_at_precision<Scalar>(diagonal[i], p);
+      if (i) work[i - 1, i] = scalar_at_precision<Scalar>(subdiagonal[i - 1], p);
+    }
+    // The original entries can carry more bits than the returned eigenvalues.
+    if constexpr (has_runtime_precision_v<Scalar>)
+      for (auto& entry : diagonal)
+        entry.reset(p);
+    mplapack::eigh(n, packed_detail::values(work), diagonal, operation.compute_vectors, 'U', p);
+    if (operation.compute_vectors)
+    {
+      auto access = acquire_host_write_access_sync(eigenvectors);
+      auto span = access.mdspan();
+      packed_detail::unpack(work, span);
+    }
+    return KernelAttempt::success;
+  }
+  else
+#endif
+  {
+    auto access = acquire_host_write_access_sync(eigenvectors);
+    auto span = access.mdspan();
+    return lapack_detail::try_tridiagonal_eigen(operation, diagonal, subdiagonal, span);
+  }
 }
 
 } // namespace uni20::linalg

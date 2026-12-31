@@ -5,8 +5,12 @@ MPLAPACK's serial MPFR/MPC routines through `BlasBackend` and `LapackBackend`.
 It supports real and complex GEMM, square solves, [reusable LU and log determinants](lu.md),
 reduced QR/LQ, [QR and SVD least squares](least_squares.md), [LU condition estimates](lu.md#reciprocal-condition-estimates), symmetric/Hermitian
 eigensystems, SVD, and general eigensystems.
-It does not extend the native raw-pointer LAPACK scalar traits, Krylov support,
-Schur routines, or GPU arithmetic.
+The real symmetric solver also handles the tridiagonal projections for
+symmetric and Hermitian Lanczos, including the local DMRG solver. The
+[Krylov precision table](../krylov/precision_validation.md) lists supported
+algorithms by scalar family. Arnoldi and projected exponential actions
+remain unavailable for MPFR/MPC. The native raw-pointer LAPACK traits,
+Schur routines and GPU arithmetic are unchanged.
 
 ## Configuration
 
@@ -370,11 +374,11 @@ public frontends or weakening the existing tensor and async contracts.
    [LU refinement](lu_refinement.md) now reuses GETRF/GETRS with separate
    factor, working and residual arithmetic. Its diagnostics and updates use
    scalar host arithmetic; MPLAPACK eligibility depends on the factor scalar.
-5. **Remaining dense capabilities.** Add tridiagonal eigensolvers, Schur
-   decomposition/reordering and any further routines required by projected
-   algorithms. Their precision and scalar eligibility need explicit coverage;
-   dense QR/SVD support does not automatically enable them.
-6. **Projected algorithms and allocation costs.** Enable MPFR Krylov paths only
+5. **Remaining dense capabilities.** Lanczos uses the dense symmetric solver
+   on a packed real tridiagonal projection. Direct tridiagonal routines, Schur
+   decomposition/reordering and other projected routines still need separate
+   precision and scalar eligibility checks.
+6. **Projected algorithms and allocation costs.** Enable further MPFR Krylov paths only
    once their required dense routines, constants, tolerances and workspaces are
    precision-generic and validated. Remove redundant host/provider packing where
    measurements justify it; preserve logical accessor semantics and the owning

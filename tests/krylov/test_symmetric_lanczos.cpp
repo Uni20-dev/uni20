@@ -50,9 +50,10 @@ template <class R> std::vector<R> two_dimensional_laplacian(std::size_t nx)
   return matrix;
 }
 
-template <class R> std::vector<R> exact_two_dimensional_laplacian_eigenvalues(std::size_t nx)
+template <class C, class R = typename C::real_type>
+std::vector<R> exact_two_dimensional_laplacian_eigenvalues(std::size_t nx)
 {
-  constexpr R pi = uni20::pi<R>;
+  R const pi = uni20::pi<R> * C::real(1);
   std::vector<R> eigenvalues;
   eigenvalues.reserve(nx * nx);
   for (std::size_t row = 1; row <= nx; ++row)
@@ -69,9 +70,10 @@ template <class R> std::vector<R> exact_two_dimensional_laplacian_eigenvalues(st
 }
 
 template <class R>
-uni20::DenseMatrix<R> tridiagonal_matrix(std::vector<R> const& diagonal, std::vector<R> const& subdiagonal)
+uni20::DenseMatrix<R> tridiagonal_matrix(std::vector<R> const& diagonal, std::vector<R> const& subdiagonal,
+                                         uni20::Precision p)
 {
-  uni20::DenseMatrix<R> matrix(diagonal.size(), diagonal.size());
+  uni20::DenseMatrix<R> matrix(diagonal.size(), diagonal.size(), p);
   uni20::krylov::laset(matrix, R{0}, R{0}, uni20::krylov::MatrixFill::All);
   for (std::size_t i = 0; i < diagonal.size(); ++i)
   {
@@ -91,7 +93,7 @@ template <class R> uni20::DenseMatrix<R> multiply(uni20::DenseMatrix<R> const& l
   {
     throw std::invalid_argument("test matrix multiplication size mismatch");
   }
-  uni20::DenseMatrix<R> result(lhs.rows(), rhs.cols());
+  uni20::DenseMatrix<R> result(lhs.rows(), rhs.cols(), uni20::precision_of(lhs));
   uni20::krylov::laset(result, R{0}, R{0}, uni20::krylov::MatrixFill::All);
   for (uni20::index_type col = 0; col < rhs.cols(); ++col)
   {
@@ -108,7 +110,7 @@ template <class R> uni20::DenseMatrix<R> multiply(uni20::DenseMatrix<R> const& l
 
 template <class R> uni20::DenseMatrix<R> transpose(uni20::DenseMatrix<R> const& matrix)
 {
-  uni20::DenseMatrix<R> result(matrix.cols(), matrix.rows());
+  uni20::DenseMatrix<R> result(matrix.cols(), matrix.rows(), uni20::precision_of(matrix));
   for (uni20::index_type col = 0; col < matrix.cols(); ++col)
   {
     for (uni20::index_type row = 0; row < matrix.rows(); ++row)
@@ -154,7 +156,8 @@ template <typename Scalar> std::vector<Scalar> diagonal_dense_matrix(std::vector
   return matrix;
 }
 
-template <typename Complex> std::vector<Complex> phase_laplacian_dense_matrix(std::size_t dimension)
+template <class C, class Complex = typename C::scalar_type>
+std::vector<Complex> phase_laplacian_dense_matrix(std::size_t dimension)
 {
   using Real = typename Complex::value_type;
 
@@ -164,7 +167,7 @@ template <typename Complex> std::vector<Complex> phase_laplacian_dense_matrix(st
     matrix[i * dimension + i] = Complex{Real{2}};
     if (i + 1 < dimension)
     {
-      Real const theta = Real{1} / Real{5} + Real{1} / Real{20} * static_cast<Real>(i);
+      Real const theta = C::real(1) / Real{5} + Real{1} / Real{20} * static_cast<Real>(i);
       Complex const upper = -Complex{uni20::math::cos(theta), uni20::math::sin(theta)};
       matrix[i * dimension + i + 1] = upper;
       matrix[(i + 1) * dimension + i] = uni20::conj(upper);
@@ -173,9 +176,10 @@ template <typename Complex> std::vector<Complex> phase_laplacian_dense_matrix(st
   return matrix;
 }
 
-template <class R> std::vector<R> exact_path_laplacian_eigenvalues(std::size_t dimension)
+template <class C, class R = typename C::real_type>
+std::vector<R> exact_path_laplacian_eigenvalues(std::size_t dimension)
 {
-  constexpr R pi = uni20::pi<R>;
+  R const pi = uni20::pi<R> * C::real(1);
   std::vector<R> eigenvalues;
   eigenvalues.reserve(dimension);
   for (std::size_t k = 1; k <= dimension; ++k)
@@ -186,7 +190,7 @@ template <class R> std::vector<R> exact_path_laplacian_eigenvalues(std::size_t d
   return eigenvalues;
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalLargestAlgebraicProblem, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalLargestAlgebraicProblem, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -214,7 +218,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalLargestAlgebraicP
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 2);
   ASSERT_EQ(result.residual_bounds.size(), 2);
@@ -231,7 +235,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalLargestAlgebraicP
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, SolvesImaginaryOffDiagonalHermitianProblem,
-                         KrylovCases::ProjectedComplex)
+                         KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -256,7 +260,7 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, SolvesImaginaryOffDiagonalHermi
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<Complex>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<Complex>(ops, initial, params, C::precision());
 
   R const tolerance = R{256} * C::epsilon();
   ASSERT_EQ(result.status, 0);
@@ -268,7 +272,7 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, SolvesImaginaryOffDiagonalHermi
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, RestartedSolveConvergesOnPhaseTwistedLaplacian,
-                         KrylovCases::ProjectedComplex)
+                         KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -279,7 +283,7 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, RestartedSolveConvergesOnPhaseT
   using uni20::krylov::SymmetricEigenParams;
 
   constexpr std::size_t dimension = 8;
-  DenseHostVectorOps<Complex> ops(dimension, phase_laplacian_dense_matrix<Complex>(dimension));
+  DenseHostVectorOps<Complex> ops(dimension, phase_laplacian_dense_matrix<C>(dimension));
   DenseHostVector<Complex> initial{{Complex{R{1}, R{1} / R{10}}, Complex{R{11} / R{10}, R{-1} / R{5}},
                                     Complex{R{9} / R{10}, R{3} / R{10}}, Complex{R{6} / R{5}, R{-2} / R{5}},
                                     Complex{R{4} / R{5}, R{1} / R{2}}, Complex{R{13} / R{10}, R{-3} / R{5}},
@@ -288,13 +292,13 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, RestartedSolveConvergesOnPhaseT
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
   params.krylov_dimension = 5;
-  params.max_iterations = 80;
+  params.max_iterations = std::max(80, C::digits());
   params.tolerance = R{32} * C::epsilon();
   params.spectrum = SpectrumPart::SmallestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<Complex>(ops, initial, params);
-  std::vector<R> exact = exact_path_laplacian_eigenvalues<R>(dimension);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<Complex>(ops, initial, params, C::precision());
+  std::vector<R> exact = exact_path_laplacian_eigenvalues<C>(dimension);
 
   R const tolerance = R{256} * C::epsilon();
   ASSERT_EQ(result.status, 0);
@@ -306,7 +310,7 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, RestartedSolveConvergesOnPhaseT
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, ShiftInvertSelectorMapsComplexHermitianVectorPath,
-                         KrylovCases::ProjectedComplex)
+                         KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -331,7 +335,8 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, ShiftInvertSelectorMapsComplexH
 
   SymmetricSpectralTransformOptions<R> options;
   options.transform = SymmetricSpectralTransform::ShiftInvert;
-  auto result = uni20::krylov::symmetric_lanczos_restarted_transformed<Complex>(ops, initial, params, options);
+  auto result =
+      uni20::krylov::symmetric_lanczos_restarted_transformed<Complex>(ops, initial, params, options, C::precision());
 
   R const tolerance = R{256} * C::epsilon();
   ASSERT_EQ(result.status, 0);
@@ -341,7 +346,7 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, ShiftInvertSelectorMapsComplexH
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, GeneralizedRegularModeUsesComplexBMetricPath,
-                         KrylovCases::ProjectedComplex)
+                         KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -368,8 +373,8 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, GeneralizedRegularModeUsesCompl
 
   SymmetricSpectralTransformOptions<R> options;
   options.transform = SymmetricSpectralTransform::Regular;
-  auto result = uni20::krylov::symmetric_lanczos_restarted_generalized_transformed<Complex>(op_ops, b_ops, initial,
-                                                                                            params, options);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_generalized_transformed<Complex>(
+      op_ops, b_ops, initial, params, options, C::precision());
 
   R const tolerance = R{256} * C::epsilon();
   ASSERT_EQ(result.status, 0);
@@ -378,7 +383,7 @@ UNI20_PRECISION_TEST_FOR(KrylovHermitianLanczos, GeneralizedRegularModeUsesCompl
   expect_error_at_most(result.eigenvalues[1], R{5}, tolerance);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, BuildsRitzVectorThroughMatrixFreeOps, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, BuildsRitzVectorThroughMatrixFreeOps, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -406,7 +411,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, BuildsRitzVectorThroughMatrixFr
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = true;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 1);
   ASSERT_EQ(result.residual_bounds.size(), 1);
@@ -429,7 +434,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, BuildsRitzVectorThroughMatrixFr
   expect_error_at_most(uni20::math::sqrt(vector_norm), R{1}, R{64} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsUnconvergedTruncatedProjection, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsUnconvergedTruncatedProjection, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -465,7 +470,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsUnconvergedTruncatedProj
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 1);
   ASSERT_EQ(result.residual_bounds.size(), 1);
@@ -477,7 +482,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsUnconvergedTruncatedProj
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsHappyBreakdownBeforeRequestedEigenvalueCount,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -513,7 +518,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsHappyBreakdownBeforeRequ
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 1);
   ASSERT_EQ(result.residual_bounds.size(), 1);
@@ -522,7 +527,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ReportsHappyBreakdownBeforeRequ
   EXPECT_EQ(result.status, 1);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartsUntilZeroEigenvalueConverges, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartsUntilZeroEigenvalueConverges, KrylovCases::Lanczos)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -537,7 +542,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartsUntilZeroEigenvalueConv
   params.spectrum = uni20::krylov::SpectrumPart::SmallestAlgebraic;
   params.krylov_dimension = 5;
   params.max_iterations = 500;
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<S>(ops, start, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<S>(ops, start, params, C::precision());
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.converged_count, 1);
   EXPECT_GT(result.matvec_count, params.krylov_dimension);
@@ -553,7 +558,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartsUntilZeroEigenvalueConv
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveConvergesOnDiagonalLargestAlgebraicProblem,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -574,12 +579,12 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveConvergesOnDiagon
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
   params.krylov_dimension = 5;
-  params.max_iterations = 60;
+  params.max_iterations = std::max(60, C::digits());
   params.tolerance = R{32} * C::epsilon();
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 2);
   EXPECT_EQ(result.status, 0);
@@ -594,7 +599,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveConvergesOnDiagon
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsFullDiagnosticsWhenRequested,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -616,13 +621,13 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsFullDiagno
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
   params.krylov_dimension = 5;
-  params.max_iterations = 60;
+  params.max_iterations = std::max(60, C::digits());
   params.tolerance = R{32} * C::epsilon();
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
   params.diagnostics = KrylovDiagnosticsLevel::Full;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.status, 0);
   ASSERT_TRUE(result.diagnostics.has_value());
@@ -647,7 +652,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsFullDiagno
   EXPECT_EQ(first_cycle.ritz_bounds.size(), first_cycle.ritz_values.size());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsSummaryRestartCount, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsSummaryRestartCount, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -669,13 +674,13 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsSummaryRes
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
   params.krylov_dimension = 5;
-  params.max_iterations = 60;
+  params.max_iterations = std::max(60, C::digits());
   params.tolerance = R{32} * C::epsilon();
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
   params.diagnostics = KrylovDiagnosticsLevel::Summary;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.status, 0);
   ASSERT_TRUE(result.diagnostics.has_value());
@@ -684,7 +689,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsSummaryRes
   EXPECT_TRUE(result.diagnostics->restart_cycles.empty());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalBothEndsProblem, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalBothEndsProblem, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -706,7 +711,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalBothEndsProblem, 
   params.spectrum = SpectrumPart::BothEnds;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params, C::precision());
 
   std::sort(result.eigenvalues.begin(), result.eigenvalues.end());
   ASSERT_EQ(result.eigenvalues.size(), 3);
@@ -716,7 +721,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesDiagonalBothEndsProblem, 
   expect_error_at_most(result.eigenvalues[2], R{9}, R{64} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveHandlesExactBreakdown, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveHandlesExactBreakdown, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -753,7 +758,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveHandlesExactBreak
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 1);
   ASSERT_EQ(result.residual_bounds.size(), 1);
@@ -765,7 +770,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveHandlesExactBreak
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveUsesBreakdownToleranceForTinyResidual,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -793,7 +798,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveUsesBreakdownTole
   params.spectrum = SpectrumPart::SmallestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 1);
   EXPECT_EQ(result.status, 0);
@@ -805,7 +810,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveUsesBreakdownTole
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsUnconvergedWhenIterationLimitIsReached,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -831,7 +836,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartedSolveReportsUnconverge
   params.spectrum = SpectrumPart::LargestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_standard<R>(ops, initial, params, C::precision());
 
   EXPECT_EQ(result.status, 1);
   EXPECT_EQ(result.eigenvalues.size(), static_cast<std::size_t>(result.converged_count));
@@ -875,7 +880,7 @@ TEST(KrylovSymmetricLanczos, RestartedSolveRejectsInvalidRestartDimensions)
                std::invalid_argument);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RitzConvergenceUsesMachinePrecisionFloor, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RitzConvergenceUsesMachinePrecisionFloor, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -891,13 +896,13 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RitzConvergenceUsesMachinePreci
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionImaginaryToleranceUsesLocalActionScale,
-                         KrylovCases::ProjectedComplex)
+                         KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using Complex = uni20::complex<R>;
 
-  Complex const projected_diagonal{R{0}, R{1000} * C::epsilon()};
+  Complex const projected_diagonal{C::real(0), R{1000} * C::epsilon()};
 
   EXPECT_THROW((void)uni20::krylov::detail::hermitian_projection_scalar(projected_diagonal), std::runtime_error);
   EXPECT_NO_THROW({
@@ -906,7 +911,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionImaginaryTol
   });
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionScaleUsesRealActionNorm, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionScaleUsesRealActionNorm, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -923,19 +928,19 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, HermitianProjectionScaleUsesRea
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsLargestAlgebraicRestartShiftsByResidualBound,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{-R{10}, -R{3}, -R{1}, R{2}, R{4}, R{9}};
-  std::vector<R> bounds{R{1}, R{10}, R{2}, R{4}, R{3}, R{5}};
+  std::vector<R> values{C::real(-10), C::real(-3), C::real(-1), C::real(2), C::real(4), C::real(9)};
+  std::vector<R> bounds{C::real(1), C::real(10), C::real(2), C::real(4), C::real(3), C::real(5)};
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
-  params.tolerance = R{1} / R{2};
+  params.tolerance = C::real(1) / R{2};
   params.spectrum = SpectrumPart::LargestAlgebraic;
 
   auto selection = uni20::krylov::select_symmetric_restart(values, bounds, params, 4);
@@ -948,15 +953,15 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsLargestAlgebraicRestartS
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsLargestMagnitudeRestartShiftsByResidualBound,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{-R{10}, -R{3}, -R{1}, R{2}, R{4}, R{9}};
-  std::vector<R> bounds{R{1}, R{10}, R{2}, R{4}, R{3}, R{5}};
+  std::vector<R> values{C::real(-10), C::real(-3), C::real(-1), C::real(2), C::real(4), C::real(9)};
+  std::vector<R> bounds{C::real(1), C::real(10), C::real(2), C::real(4), C::real(3), C::real(5)};
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
@@ -972,20 +977,20 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsLargestMagnitudeRestartS
   EXPECT_EQ(selection.converged_count, 2);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsThickRestartRetainedRitzValues, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsThickRestartRetainedRitzValues, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{-R{10}, -R{3}, -R{1}, R{2}, R{4}, R{9}};
-  std::vector<R> bounds{R{1}, R{10}, R{2}, R{4}, R{3}, R{5}};
+  std::vector<R> values{C::real(-10), C::real(-3), C::real(-1), C::real(2), C::real(4), C::real(9)};
+  std::vector<R> bounds{C::real(1), C::real(10), C::real(2), C::real(4), C::real(3), C::real(5)};
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
   params.retained_ritz_count = 4;
-  params.tolerance = R{1} / R{2};
+  params.tolerance = C::real(1) / R{2};
   params.spectrum = SpectrumPart::LargestAlgebraic;
 
   auto selection = uni20::krylov::select_symmetric_restart(values, bounds, params, 4);
@@ -998,15 +1003,15 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsThickRestartRetainedRitz
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SelectsBothEndsRestartShiftsFromMiddleByResidualBound,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{-R{10}, -R{3}, -R{1}, R{2}, R{4}, R{9}};
-  std::vector<R> bounds{R{1}, R{10}, R{2}, R{4}, R{3}, R{5}};
+  std::vector<R> values{C::real(-10), C::real(-3), C::real(-1), C::real(2), C::real(4), C::real(9)};
+  std::vector<R> bounds{C::real(1), C::real(10), C::real(2), C::real(4), C::real(3), C::real(5)};
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 3;
@@ -1038,15 +1043,15 @@ TEST(KrylovSymmetricLanczos, RejectsBothEndsSingleRequestedEigenvalue)
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartPlanProtectsZeroBoundUnwantedRitzValues,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{-R{10}, -R{3}, -R{1}, R{2}, R{4}, R{9}};
-  std::vector<R> bounds{R{1}, R{0}, R{2}, R{0}, R{3}, R{5}};
+  std::vector<R> values{C::real(-10), C::real(-3), C::real(-1), C::real(2), C::real(4), C::real(9)};
+  std::vector<R> bounds{C::real(1), C::real(0), C::real(2), C::real(0), C::real(3), C::real(5)};
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 2;
@@ -1069,15 +1074,16 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartPlanProtectsZeroBoundUnw
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartPlanIncreasesRetainedBlockAfterPartialConvergence,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{R{1}, R{2}, R{3}, R{4}, R{5}, R{6}, R{7}, R{8}, R{9}, R{10}};
-  std::vector<R> bounds(values.size(), R{1});
+  std::vector<R> values{C::real(1), C::real(2), C::real(3), C::real(4), C::real(5),
+                        C::real(6), C::real(7), C::real(8), C::real(9), C::real(10)};
+  std::vector<R> bounds(values.size(), C::real(1));
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 4;
@@ -1092,15 +1098,15 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartPlanIncreasesRetainedBlo
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, RestartPlanUsesSingleVectorAntiStagnationBump,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
   using uni20::krylov::SpectrumPart;
   using uni20::krylov::SymmetricEigenParams;
 
-  std::vector<R> values{R{1}, R{2}, R{3}, R{4}, R{5}, R{6}};
-  std::vector<R> bounds(values.size(), R{1});
+  std::vector<R> values{C::real(1), C::real(2), C::real(3), C::real(4), C::real(5), C::real(6)};
+  std::vector<R> bounds(values.size(), C::real(1));
 
   SymmetricEigenParams<R> params;
   params.eigenvalue_count = 1;
@@ -1146,7 +1152,7 @@ TEST(KrylovSymmetricLanczos, RejectsRetainedRitzCountAboveProjectedSize)
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, AppliesSymmetricQrShiftsAsOrthogonalSimilarity,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -1154,21 +1160,21 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, AppliesSymmetricQrShiftsAsOrtho
   std::vector<R> subdiagonal{R{2} / R{5}, R{3} / R{10}, R{1} / R{5}};
   std::vector<R> shifts{R{3} / R{2}, R{7}};
 
-  auto result = uni20::krylov::apply_symmetric_qr_shifts(diagonal, subdiagonal, shifts);
+  auto result = uni20::krylov::apply_symmetric_qr_shifts(diagonal, subdiagonal, shifts, C::precision());
 
-  auto original = tridiagonal_matrix(diagonal, subdiagonal);
-  auto transformed = tridiagonal_matrix(result.diagonal, result.subdiagonal);
+  auto original = tridiagonal_matrix(diagonal, subdiagonal, C::precision());
+  auto transformed = tridiagonal_matrix(result.diagonal, result.subdiagonal, C::precision());
   auto q_t_a_q = multiply(transpose(result.transform), multiply(original, result.transform));
   expect_matrix_near(transformed, q_t_a_q, R{256} * C::epsilon());
 
   auto identity = multiply(transpose(result.transform), result.transform);
-  uni20::DenseMatrix<R> expected_identity(identity.rows(), identity.cols());
+  uni20::DenseMatrix<R> expected_identity(identity.rows(), identity.cols(), C::precision());
   uni20::krylov::laset(expected_identity, R{1}, R{0}, uni20::krylov::MatrixFill::All);
   expect_matrix_near(identity, expected_identity, R{64} * C::epsilon());
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SymmetricQrShiftsPreserveTridiagonalEigenvalues,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -1176,10 +1182,11 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SymmetricQrShiftsPreserveTridia
   std::vector<R> subdiagonal{R{2} / R{5}, R{3} / R{10}, R{1} / R{5}};
   std::vector<R> shifts{R{3} / R{2}, R{7}};
 
-  auto before = uni20::krylov::symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, false);
-  auto shifted = uni20::krylov::apply_symmetric_qr_shifts(std::move(diagonal), std::move(subdiagonal), shifts);
+  auto before = uni20::krylov::symmetric_tridiagonal_eigensystem(diagonal, subdiagonal, false, C::precision());
+  auto shifted =
+      uni20::krylov::apply_symmetric_qr_shifts(std::move(diagonal), std::move(subdiagonal), shifts, C::precision());
   auto after = uni20::krylov::symmetric_tridiagonal_eigensystem(std::move(shifted.diagonal),
-                                                                std::move(shifted.subdiagonal), false);
+                                                                std::move(shifted.subdiagonal), false, C::precision());
 
   ASSERT_EQ(before.eigenvalues.size(), after.eigenvalues.size());
   for (std::size_t i = 0; i < before.eigenvalues.size(); ++i)
@@ -1189,7 +1196,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SymmetricQrShiftsPreserveTridia
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, CompressesRestartedBasisAndResidualThroughMatrixFreeOps,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -1224,7 +1231,8 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, CompressesRestartedBasisAndResi
 
   std::vector<R> diagonal{R{1}, R{2}, R{4}, R{8}};
   std::vector<R> subdiagonal{R{2} / R{5}, R{3} / R{10}, R{1} / R{5}};
-  auto shifted = uni20::krylov::apply_symmetric_qr_shifts(diagonal, subdiagonal, std::vector<R>{R{3} / R{2}, R{7}});
+  auto shifted = uni20::krylov::apply_symmetric_qr_shifts(diagonal, subdiagonal, std::vector<R>{R{3} / R{2}, R{7}},
+                                                          C::precision());
 
   auto compressed = uni20::krylov::compress_symmetric_lanczos_restart<R>(ops, basis, residual, shifted, 2);
 
@@ -1265,7 +1273,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, CompressesRestartedBasisAndResi
   EXPECT_EQ(ops.matvec_count(), 0);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesFullSubspaceTwoDimensionalLaplacian, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesFullSubspaceTwoDimensionalLaplacian, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -1285,8 +1293,8 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesFullSubspaceTwoDimensiona
   params.spectrum = SpectrumPart::SmallestAlgebraic;
   params.compute_eigenvectors = false;
 
-  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params);
-  auto exact = exact_two_dimensional_laplacian_eigenvalues<R>(nx);
+  auto result = uni20::krylov::symmetric_lanczos_standard<R>(ops, initial, params, C::precision());
+  auto exact = exact_two_dimensional_laplacian_eigenvalues<C>(nx);
 
   ASSERT_EQ(result.eigenvalues.size(), 2);
   ASSERT_EQ(result.residual_bounds.size(), 2);
@@ -1300,7 +1308,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, SolvesFullSubspaceTwoDimensiona
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ShiftInvertSmallestAlgebraicSelectorActsInTransformedSpace,
-                         KrylovCases::ProjectedReal)
+                         KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -1341,7 +1349,8 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ShiftInvertSmallestAlgebraicSel
   SymmetricSpectralTransformOptions<Scalar> options;
   options.transform = SymmetricSpectralTransform::ShiftInvert;
   options.sigma = Scalar{0};
-  auto result = uni20::krylov::symmetric_lanczos_restarted_transformed<Scalar>(op_ops, initial, params, options);
+  auto result =
+      uni20::krylov::symmetric_lanczos_restarted_transformed<Scalar>(op_ops, initial, params, options, C::precision());
 
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.eigenvalues.size(), 2);
@@ -1349,7 +1358,7 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, ShiftInvertSmallestAlgebraicSel
   expect_error_at_most(result.eigenvalues[1], R{4}, R{64} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, GeneralizedRegularModeUsesBMetric, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, GeneralizedRegularModeUsesBMetric, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -1407,14 +1416,47 @@ UNI20_PRECISION_TEST_FOR(KrylovSymmetricLanczos, GeneralizedRegularModeUsesBMetr
 
   SymmetricSpectralTransformOptions<Scalar> options;
   options.transform = SymmetricSpectralTransform::Regular;
-  auto result = uni20::krylov::symmetric_lanczos_restarted_generalized_transformed<Scalar>(op_ops, b_ops, initial,
-                                                                                           params, options);
+  auto result = uni20::krylov::symmetric_lanczos_restarted_generalized_transformed<Scalar>(
+      op_ops, b_ops, initial, params, options, C::precision());
 
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.eigenvalues.size(), 2);
   expect_error_at_most(result.eigenvalues[0], R{7}, R{64} * C::epsilon());
   expect_error_at_most(result.eigenvalues[1], R{5}, R{64} * C::epsilon());
 }
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(KrylovSymmetricLanczos, RoundsInputsAndUsesStoredToleranceAtWorkingPrecision)
+{
+  using R = uni20::mpreal;
+  auto const low = uni20::Precision::bits(64);
+  auto const p = uni20::Precision::bits(160);
+  auto const high = uni20::Precision::bits(200);
+  uni20::krylov::DenseHostVector<R> initial{{R(1, high), R(2, high)}};
+  uni20::krylov::DenseHostVectorOps<R> ops(2, {R(1, p), R(0, p), R(0, p), R(2, p)});
+  uni20::krylov::SymmetricEigenParams<R> params;
+  params.tolerance = R("1e-40", low);
+  params.breakdown_tolerance = R("1e-43", low);
+  params.compute_eigenvectors = true;
+  uni20::krylov::SymmetricSpectralTransformOptions<R> transform;
+  transform.transform = uni20::krylov::SymmetricSpectralTransform::ShiftInvert;
+  transform.sigma = R(1, low);
+  auto solve = [&] {
+    return uni20::krylov::symmetric_lanczos_restarted_transformed<R>(ops, initial, params, transform, p);
+  };
+  EXPECT_THROW(solve(), std::invalid_argument);
+  R(1, high).swap(transform.sigma);
+  R(2, low).swap(initial.values[1]);
+  EXPECT_THROW(solve(), std::invalid_argument);
+  EXPECT_EQ(ops.matvec_count(), 0);
+  R(2, high).swap(initial.values[1]);
+  auto result = solve();
+  ASSERT_EQ(result.status, 0);
+  EXPECT_EQ(result.eigenvalues.at(0).precision(), p);
+  EXPECT_EQ(result.eigenvectors.at(0).values.at(0).precision(), p);
+  expect_error_at_most(result.eigenvalues.at(0), R(3, p) / 2, R(32, p) * uni20::numeric_limits<R>::epsilon(p));
+}
+#endif
 
 TEST(KrylovSymmetricLanczos, RejectsZeroInitialVector)
 {

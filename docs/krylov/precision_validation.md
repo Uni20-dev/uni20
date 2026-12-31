@@ -45,10 +45,11 @@ MPFR and MPC cases use 128 and 256 bits.
 | --- | --- | --- | --- |
 | Matrix-free vector operations and GMRES | yes | yes | yes, except the native subnormal test |
 | GMRES refinement and diagnostics | yes | yes | yes |
-| Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
+| Local dense primitives | yes | yes | yes, including layout copies and MPC conjugation |
 | Taylor action | yes | yes | yes |
 | Krylov range limits | Norms, spectral maps, QR and departure from normality | Same, plus projected solves with MPLAPACK | Taylor overflow and NaN handling, GMRES NaN input |
-| Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
+| Symmetric and Hermitian Lanczos, including local DMRG Lanczos | MPLAPACK | MPLAPACK | MPLAPACK |
+| Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
 ## Native Solver Coverage
@@ -181,7 +182,8 @@ unsupported operations remain visible in the coverage report with reasons;
 they are not registered as executable tests. Missing expected probes fail
 the registry check or report instead of becoming skips.
 `NumericalKrylov/*` covers projected tridiagonal eigensystems, Lanczos, Arnoldi,
-and Hermitian exponential action for the supported native and binary128 types.
+and Hermitian exponential action. The tridiagonal and Lanczos gap tests also
+run for binary80 and MPFR/MPC with the corresponding real MPLAPACK provider.
 `ScaledEigenpairs` changes units on full and restarted projections and checks
 the eigenvalues, reported bounds and independently evaluated residuals.
 `RestartsUntilZeroEigenvalueConverges` targets the lowest eigenvalue of
@@ -189,8 +191,17 @@ the eigenvalues, reported bounds and independently evaluated residuals.
 Arnoldi. Arnoldi retains only the wanted vector at each restart.
 `ProjectedScaleAtBreakdown` covers a cluster near zero inside an ordinary
 spectrum, the zero operator and the classification of scaled imaginary pairs.
-Float80 and MPFR/MPC support for those eigensolver/exponential paths remains
-unsupported; runtime Ritz-reality helpers do not certify those solvers.
+The combined Arnoldi and Lanczos probes require both solvers.
+
+`TridiagonalOrdersDisconnectedBlocksAtScale` checks a singleton, a zero
+coupling, both signs in the eigenvectors of a coupled block and the ordering
+of eigenvalues at small and large scales. The restart tests retain the
+epsilon-scaled tolerances at 256 bits and allow more iterations to reach them.
+`DmrgLanczosTest.HeisenbergChainMatchesExactDiagonalization` compares four
+matrix-vector products on a four-site open chain in the one-down-spin sector
+with dense diagonalization and the exact energy $-1/4-\sqrt{2}/2$.
+It also checks the normalized vector and its residual. This exercises the
+local eigensolver independently of MPS/MPO contractions and truncation.
 
 `KrylovRange` tests basis directions and Ritz values from subnormal
 starts through magnitudes close to the largest finite value. It covers

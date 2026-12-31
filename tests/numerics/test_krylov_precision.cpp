@@ -15,7 +15,7 @@ UNI20_PRECISION_TEST(NumericalKrylov, ProjectedTridiagonalResolvesGap)
   auto d = C::gap();
   std::vector<R> diagonal{C::real(1), C::real(1) + d, C::real(2)};
   std::vector<R> offdiagonal{d / C::real(4), C::real(0)};
-  auto result = krylov::symmetric_tridiagonal_eigensystem(diagonal, offdiagonal, false);
+  auto result = krylov::symmetric_tridiagonal_eigensystem(diagonal, offdiagonal, false, C::precision());
   using std::sqrt;
   auto center = C::real(1) + d / C::real(2);
   auto radius = d * sqrt(C::real(5)) / C::real(4);
@@ -180,7 +180,7 @@ UNI20_PRECISION_TEST(NumericalKrylov, LanczosResolvesGapAndResidual)
   params.tolerance = C::real(64) * C::epsilon();
   params.spectrum = krylov::SpectrumPart::SmallestAlgebraic;
   params.compute_eigenvectors = true;
-  auto result = krylov::symmetric_lanczos_standard<S>(ops, initial, params);
+  auto result = krylov::symmetric_lanczos_standard<S>(ops, initial, params, C::precision());
   ASSERT_EQ(result.status, 0);
   ASSERT_EQ(result.converged_count, 2);
   ASSERT_EQ(result.eigenvectors.size(), 2);
