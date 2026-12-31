@@ -45,7 +45,7 @@ TYPED_TEST(DenseHotrg, ExactTorusFromSpinConfigurations)
     testing::Test::RecordProperty(event.operation, std::string(*selected));
     if (event.operation == "gemm")
     {
-      EXPECT_EQ(*selected, "blas");
+      EXPECT_TRUE(*selected == "blas" || (has_runtime_precision_v<R> && *selected == "cpu_tiling")) << *selected;
     }
     if (event.operation == "contract")
     {

@@ -4,6 +4,7 @@
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
 #include <uni20/tensor/async.hpp>
+#include <uni20/tensor/mdspec_tensor_view.hpp>
 
 namespace
 {
@@ -61,6 +62,45 @@ TEST(GemvPrecision, RoundEachInputBeforeMultiplication)
 
 #if UNI20_HAS_MPREAL
 constexpr auto low = Precision::bits(128), high = Precision::bits(256);
+
+// Structural mdspans expose the mapping but need not forward its observers.
+template <class Span> struct MappingOnlyOutput : Span
+{
+    bool is_unique() const = delete;
+    bool empty() const = delete;
+};
+
+template <class T> auto mapping_only_output(T& owner)
+{
+  auto out = MappingOnlyOutput<decltype(owner.mdspan())>{owner.mdspan()};
+  auto read = std::as_const(owner).mdspan();
+  return MdspecTensorView<decltype(out), decltype(read), HostStorage>(
+      out, read, uni20::detail::descriptor_precision_source(owner));
+}
+
+TEST(GemvPrecision, RealProductsQueryUniquenessOnTheOutputMapping)
+{
+  DenseMatrix<mpreal> a(1, 2, high), b(2, 1, high), c(1, 1, high);
+  Vector<mpreal> x(2, high), y(1, high);
+  a[0, 0] = mpreal(2, high);
+  a[0, 1] = mpreal(3, high);
+  b[0, 0] = x[0] = mpreal(5, high);
+  b[1, 0] = x[1] = mpreal(7, high);
+  auto matrix = mapping_only_output(c);
+  auto vector = mapping_only_output(y);
+  gemm(matrix, 1, a, b, 0);
+  gemv(vector, 1, a, x, 0);
+  EXPECT_EQ((c[0, 0]), 31);
+  EXPECT_EQ(y[0], 31);
+
+  auto out = matrix.mdspan();
+  auto left = std::as_const(a).mdspan();
+  auto right = std::as_const(b).mdspan();
+  constexpr gemm_batch_op batch{1, 0, 0, 1};
+  dispatch_kernel(select_backend_for_storage<HostStorage>(batch), batch, out, mpreal{2}, left, right, mpreal{0}, high);
+  EXPECT_EQ((c[0, 0]), 62);
+}
+
 template <class Case> class RuntimeGemv : public testing::Test {};
 using Cases = testing::Types<test::PrecisionCase<test::PrecisionKind::mp128, false>,
                              test::PrecisionCase<test::PrecisionKind::mp128, true>>;

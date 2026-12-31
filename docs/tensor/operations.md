@@ -789,7 +789,7 @@ same ordered partition. See [cuTensorNet decompositions](../backends/cuda/cutens
 
 ### Working precision and asynchronous operands
 
-`gemm`, `assign_product`, `add_product`, square solves, LU factorization,
+`gemm`, `gemv`, `assign_product`, `add_product`, square solves, LU factorization,
 matrix-form `slogdet`, QR/SVD least squares, QR/LQ, eigensystems, SVD and truncated SVD accept a working
 precision through the same API for fixed and runtime scalar types. Their existing
 Async forms accept it too. Fixed types reject mismatched precision requests;

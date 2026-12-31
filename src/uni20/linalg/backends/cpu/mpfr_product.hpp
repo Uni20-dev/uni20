@@ -13,6 +13,7 @@
 #include <uni20/tensor/access.hpp>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace uni20::linalg
@@ -82,10 +83,14 @@ void real_product(C c, mpreal const& alpha, A a, B b, mpreal const& beta, Precis
         for (std::size_t r = 0; r < count; ++r)
         {
           auto& out = product_entry(c, i + r, j);
-          if (old == 0)
-            out = scale * sums[r];
-          else
-            out = old * arithmetic.read(out) + scale * sums[r];
+          sums[r] *= scale;
+          if (old != 0)
+          {
+            auto previous = arithmetic.read(out);
+            previous *= old;
+            sums[r] += previous;
+          }
+          out = std::move(sums[r]);
         }
       }
     }
@@ -122,7 +127,7 @@ KernelAttempt try_kernel(CpuTilingBackend, Op const&, C& c, mpreal const& alpha,
 {
   if (p.is_exact()) return KernelAttempt::unsupported_instance;
   auto ca = acquire_host_write_access_sync(c);
-  if (!ca.mdspan().is_unique()) return KernelAttempt::unsupported_instance;
+  if (!ca.mdspan().mapping().is_unique()) return KernelAttempt::unsupported_instance;
   auto aa = acquire_host_read_access_sync(a);
   auto ba = acquire_host_read_access_sync(b);
   detail::real_product(ca.mdspan(), alpha, cpu::detail::product_operand(aa.mdspan()),
