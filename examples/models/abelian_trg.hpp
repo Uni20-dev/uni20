@@ -2,8 +2,8 @@
 //
 // Scope: that of abelian_hotrg.hpp, a bosonic Abelian symmetry, none included.  The site tensor is its
 // `site_tensor` T : (l, d) <- (u, r), and its `cut_rule` chooses the states of a new bond, here from the
-// singular values of the site tensor.  A step takes the element types of the HOTRG's (`cut_scalar`), fp80 and
-// mpreal among them in a build that has their MPLAPACK kernels.
+// singular values of the site tensor.  A step takes the HOTRG's element types (`cut_scalar`), fp80 and mpreal
+// among them in a build that has their MPLAPACK kernels.
 //
 // One step on the two sublattices A and B of a checkerboard (plain TRG has A = B = T).  A bar marks a dual
 // space:

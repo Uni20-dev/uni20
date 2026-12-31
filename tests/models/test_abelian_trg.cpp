@@ -497,8 +497,10 @@ TEST(AbelianTrgPrecision, StepRefusesTensorsOfTwoPrecisions)
   auto const a = uniform_site<Low>(s);
   auto const b = uniform_site<High>(s);
   for (auto const& [first, second] : {std::pair{&a, &b}, std::pair{&b, &a}})
+  {
     EXPECT_EQ(refusal([&] { (void)trg::step(*first, *second, trg::cut_rule{}, trg::cut_rule{}); }),
               "step: the two tensors differ in precision");
+  }
 }
 #endif
 
