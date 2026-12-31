@@ -263,6 +263,30 @@ TYPED_TEST(ZnHotrgCuts, ZFourAsymmetryComesFromTheConjugatePair)
   expect_equal(self_dual.conjugate_asymmetry, C::real(0));
 }
 
+TYPED_TEST(ZnHotrgCuts, AsymmetryComparesTheStatesBothChargesKeep)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // The partners 1 and 2 of Z(3) differ by 1/4 in their leading states and by 4/5 in their second ones.  Explicit
+  // counts can keep a state of one charge and drop the state of the same rank of the other.
+  auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
+  auto const asymmetry = [&](std::map<int, idx> const& counts) {
+    hotrg::cut_record<R> record;
+    record.spectrum = g.by_charge(std::map<int, std::vector<R>>{
+        {0, {C::real(1)}}, {1, {C::real(8) / 10, C::real(5) / 10}}, {2, {C::real(6) / 10, C::real(1) / 10}}});
+    record.trace = C::real(3);
+    hotrg::detail::tally(record, {.sector_counts = g.by_charge(counts)});
+    EXPECT_EQ(record.kept, g.by_charge(counts));
+    return record.conjugate_asymmetry;
+  };
+  R const leading = C::real(1) / 4, second = C::real(4) / 5, bound = 4 * C::epsilon();
+  expect_error_at_most(asymmetry({{0, 1}, {1, 2}, {2, 2}}), second, bound);
+  expect_error_at_most(asymmetry({{0, 1}, {1, 2}, {2, 1}}), leading, bound);
+  expect_error_at_most(asymmetry({{0, 1}, {1, 1}, {2, 2}}), leading, bound);
+  expect_equal(asymmetry({{0, 1}, {1, 2}}), C::real(0));
+  expect_equal(asymmetry({{0, 1}, {2, 2}}), C::real(0));
+}
+
 TYPED_TEST(ZnHotrgCuts, GlobalRuleResolvesATiedPairByClusterMode)
 {
   using C = TypeParam;

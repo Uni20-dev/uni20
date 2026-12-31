@@ -51,6 +51,10 @@ The step, the flow, the replay and `measured_run` take every real type that
 [MPLAPACK kernels](../linalg/scalar_configuration.md) `fp80`, `fp128` and
 `mpreal`. A type without kernels is refused at compile time.
 
+In `mpreal` the tensor sets the working precision. `flow` refuses a vertex
+`log_prefactor` of another precision before it touches the tensor. An exact
+number, such as `mpreal(0)`, goes with every tensor.
+
 `ring_levels` diagonalizes the ring of one tensor whole and takes the same types.
 The rings of two and three tensors, `block_ring_levels`, use Uni20's Arnoldi
 solver, which takes `uni20::LapackReal`: `fp32`, `fp64` and `fp128`. The ring
@@ -688,7 +692,7 @@ precision.
 | File | Suite | Tests | Covers |
 | --- | --- | --- | --- |
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
-| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 8 | the cut rules on given spectra |
+| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 9 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_zn_hotrg.cpp` | `ClockPottsRun` | 2 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3); the example's ring reader on parallel block storage |
 | `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals; one round in both bases against the exact torus |
@@ -697,6 +701,7 @@ precision.
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
 | `test_u1_hotrg.cpp` | `U1Hotrg`, `U1HotrgNormalization`, `U1HotrgGramCut` | 14, 1, 1 | the engine on the XY vertex of `xy_model.hpp` |
 | `test_abelian_hotrg_labels.cpp` | `AbelianHotrgLabels` | 19 | no symmetry, parity and a product of factors; `with_empty_symmetry`: every element kept, legs that do not match refused, a stored flow, the same `ln Z / N`, `m` and `u` in the spin and charge bases; the order of exactly equal values; conjugate pairs on a product with a U(1) factor and on half-integer charges; charges of another symmetry and signs that are no symmetry, refused; the three rules of a twist; 14 typed tests, and 5 in fp64 only |
+| `test_abelian_hotrg_wide.cpp` | `AbelianHotrgPrecision` | 1 | a flow refuses a prefactor of another precision and leaves its tensor as it was; in a build with the MPLAPACK kernels of `mpreal` |
 | `test_abelian_hotrg_wide.cpp` | `AbelianHotrgWide` | 9 | the types of `cut_scalar`; the block flow against the dense flow with each Gram factorization; the replay and `measured_run` against the exact 2 x 2 torus in a field; parallel block storage; the one-tensor ring against the trace; `scaling_dimension` and `expectation` at the working precision, with the refusals of `expectation`; the rings of two and three tensors refused where Arnoldi does not run; 9 typed tests, in fp64 and, with the MPLAPACK kernels, in fp80 and in mpreal at 128 and 256 bits |
 | `test_cut_options.cpp` | `CutOptions` | 7 | `cut_options.hpp`: counts files of integer charges and of residues, what they refuse, the text written for a move, and the cut schedule of the options |
 
