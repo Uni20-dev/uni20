@@ -35,6 +35,8 @@ namespace uni20::linalg
 ///      vectors use `uni20::complex<make_real_t<matrix_scalar>>`, even for real input.
 ///      Requested vector output is `n x n`. Work and output storage must not overlap;
 ///      no output is resized.
+/// \throws lapack::LapackError Under the throwing error policy, the host LAPACK backend
+///                            rejects a nonfinite input entry before calling the provider.
 /// \note Provider convergence failure uses Uni20's error policy; modified workspaces
 ///       are not rolled back and no partial-result API is provided.
 /// \note `compute_right_vectors`: If false, vector elements are unchanged and their dimensions

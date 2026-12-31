@@ -24,10 +24,10 @@ inline std::string lapack_error_message(std::string_view routine, std::string_vi
 }
 } // namespace detail
 
-/// \brief Exception carrying a terminal positive LAPACK `INFO` result.
+/// \brief Exception carrying a numerical failure from a checked LAPACK operation.
 class LapackError : public uni20::diagnostic_error {
   public:
-    /// \brief Construct an error from the provider routine, status, and interpreted reason.
+    /// \brief Construct an error from the routine, status and interpreted reason.
     LapackError(std::string routine, blas_int info, std::string reason)
         : diagnostic_error(detail::lapack_error_message(routine, reason, info)), routine_(std::move(routine)),
           info_(info), reason_(std::move(reason))
@@ -36,7 +36,9 @@ class LapackError : public uni20::diagnostic_error {
     /// \brief Return the LAPACK routine name without a scalar prefix.
     [[nodiscard]] std::string const& routine() const noexcept { return routine_; }
 
-    /// \brief Return the positive provider `INFO` value.
+    /// \brief Return the positive provider `INFO` or the input error code for `geev`.
+    /// \details For `geev`, `-4` identifies a nonfinite entry of the fourth argument, matrix `A`.
+    ///          Uni20 assigns this value during its input check before calling the provider.
     [[nodiscard]] blas_int info() const noexcept { return info_; }
 
     /// \brief Return Uni20's interpretation of the provider failure.

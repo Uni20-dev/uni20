@@ -210,6 +210,13 @@ part first. Uni20 unpacks the provider's real representation into ordinary
 complex columns. See [LAPACK GEEV](https://www.netlib.org/lapack/double/dgeev.f)
 for the underlying normalization and pair convention.
 
+The host LAPACK backend checks every logical input entry for NaN and
+infinity before calling `geev`, including the packed path and calls
+without eigenvectors. Under the throwing error policy the failure is
+`uni20::lapack::LapackError` with routine `geev` and `info() == -4`.
+Uni20 assigns this code to identify the matrix argument `A`. The
+provider has not run at this point.
+
 For tridiagonal input, vectors belong to the supplied tridiagonal matrix;
 they do not include any earlier dense-to-tridiagonal transformation. Likewise,
 `hessenberg_schur` initializes its own `Q` instead of accumulating a prior
