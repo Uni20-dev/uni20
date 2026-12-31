@@ -131,8 +131,14 @@ template <RealOrComplex S, class Ops, class V> std::optional<make_real_t<S>> nor
   else
   {
     S square = scalar_at_precision<S>(ops.inner_product(v, v), p);
-    if (!uni20::isfinite(square) || math::real(square) < 0) return {};
-    return math::sqrt(scalar_at_precision<R>(math::real(square), p));
+    if (math::real(square) < 0) return {};
+    if constexpr (!has_runtime_precision_v<S>)
+      return detail::inner_product_norm<S>(ops, v, square);
+    else
+    {
+      if (!uni20::isfinite(square)) return {};
+      return math::sqrt(scalar_at_precision<R>(math::real(square), p));
+    }
   }
 }
 

@@ -1,5 +1,6 @@
 #include "krylov_precision.hpp"
 #include <uni20/krylov/dense_host_vector.hpp>
+#include <uni20/krylov/gmres.hpp>
 #include <uni20/krylov/krylov_exponential.hpp>
 #include <uni20/krylov/nonsymmetric_arnoldi.hpp>
 #include <uni20/krylov/symmetric_lanczos.hpp>
@@ -20,7 +21,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, StartDirectionSurvivesNormalization, Krylo
   using R = typename C::real_type;
   using S = typename C::scalar_type;
   using L = uni20::numeric_limits<R>;
-  DenseHostVectorOps<S> ops(2, {1, 0, 0, 3}), identity(2, {1, 0, 0, 1});
+  DenseHostVectorOps<S> identity(2, {1, 0, 0, 1});
   SymmetricEigenParams<R> params;
   params.krylov_dimension = 2;
   auto const tol = R{128} * C::epsilon();
@@ -30,34 +31,40 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, StartDirectionSurvivesNormalization, Krylo
     expect_error_at_most(uni20::math::abs(vector.values[0]), R{}, tol);
     expect_error_at_most(uni20::math::abs(vector.values[1]), R{1}, tol);
   };
-  for (R scale : {L::denorm_min(), L::min() / R{2}, L::min(), uni20::math::sqrt(L::min()), uni20::math::sqrt(L::max()),
-                  L::max() / R{2}})
-  {
-    SCOPED_TRACE(uni20::math::ilogb(scale));
-    DenseHostVector<S> v{{S(scale), S(scale)}};
-    auto standard = symmetric_lanczos_standard<S>(ops, v, params);
-    ASSERT_EQ(standard.status, 0);
-    check_pair(standard.eigenvalues.at(0), standard.eigenvectors.at(0));
-    auto restarted = symmetric_lanczos_restarted_standard<S>(ops, v, params);
-    ASSERT_EQ(restarted.status, 0);
-    check_pair(restarted.eigenvalues.at(0), restarted.eigenvectors.at(0));
-    auto generalized = symmetric_lanczos_restarted_generalized_transformed<S>(ops, identity, v, params, {});
-    ASSERT_EQ(generalized.status, 0);
-    check_pair(generalized.eigenvalues.at(0), generalized.eigenvectors.at(0));
-    auto arnoldi = [&] {
-      if constexpr (C::is_complex)
-        return complex_nonsymmetric_arnoldi_standard<R>(ops, v, {});
-      else
-        return real_nonsymmetric_arnoldi_standard<R>(ops, v, {});
-    }();
-    ASSERT_EQ(arnoldi.status, NonsymmetricStatus::Converged);
-    check_pair(arnoldi.eigenvalues.at(0).real(), arnoldi.right_eigenvectors.at(0));
-    // A coordinate vector makes even the smallest subnormal result exact at time zero.
-    DenseHostVector<S> coordinate{{S{}, S(scale)}};
-    auto action = hermitian_krylov_exponential_action<S>(ops, coordinate, R{});
-    expect_error_at_most(uni20::math::abs(action.action.values[1]) / scale, R{1}, tol);
-    expect_error_at_most(uni20::math::abs(action.action.values[0]), R{}, R{});
-  }
+  auto check_scales = [&](auto& ops) {
+    for (R scale : {L::denorm_min(), L::min() / R{2}, L::min(), uni20::math::sqrt(L::min()),
+                    uni20::math::sqrt(L::max()), L::max() / R{2}})
+    {
+      SCOPED_TRACE(uni20::math::ilogb(scale));
+      DenseHostVector<S> v{{S(scale), S(scale)}};
+      auto standard = symmetric_lanczos_standard<S>(ops, v, params);
+      ASSERT_EQ(standard.status, 0);
+      check_pair(standard.eigenvalues.at(0), standard.eigenvectors.at(0));
+      auto restarted = symmetric_lanczos_restarted_standard<S>(ops, v, params);
+      ASSERT_EQ(restarted.status, 0);
+      check_pair(restarted.eigenvalues.at(0), restarted.eigenvectors.at(0));
+      auto generalized = symmetric_lanczos_restarted_generalized_transformed<S>(ops, identity, v, params, {});
+      ASSERT_EQ(generalized.status, 0);
+      check_pair(generalized.eigenvalues.at(0), generalized.eigenvectors.at(0));
+      auto arnoldi = [&] {
+        if constexpr (C::is_complex)
+          return complex_nonsymmetric_arnoldi_standard<R>(ops, v, {});
+        else
+          return real_nonsymmetric_arnoldi_standard<R>(ops, v, {});
+      }();
+      ASSERT_EQ(arnoldi.status, NonsymmetricStatus::Converged);
+      check_pair(arnoldi.eigenvalues.at(0).real(), arnoldi.right_eigenvectors.at(0));
+      // A coordinate vector makes even the smallest subnormal result exact at time zero.
+      DenseHostVector<S> coordinate{{S{}, S(scale)}};
+      auto action = hermitian_krylov_exponential_action<S>(ops, coordinate, R{});
+      expect_error_at_most(uni20::math::abs(action.action.values[1]) / scale, R{1}, tol);
+      expect_error_at_most(uni20::math::abs(action.action.values[0]), R{}, R{});
+    }
+  };
+  DenseHostVectorOps<S> ops(2, {1, 0, 0, 3});
+  DotOnly<S> dot(2, {1, 0, 0, 3});
+  check_scales(ops);
+  check_scales(dot);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalExpansionDirection, KrylovCases::Projected)
@@ -92,13 +99,17 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, MetricProductOutsideRange, KrylovCases::Pr
   for (R b : {big, R{1} / big})
   {
     DenseHostVectorOps<S> ops(2, {1, 0, 0, 3}), metric(2, {S(b), 0, 0, S(b)});
-    // The Euclidean squared norm fits, whereas x* B x does not.
-    R const x = uni20::math::sqrt(b);
-    DenseHostVector<S> v{{S{}, S(x)}};
-    auto result = symmetric_lanczos_restarted_generalized_transformed<S>(ops, metric, v, {}, {});
-    ASSERT_EQ(result.status, 0);
-    expect_error_at_most(result.eigenvalues.at(0), R{3}, R{64} * C::epsilon());
-    expect_error_at_most(uni20::math::abs(result.eigenvectors.at(0).values[1]) * x, R{1}, R{64} * C::epsilon());
+    // With sqrt(b) the square leaves the range. With b the metric
+    // norm itself can also leave the range, requiring a Euclidean retry.
+    R const root = uni20::math::sqrt(b);
+    for (R x : {root, b})
+    {
+      DenseHostVector<S> v{{S{}, S(x)}};
+      auto result = symmetric_lanczos_restarted_generalized_transformed<S>(ops, metric, v, {}, {});
+      ASSERT_EQ(result.status, 0);
+      expect_error_at_most(result.eigenvalues.at(0), R{3}, R{64} * C::epsilon());
+      expect_error_at_most(uni20::math::abs(result.eigenvectors.at(0).values[1]) * root, R{1}, R{64} * C::epsilon());
+    }
   }
 }
 
@@ -109,7 +120,6 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsUnrepresentableNorm, KrylovCases::P
   using R = typename C::real_type;
   DenseHostVectorOps<S> ops(2, {1, 0, 0, 3});
   DotOnly<S> dot(2, {1, 0, 0, 3});
-  R const big = large_scale<C>();
   auto reject = [&](auto& op, R x) {
     DenseHostVector<S> v{{S(x), S(x)}};
     EXPECT_THROW(symmetric_lanczos_standard<S>(op, v, {}), std::invalid_argument);
@@ -120,14 +130,108 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsUnrepresentableNorm, KrylovCases::P
   };
   reject(ops, uni20::numeric_limits<R>::max());
   reject(ops, quiet_nan<C>());
-  reject(dot, big);
+  reject(dot, uni20::numeric_limits<R>::max());
   reject(dot, quiet_nan<C>());
-  DenseHostVector<S> tiny{{S(R{1} / big), S{}}};
-  EXPECT_THROW(symmetric_lanczos_restarted_standard<S>(dot, tiny, {}), std::invalid_argument);
-  DenseHostVector<S> unit{{S{}, S{1}}};
-  auto ok = symmetric_lanczos_restarted_generalized_transformed<S>(dot, ops, unit, {}, {});
-  ASSERT_EQ(ok.status, 0);
-  expect_error_at_most(ok.eigenvalues.at(0), R{3}, R{64} * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, MetricNormFitsWhenEuclideanNormOverflows, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using L = uni20::numeric_limits<R>;
+  R const b = L::min() / R{16};
+  R const x = (L::max() / R{4}) * R{3};
+  DenseHostVectorOps<S> op(2, {1, 0, 0, 3}), metric(2, {S(b), 0, 0, S(b)});
+  DenseHostVector<S> start{{S(x), S(x)}};
+  auto result = symmetric_lanczos_restarted_generalized_transformed<S>(op, metric, start, {}, {});
+  ASSERT_EQ(result.status, 0);
+  expect_error_at_most(result.eigenvalues.at(0), R{3}, R{64} * C::epsilon());
+  expect_error_at_most(uni20::math::abs(result.eigenvectors.at(0).values[1]) * uni20::math::sqrt(b), R{1},
+                       R{64} * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalSquaresDoNotCorruptTheBasis, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  // The square has few significant bits while its root is normal.
+  // Use the reported binary32 and binary64 starts and metrics.
+  R x, b;
+  if constexpr (std::same_as<R, float>)
+  {
+    x = 3e-23f;
+    b = 1e-43f;
+  }
+  else if constexpr (std::same_as<R, double>)
+  {
+    x = 1.6e-162;
+    b = 1e-320;
+  }
+  else
+  {
+    R const tiny = uni20::numeric_limits<R>::denorm_min();
+    x = uni20::math::sqrt(tiny) * R{3} / R{4};
+    b = R{71} * tiny;
+  }
+  R const expected = symmetric_tridiagonal_eigenvalues<R>({2, 3, 5}, {1, 1}).back();
+  std::vector<S> matrix{2, 1, 0, 1, 3, 1, 0, 1, 5};
+  DotOnly<S> dot(3, matrix);
+  DenseHostVector<S> tiny_start{{S(x), S(x), S(x)}};
+  auto standard = symmetric_lanczos_restarted_standard<S>(dot, tiny_start, {});
+  ASSERT_EQ(standard.status, 0);
+  expect_error_at_most(standard.eigenvalues.at(0), expected, R{128} * C::epsilon());
+
+  DenseHostVectorOps<S> op(3, matrix), metric(3, {S(b), 0, 0, 0, S(b), 0, 0, 0, S(b)});
+  DenseHostVector<S> start{{1, 1, 1}};
+  auto generalized = symmetric_lanczos_restarted_generalized_transformed<S>(op, metric, start, {}, {});
+  ASSERT_EQ(generalized.status, 0);
+  expect_error_at_most(generalized.eigenvalues.at(0), expected, R{128} * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, SmallOperatorDoesNotCauseFalseBreakdown, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  R const expected = symmetric_tridiagonal_eigenvalues<R>({2, 3, 5}, {1, 1}).back();
+  DenseHostVectorOps<S> identity(3, {1, 0, 0, 0, 1, 0, 0, 0, 1});
+  DenseHostVector<S> start{{1, 1, 1}};
+  auto check = [&](R scale) {
+    // The first Rayleigh quotient is 14/3 times scale. Its residual is
+    // nonzero even when the squared metric norm rounds to zero.
+    S const a(scale);
+    DenseHostVectorOps<S> op(3, {S{2} * a, a, 0, a, S{3} * a, a, 0, a, S{5} * a});
+    auto result = symmetric_lanczos_restarted_generalized_transformed<S>(op, identity, start, {}, {});
+    ASSERT_EQ(result.status, 0);
+    EXPECT_GT(result.matvec_count, 1);
+    expect_error_at_most(result.eigenvalues.at(0) / scale, expected, R{128} * C::epsilon());
+  };
+  if constexpr (std::same_as<R, float>)
+    check(1e-23f);
+  else if constexpr (std::same_as<R, double>)
+  {
+    check(1e-161);
+    check(1e-162);
+  }
+  else
+  {
+    R const root = uni20::math::sqrt(uni20::numeric_limits<R>::denorm_min());
+    check(R{4} * root);
+    check(root / R{4});
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, GmresMeasuresTinyRightHandSideWithoutNormHook, KrylovCases::Fixed)
+{
+  using S = typename TypeParam::scalar_type;
+  using R = typename TypeParam::real_type;
+  DotOnly<S> op(1, {S{1}});
+  DenseHostVector<S> x{{S{}}}, b{{S(uni20::numeric_limits<R>::min())}};
+  auto info = gmres_with_info<S>(op, op, x, b, {.relative_tolerance = R{}}, TypeParam::precision());
+  ASSERT_TRUE(info.succeeded());
+  expect_equal(x.values[0], b.values[0]);
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovRange, MappedPairKeepsOperatorResidual, KrylovCases::Projected)
@@ -184,6 +288,10 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, QrSimilarityAtRangeLimits, KrylovCases::Fi
 {
   using R = typename TypeParam::real_type;
   using L = uni20::numeric_limits<R>;
+  R const big = L::max() / R{4};
+  auto diagonal = apply_symmetric_qr_shifts<R>({L::denorm_min(), big}, {R{}}, {big});
+  expect_equal(diagonal.diagonal[0], L::denorm_min());
+  expect_equal(diagonal.diagonal[1], big);
   for (R a : {L::max() * (R{5} / R{8}), L::min()})
   {
     // Diagonal entries sum past max, and a negative shift overflows a - shift.

@@ -437,13 +437,52 @@ concept MetricInnerProductOps = KrylovMetricInnerProduct<Ops, Vector, Scalar>;
 ///          generic `sqrt(real(inner_product(x, x)))`, for example by using a
 ///          fused device reduction or an MPI norm collective. Solvers should
 ///          call `norm_or_inner_product` so backends without this customization
-///          can use the inner product when the squared norm is representable.
-///          Provide a scaled norm for extreme magnitudes. If the inner product
-///          underflows to zero, a solver cannot distinguish it from a zero vector.
+///          can measure a scaled copy when a fixed-precision squared norm
+///          leaves the normal range. A scaled norm hook avoids that copy.
 template <typename Ops, typename Vector, typename Scalar>
 concept KrylovNorm = requires(Ops ops, Vector x) {
   { ops.norm(x) } -> std::convertible_to<uni20::make_real_t<Scalar>>;
 };
+
+namespace detail
+{
+// A representable norm can have a subnormal, zero or infinite square.
+// Two power-of-two scalings cover the exponent range of the fixed formats.
+template <class S, class Ops, class V> std::optional<make_real_t<S>> inner_product_norm(Ops& ops, V const& x, S square)
+{
+  using R = make_real_t<S>;
+  if constexpr (!has_runtime_precision_v<R>)
+  {
+    using Limits = numeric_limits<R>;
+    auto needs_scaling = [&] {
+      R const value = math::real(square);
+      return (value >= R{} && value < Limits::min()) || math::isinf(value);
+    };
+    if (needs_scaling())
+    {
+      bool const large = math::isinf(math::real(square));
+      R const root = math::sqrt(Limits::min());
+      R const factor = large ? root : R{1} / root;
+      V scaled = ops.allocate_like(x);
+      ops.copy(scaled, x);
+      R undo{1};
+      for (int i = 0; i < 2 && needs_scaling(); ++i)
+      {
+        ops.scal(scaled, S(factor));
+        undo *= large ? R{1} / root : root;
+        square = ops.inner_product(scaled, scaled);
+      }
+      if (!uni20::isfinite(square)) return {};
+      R const length = math::sqrt(std::max(R{}, math::real(square))) * undo;
+      if (!uni20::isfinite(length)) return {};
+      return length;
+    }
+  }
+  if (!uni20::isfinite(square)) return {};
+  R const value = math::real(square);
+  return value > R{} ? math::sqrt(value) : R{};
+}
+} // namespace detail
 
 /// \brief Evaluate a vector norm, using a backend override when available.
 ///
@@ -451,7 +490,9 @@ concept KrylovNorm = requires(Ops ops, Vector x) {
 ///          The result type is the real counterpart of \p Scalar, so complex
 ///          vector spaces return a real norm without duplicating scalar-type
 ///          metadata in the matrix-free interface.
-/// \throws std::invalid_argument If the fallback inner product is nonfinite.
+///          For fixed-precision types a zero, subnormal or infinite square
+///          triggers up to two measurements of a rescaled copy.
+/// \throws std::invalid_argument If the fallback cannot recover a finite norm.
 template <typename Scalar, typename Vector, typename Ops>
 uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
 {
@@ -462,10 +503,9 @@ uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
   }
   else
   {
-    Scalar const norm_squared = ops.inner_product(x, x);
-    if (!uni20::isfinite(norm_squared)) throw std::invalid_argument("nonfinite Krylov squared norm");
-    RealScalar const real_norm_squared = static_cast<RealScalar>(uni20::math::real(norm_squared));
-    return real_norm_squared > RealScalar{} ? uni20::math::sqrt(real_norm_squared) : RealScalar{};
+    auto length = detail::inner_product_norm<Scalar>(ops, x, ops.inner_product(x, x));
+    if (!length) throw std::invalid_argument("nonfinite Krylov norm");
+    return *length;
   }
 }
 
@@ -488,13 +528,13 @@ bool try_normalize(Ops& ops, V& v, make_real_t<S> const& length, Precision p)
     ops.scal(v, factor);
     ops.scal(v, factor);
   }
-  if constexpr (!has_runtime_precision_v<R> && KrylovNorm<Ops, V, S>)
+  if constexpr (!has_runtime_precision_v<R>)
   {
     // A subnormal norm may have only one significant bit. Recover the
     // direction from the rescaled vector before using it as a basis vector.
     if (length < numeric_limits<R>::min())
     {
-      R const corrected = static_cast<R>(ops.norm(v));
+      R const corrected = norm_or_inner_product<S>(ops, v);
       if (!uni20::isfinite(corrected) || !(corrected > 0)) return false;
       ops.scal(v, static_cast<S>(one / corrected));
     }

@@ -124,24 +124,17 @@ class SymmetricBMetricOps {
 
     void matvec(Vector& y, Vector const& x) { op_ops_.matvec(y, x); }
 
-    // Keep the metric normalization in the usual order unless x* B x
-    // risks losing the scale of the start vector.
     void normalize_start(Vector& start)
     {
-      using R = uni20::make_real_t<Scalar>;
-      R const length = norm_or_inner_product<Scalar>(op_ops_, start);
-      using Limits = uni20::numeric_limits<R>;
-      if (length > uni20::math::sqrt(Limits::min()) && length < uni20::math::sqrt(Limits::max()))
+      // The metric norm may fit even when the Euclidean norm overflows.
+      auto length = inner_product_norm<Scalar>(*this, start, this->inner_product(start, start));
+      if (length && *length > 0)
       {
-        Scalar const square = this->inner_product(start, start);
-        if (uni20::isfinite(square) && uni20::math::real(square) >= Limits::min())
-        {
-          normalize<Scalar>(*this, start, uni20::math::sqrt(uni20::math::real(square)));
-          return;
-        }
+        normalize<Scalar>(*this, start, *length);
+        return;
       }
-      // The metric itself can put the first product outside the range.
-      normalize<Scalar>(op_ops_, start, length);
+      // Retry in the same direction if the metric norm itself is out of range.
+      normalize<Scalar>(op_ops_, start, norm_or_inner_product<Scalar>(op_ops_, start));
       normalize<Scalar>(*this, start, norm_or_inner_product<Scalar>(*this, start));
     }
 
@@ -697,7 +690,7 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
   SymmetricQrShiftResult<Scalar> result;
   result.transform = uni20::DenseMatrix<Scalar>(order, order);
   laset(result.transform, Scalar{1}, Scalar{}, MatrixFill::All);
-  if (order == 0 || shifts.empty())
+  if (shifts.empty() || std::ranges::all_of(subdiagonal, [](Scalar x) { return x == Scalar{}; }))
   {
     result.diagonal = std::move(diagonal);
     result.subdiagonal = std::move(subdiagonal);

@@ -64,17 +64,21 @@ does not inspect vector storage and assumes only vector allocation, copy,
 problem dimension comes from the operation object and is checked against the
 prototype or initial vector.
 
-Provide a scaled `norm(x)` when vector magnitudes can approach the limits
-of the scalar type. Without it the solver derives the norm from
-`inner_product(x, x)`. A nonfinite squared norm is an error. A squared
-norm that rounds to zero is indistinguishable from the zero vector.
-Lanczos and Arnoldi reject nonfinite start norms. The exponential actions
-retain their zero-vector result for a zero norm.
+A backend can supply a scaled `norm(x)` to avoid squaring extreme
+magnitudes. Otherwise the solver measures `inner_product(x, x)`. For
+fixed-precision types, a zero, subnormal or infinite square triggers up to
+two retries on a copy scaled by powers of two. Undoing the scale after
+the square root preserves small nonzero residuals and avoids reporting
+false convergence. A nonfinite norm after these retries is an error.
+Lanczos and Arnoldi reject zero start norms. The exponential actions
+return zero for a zero vector.
 
 Normalization usually takes one reciprocal scaling. If the reciprocal
 lies outside the scalar range, two inverse square-root factors bring the
 vector to unit scale. A subnormal norm can have very few significant bits,
 so the solver measures the rescaled vector again and corrects its length.
+Projected exponential actions multiply by the original norm at the end,
+so rounding a subnormal start norm can still limit their relative accuracy.
 These safeguards cannot recover products lost to overflow or underflow
 inside a caller's matrix-vector operation.
 
@@ -129,11 +133,10 @@ host-resident and uses the ordinary LAPACK path.
 
 Generalized symmetric paths may additionally use `metric_inner_product(x, y)`.
 When it is absent, the current wrapper applies `B*y` into backend-owned scratch
-and then calls the ordinary inner product. With a norm hook, generalized
-Lanczos first scales the start to unit Euclidean norm if squaring its
-norm risks overflow or underflow. If the original metric product itself
-is zero, subnormal or nonfinite, it retries on the Euclidean unit vector.
-The resulting basis uses the metric norm throughout.
+and then calls the ordinary inner product. Generalized Lanczos measures
+the start in the metric first. If the metric norm itself is zero or
+unrepresentable, it retries on the Euclidean unit vector. The basis
+and residuals use the metric norm throughout.
 
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg
