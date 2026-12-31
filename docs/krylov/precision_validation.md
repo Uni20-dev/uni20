@@ -47,7 +47,7 @@ MPFR and MPC cases use 128 and 256 bits.
 | GMRES refinement and diagnostics | yes | yes | yes |
 | Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
 | Taylor action | yes | yes | yes |
-| Krylov range limits | Norms, spectral maps, QR and departure from normality | Same, plus projected solves with MPLAPACK | n/a (fixed precision) |
+| Krylov range limits | Norms, spectral maps, QR and departure from normality | Same, plus projected solves with MPLAPACK | Taylor overflow and NaN handling |
 | Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
@@ -198,6 +198,10 @@ both norm interfaces, singular mass matrices, the Euclidean retry for
 a start with an unrepresentable metric norm, and subnormal residuals.
 The fixed-precision cases also check both shift signs, implicit QR
 similarity and the unit floor in the departure from normality.
+Across all twelve scalar cases, `TaylorNonfiniteIteratesRespectThrowOption`
+checks both norm interfaces with an invalid initial vector, a NaN
+matrix-vector product and an overflowing action. For the wider exponent
+ranges the first product overflows while the squared initial norm fits.
 
 The Taylor tests in `KrylovExponential` and `KrylovExponentialTaylorAction`
 include MPFR and MPC at 128 and 256 bits. A time just above one with

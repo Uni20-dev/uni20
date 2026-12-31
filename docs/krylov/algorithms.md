@@ -69,9 +69,14 @@ magnitudes. Otherwise the solver measures `inner_product(x, x)`. For
 fixed-precision types, a zero, subnormal or infinite square triggers up to
 two retries on a copy scaled by powers of two. Undoing the scale after
 the square root preserves small nonzero residuals and avoids reporting
-false convergence. A nonfinite norm after these retries is an error.
-Lanczos and Arnoldi reject zero start norms. The exponential actions
-return zero for a zero vector.
+false convergence. Lanczos and Arnoldi reject nonfinite norms and zero
+start norms. The exponential actions return zero for a zero vector.
+
+When the Taylor action needs the initial norm, a nonfinite value raises
+`std::invalid_argument`. A nonfinite term or state norm during iteration
+instead signals nonconvergence, with or without a norm hook. The default
+is to throw `std::runtime_error`. With `throw_on_nonconvergence = false`,
+the result has `converged = false` and an infinite `estimated_error`.
 
 Normalization usually takes one reciprocal scaling. If the reciprocal
 lies outside the scalar range, two inverse square-root factors bring the
@@ -525,7 +530,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `step_norm_limit` | `0.5` | Taylor exponential action | Target upper bound for `||h A||` in each scaled Taylor step. |
 | `max_taylor_degree` | `200` | Taylor exponential action | Maximum Taylor degree within one scaled step. |
 | `max_scaling_steps` | `100000` | Taylor exponential action | Maximum number of scaled Taylor steps. |
-| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a step exceeds its share or the accumulated estimate exceeds the tolerance. |
+| `throw_on_nonconvergence` | `true` | Taylor exponential action | Throw if a term or state norm becomes nonfinite, a step exceeds its share, or the accumulated estimate exceeds the tolerance. |
 | `diagnostics` | `None` | Taylor exponential action | Optional scaling, Taylor-degree, norm-bound, target and error diagnostics. |
 
 ## Default Dimension Policy

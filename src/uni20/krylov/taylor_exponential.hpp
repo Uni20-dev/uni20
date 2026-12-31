@@ -34,7 +34,8 @@ template <uni20::Real Scalar> struct TaylorExponentialParams
     int max_taylor_degree = 200;
     /// \brief Maximum number of scaled Taylor steps allowed.
     int max_scaling_steps = 100000;
-    /// \brief Throw if a step or the accumulated estimate exceeds its budget.
+    /// \brief Throw if a term or state norm becomes nonfinite or an error budget is exceeded.
+    ///        When false, a nonfinite iterate gives an infinite error estimate.
     bool throw_on_nonconvergence = true;
     /// \brief Optional diagnostic retention level.
     KrylovDiagnosticsLevel diagnostics = KrylovDiagnosticsLevel::None;
@@ -262,9 +263,17 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
   diagnostics.step_norm_bound = step_norm_bound;
 
   auto norm = [&](Vector const& v) {
-    return scalar_at_precision<Real>(norm_or_inner_product<Scalar>(ops, v), precision);
+    if constexpr (KrylovNorm<Ops, Vector, Scalar>)
+      return scalar_at_precision<Real>(static_cast<Real>(ops.norm(v)), precision);
+    else
+    {
+      // Let the action apply its nonconvergence policy if the rescaled norm still fails.
+      auto length = detail::inner_product_norm<Scalar>(ops, v, ops.inner_product(v, v));
+      return length ? scalar_at_precision<Real>(*length, precision) : infinity;
+    }
   };
   Real peak_norm = time_abs == Real{} || bound == Real{} ? zero : norm(state);
+  if (!uni20::isfinite(peak_norm)) throw std::invalid_argument("Taylor exponential requires a finite initial norm");
   if (peak_norm == Real{})
   {
     TaylorExponentialResult<Scalar, Vector> result{.action = std::move(state),
@@ -305,9 +314,14 @@ taylor_exponential_action(Ops& ops, Vector const& initial, TimeScalar time,
       ops.copy(term, scratch);
       ops.axpy(step_result, one, term);
 
-      final_term_norm = norm(term);
-      final_tail_bound = detail::taylor_tail_bound(final_term_norm, step_norm_bound, degree);
       degree_used = degree;
+      final_term_norm = norm(term);
+      if (!uni20::isfinite(final_term_norm))
+      {
+        final_tail_bound = infinity;
+        break;
+      }
+      final_tail_bound = detail::taylor_tail_bound(final_term_norm, step_norm_bound, degree);
       // Each step gets an equal share of the final error budget.
       if (final_tail_bound <= step_tolerance &&
           detail::amplified_tail_bound(final_tail_bound, step_norm_bound, remaining_steps) <= step_tolerance)

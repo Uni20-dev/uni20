@@ -4,6 +4,7 @@
 #include <uni20/krylov/krylov_exponential.hpp>
 #include <uni20/krylov/nonsymmetric_arnoldi.hpp>
 #include <uni20/krylov/symmetric_lanczos.hpp>
+#include <uni20/krylov/taylor_exponential.hpp>
 
 namespace
 {
@@ -132,6 +133,61 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsUnrepresentableNorm, KrylovCases::P
   reject(ops, quiet_nan<C>());
   reject(dot, uni20::numeric_limits<R>::max());
   reject(dot, quiet_nan<C>());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, TaylorNonfiniteIteratesRespectThrowOption, KrylovCases::All)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  auto const one = C::real(1);
+  auto const nan = C::scalar(quiet_nan<C>(), C::real(0));
+  auto check = [&](S entry, R bound, R start, TaylorExponentialParams<R> params = {}) {
+    DenseHostVector<S> initial{{C::scalar(start, C::real(0))}};
+    auto run = [&](auto& op) {
+      auto options = params;
+      auto action = [&] { return taylor_exponential_action<S>(op, initial, one, bound, options, C::precision()); };
+      EXPECT_THROW(action(), std::runtime_error);
+      options.throw_on_nonconvergence = false;
+      options.diagnostics = KrylovDiagnosticsLevel::Summary;
+      auto result = action();
+      EXPECT_FALSE(result.converged);
+      EXPECT_TRUE(uni20::math::isinf(result.estimated_error));
+      C::expect_precision(result.estimated_error);
+      ASSERT_TRUE(result.diagnostics);
+      EXPECT_FALSE(result.diagnostics->converged);
+      EXPECT_TRUE(uni20::math::isinf(result.diagnostics->estimated_error));
+      if (!uni20::isfinite(entry * initial.values[0]))
+      {
+        EXPECT_EQ(result.matvec_count, 1);
+        EXPECT_FALSE(uni20::isfinite(result.diagnostics->final_term_norm));
+      }
+      if (uni20::isfinite(entry))
+      {
+        DenseHostVector<S> invalid{{nan}};
+        EXPECT_THROW(taylor_exponential_action<S>(op, invalid, one, bound, options, C::precision()),
+                     std::invalid_argument);
+      }
+    };
+    DenseHostVectorOps<S> ops(1, {entry});
+    DotOnly<S> dot(1, {entry});
+    run(ops);
+    run(dot);
+  };
+
+  check(nan, one, one);
+  if constexpr (std::same_as<R, float> || std::same_as<R, double>)
+  {
+    // The scaled series overflows as the state grows with default step and tolerance settings.
+    int const a = std::same_as<R, float> ? 100 : 720;
+    check(C::scalar(a), C::real(a), one);
+  }
+  else
+  {
+    // Even for MPFR the first product overflows, while the initial squared norm fits.
+    R const a = large_scale<C>();
+    check(C::scalar(a, C::real(0)), a, uni20::math::sqrt(a), {.step_norm_limit = a});
+  }
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovRange, MetricNormFitsWhenEuclideanNormOverflows, KrylovCases::Projected)
