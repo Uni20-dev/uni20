@@ -36,6 +36,6 @@ concept ProductScalar =
 #if UNI20_HAS_MPREAL
        || ExactRationalSource<Value>
 #endif
-       || (uni20::detail::FixedFloating<Value> && std::constructible_from<S, Value>))) ||
+       || (uni20::detail::FixedFloating<Value> && uni20::detail::ScalarCastableTo<Value, S>))) ||
      (AssumedExactScalar<Value> && requires(Value const& v, Precision p) { scalar_at_precision<S>(v, p); }));
 } // namespace uni20::linalg

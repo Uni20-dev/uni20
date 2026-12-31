@@ -38,7 +38,7 @@ concept AsyncCopyTensors =
     TensorPrecisionFor<InputTensor, OutputTensor> &&
     (std::same_as<tensor_element_t<OutputTensor>, tensor_element_t<InputTensor>> ||
      (FixedFloating<tensor_element_t<OutputTensor>> && !has_runtime_precision_v<tensor_element_t<InputTensor>> &&
-      std::constructible_from<tensor_element_t<OutputTensor>, tensor_element_t<InputTensor>>));
+      ScalarCastableTo<tensor_element_t<InputTensor>, tensor_element_t<OutputTensor>>));
 
 template <AsyncTensorOutput OutputTensor, TensorView InputTensor>
 OutputTensor& prepare_async_copy_output(async::shared_storage<OutputTensor>& storage, InputTensor const& input)

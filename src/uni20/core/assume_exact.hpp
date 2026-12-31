@@ -27,7 +27,7 @@ struct stored_scalar_access
 // Consume the stored binary value directly. Even a finite MPFR number can
 // require an impractically large numerator or denominator as a rational.
 template <class S, class V>
-  requires((requires { native_precision<S>(); } && std::constructible_from<S, V const&>) ||
+  requires((requires { native_precision<S>(); } && ScalarCastableTo<V, S>) ||
            (has_runtime_precision_v<S> && std::constructible_from<S, V const&, Precision>))
 [[nodiscard]] constexpr S stored_at_precision(V const& value, Precision p)
 {
@@ -51,7 +51,7 @@ template <class S, class V>
     return S(value, p);
   }
   else
-    return S(value);
+    return static_cast<S>(value);
 }
 } // namespace detail
 

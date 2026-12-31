@@ -46,7 +46,7 @@ concept MatrixProductInput =
     uni20::detail::TensorPrecisionFor<Input, Output> &&
     (std::same_as<tensor_element_t<Output>, tensor_element_t<Input>> ||
      (uni20::detail::FixedFloating<tensor_element_t<Output>> && !has_runtime_precision_v<tensor_element_t<Input>> &&
-      std::constructible_from<tensor_element_t<Output>, tensor_element_t<Input>>));
+      uni20::detail::ScalarCastableTo<tensor_element_t<Input>, tensor_element_t<Output>>));
 
 template <class Output, class A, class B>
 concept CompatibleMatrixProductTensors = MatrixProductInput<Output, A> && MatrixProductInput<Output, B>;

@@ -37,11 +37,20 @@ concept CanMultiplyFrom = requires(M& out, A& a, M& b) { linalg::gemm(out, 1, a,
 template <class M, class A>
 concept CanContractFrom = requires(M& out, A& a, M& b) { linalg::contract(out, 1, b, a, axes, 0); };
 
-template <class M, class Narrow, class V> consteval bool check_inputs()
+template <class M, class A, class V>
+concept CanAssignProduct = requires(M& out, A& a, M& b, V v) { linalg::assign_product(out, a, b, v); };
+template <class M, class A, class V>
+concept CanAddProduct = requires(M& out, A& a, M& b, V v) { linalg::add_product(out, b, a, v); };
+
+template <class M, class A, class V, bool accepted> consteval bool check_inputs()
 {
-  using Marked = decltype(assume_exact(std::declval<Narrow&>()));
-  static_assert(!CanFill<M, V> && !CanGemm<M, V> && !CanContract<M, V>);
-  static_assert(!CanCopyFrom<M, Narrow> && !CanMultiplyFrom<M, Narrow> && !CanContractFrom<M, Narrow>);
+  using Marked = decltype(assume_exact(std::declval<A&>()));
+  static_assert(CanFill<M, V> == accepted && CanGemm<M, V> == accepted && CanContract<M, V> == accepted);
+  static_assert(CanCopyFrom<M, A> == accepted && CanMultiplyFrom<M, A> == accepted &&
+                CanContractFrom<M, A> == accepted);
+  static_assert(CanAssignProduct<M, A, int> == accepted && CanAddProduct<M, A, int> == accepted);
+  static_assert(CanAssignProduct<M, M, V> == accepted && CanAddProduct<M, M, V> == accepted);
+  static_assert(CanAssignProduct<M, Marked, AssumedExact<V>> && CanAddProduct<M, Marked, AssumedExact<V>>);
   static_assert(CanCopyFrom<M, Marked> && CanMultiplyFrom<M, Marked> && CanContractFrom<M, Marked>);
   static_assert(CanFill<M, int> && CanGemm<M, int> && CanContract<M, int>);
   static_assert(CanFill<M, decimal_literal> && CanGemm<M, decimal_literal> && CanContract<M, decimal_literal>);
@@ -50,14 +59,69 @@ template <class M, class Narrow, class V> consteval bool check_inputs()
 }
 using Matrix = DenseMatrix<double>;
 using NarrowMatrix = DenseMatrix<float>;
-static_assert(check_inputs<Matrix, NarrowMatrix, float>());
-static_assert(check_inputs<async::Async<Matrix>, async::Async<NarrowMatrix>, float>());
-static_assert(check_inputs<DenseMatrix<cdouble>, DenseMatrix<cfloat>, cfloat>());
+static_assert(check_inputs<Matrix, NarrowMatrix, float, false>());
+static_assert(check_inputs<async::Async<Matrix>, async::Async<NarrowMatrix>, float, false>());
+static_assert(check_inputs<DenseMatrix<cdouble>, DenseMatrix<cfloat>, cfloat, false>());
 static_assert(!CanGemm<async::Async<Matrix>, async::Async<float>>);
-static_assert(CanCopyFrom<NarrowMatrix, Matrix> && CanMultiplyFrom<NarrowMatrix, Matrix> &&
-              CanContractFrom<NarrowMatrix, Matrix>);
+static_assert(check_inputs<NarrowMatrix, Matrix, double, true>());
 #if UNI20_HAS_FLOAT128
-static_assert(check_inputs<DenseMatrix<float128>, Matrix, double>());
+using WideMatrix = DenseMatrix<float128>;
+static_assert(check_inputs<WideMatrix, Matrix, double, false>());
+
+template <class S> consteval bool check_float128_source()
+{
+  using M = DenseMatrix<S>;
+  static_assert(CanRoundTo<S, float128> && CanMakeLike<S, float128>);
+  static_assert(CanRoundTo<S, AssumedExact<float128>> && CanMakeLike<S, AssumedExact<float128>>);
+  return check_inputs<M, WideMatrix, float128, true>() &&
+         check_inputs<async::Async<M>, async::Async<WideMatrix>, float128, true>();
+}
+static_assert(check_float128_source<float>());
+static_assert(check_float128_source<double>());
+#if UNI20_HAS_FLOAT80
+static_assert(check_float128_source<float80>());
+#endif
+
+TEST(FixedOperands, RoundsBinary128CoefficientsAndMatrices)
+{
+  auto const x = float128(1) / 10;
+  EXPECT_EQ(scalar_at_precision<float>(x, native_precision<float>()), 0.1f);
+  EXPECT_EQ(scalar_like(0., assume_exact(x)), 0.1);
+#if UNI20_HAS_FLOAT80
+  EXPECT_EQ(scalar_like(float80{}, x), 0.1L);
+#endif
+  WideMatrix a(1, 1);
+  Matrix out(1, 1);
+  uni20::fill(a, 2);
+  uni20::copy(out, a);
+  EXPECT_EQ((out[0, 0]), 2.);
+  linalg::gemm(out, x, a, a, 0);
+  EXPECT_EQ((out[0, 0]), 0.4);
+  linalg::assign_product(out, assume_exact(a), a, assume_exact(-x));
+  EXPECT_EQ((out[0, 0]), -0.4);
+  linalg::add_product(out, a, a, x);
+  EXPECT_EQ((out[0, 0]), 0.);
+  linalg::contract(out, x, a, assume_exact(a), axes, assume_exact(float128(0)));
+  EXPECT_EQ((out[0, 0]), 0.4);
+
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  async::Async<WideMatrix> input(std::move(a));
+  async::Async<Matrix> result(Matrix(1, 1));
+  uni20::copy(result, input);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 2.);
+  linalg::assign_product(result, input, input, x);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.4);
+  linalg::add_product(result, assume_exact(input), input, assume_exact(x));
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.8);
+  linalg::contract(result, assume_exact(-x), input, input, axes, float128(0));
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), -0.4);
+  uni20::fill(input, x);
+  uni20::copy(result, assume_exact(input));
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 0.1);
+  linalg::gemm(result, x, input, assume_exact(input), 0);
+  EXPECT_DOUBLE_EQ((result.get_wait(scheduler)[0, 0]), 0.001);
+}
 #endif
 
 TEST(FixedOperands, AcceptsStoredInputsAndRoundsWiderOperands)
