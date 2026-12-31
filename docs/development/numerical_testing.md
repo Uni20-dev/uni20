@@ -297,9 +297,10 @@ numerical subsystem. In the current implementation:
   multiple RHS columns,
   factor reuse across providers, failure statuses, views and concurrent Async
   solves at different working precisions.
-- Float80 and MPFR/MPC projected LAPACK wrappers and end-to-end Krylov solvers
-  remain unsupported here. Helper-level runtime epsilon tests do not establish
-  Lanczos, Arnoldi, or exponential-action support.
+- Binary80 and MPFR/MPC Lanczos probes require the real MPLAPACK eigensolver.
+  They cover standard, restarted, transformed, generalized and local DMRG
+  solves. Arnoldi and projected exponential probes still require the broader
+  projected LAPACK domain.
 - Shared coverage must expand to further matrix functions,
   iterative stopping/restart criteria, async precision propagation, and other
   numerical subsystems before their scalar support is certified. Existing

@@ -143,7 +143,7 @@ UNI20_PRECISION_TEST_FOR(EarlyRitz, DefaultArnoldiCycle, KrylovCases::ProjectedR
       20);
 }
 
-UNI20_PRECISION_TEST_FOR(EarlyRitz, DefaultLanczosCycle, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, DefaultLanczosCycle, KrylovCases::FixedLanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -172,7 +172,7 @@ UNI20_PRECISION_TEST_FOR(EarlyRitz, RestartedComplexArnoldi, KrylovCases::Projec
                                                return complex_nonsymmetric_arnoldi_standard(ops, start, params);
                                              });
 }
-UNI20_PRECISION_TEST_FOR(EarlyRitz, RestartedLanczos, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(EarlyRitz, RestartedLanczos, KrylovCases::FixedLanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;

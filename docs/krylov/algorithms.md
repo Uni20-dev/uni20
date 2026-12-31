@@ -19,11 +19,9 @@ the project [Scalar Policy](../tensor/scalar_policy.md):
 With `UNI20_ENABLE_FLOAT128=ON` and `UNI20_BACKEND_MPLAPACK=ON`, Uni20 enables the optional MPLAPACK binary128
 backend for maintained matrix-free eigensolvers and exponential actions. CMake
 prefers a compatible installed MPLAPACK package and otherwise fetches the pinned
-3.0.0 release. Ordinary typed tests focus on the stable `s`, `d`, `c`, and `z`
-paths, while maintained `MplapackBinary128*` targets cover selected binary128
-stress cases. The shared `NumericalKrylov/*` probes run the same small-gap and
-residual problems across supported precisions and explicitly report float80 and
-MPFR/MPC eigensolver/exponential gaps. See
+3.0.0 release. The shared typed tests include binary80 and MPFR/MPC for
+Lanczos when the corresponding real MPLAPACK provider is configured.
+The dedicated binary128 targets cover additional stress cases. See
 [Krylov Precision Validation](precision_validation.md) for the test-level `f128`
 and `cf128` validation matrix.
 
@@ -159,9 +157,9 @@ Active projected eigensystem and Schur entry points use matrix-level linalg
 operations backed by `LapackBackend`; projected exponentials use the same
 dispatch layer. The projection uses host `DenseMatrix` storage even when
 the application vectors are on a CUDA device.
-Symmetric/Hermitian eigensolvers need real LAPACK coverage for the underlying
-real precision, complex nonsymmetric eigensolvers need dense complex LAPACK
-coverage, and exponential actions need dense coverage for the projected scalar.
+Hermitian Lanczos requires a real tridiagonal eigensolver. Complex Arnoldi
+requires dense complex LAPACK coverage. Exponential actions need dense
+coverage for the projected scalar.
 The exact active and experimental dense wrapper inventory is recorded in
 [Dense BLAS/LAPACK Wrapper Coverage](../linalg/dense_blas_lapack_coverage.md).
 
@@ -173,6 +171,29 @@ The native symmetric/Hermitian solver supports real symmetric and complex
 Hermitian vector spaces. The Lanczos basis uses the vector-field scalar, while
 the projected tridiagonal problem, Ritz values, residual bounds, tolerances, and
 spectral-transform metadata use the corresponding real scalar.
+
+All four solvers require `krylov::LanczosScalar<S>`. For a real or complex
+vector field this checks `linalg::TridiagonalEigenReal<make_real_t<S>>`.
+The real projection uses LAPACK for `float` and `double`, or the corresponding
+MPLAPACK component for `float128`, `float80` or `mpreal`. The last two use a
+dense symmetric solve on the small projection, even for complex vectors.
+They need no complex eigensolver.
+
+Pass the working precision last for MPFR or MPC, for example
+`symmetric_lanczos_standard<mpreal>(ops, start, params, p)`. The same
+argument applies to restart, transformed and generalized solves. Fixed
+types default to their native precision. The solver takes epsilon, default
+tolerances and QR workspace precision from `p`. User tolerances may have
+any precision. The spectral shift and starting values follow the
+[operand precision policy](../tensor/precision_policy.md). Exact values
+and values with more bits are rounded to `p`. Fewer bits cause an error.
+
+The caller supplies matrix-free and metric operations that work at `p`,
+including scratch allocation and scalar reductions. For runtime scalars
+the solver uses `ops.copy(dst, src, p)` when available to prepare the
+starting vector. The dense host adapter implements this overload. An
+opaque backend using ordinary `copy(dst, src)` must supply the start at
+the working precision.
 
 | entry point | `s` | `d` | `c` | `z` | description |
 | --- | --- | --- | --- | --- | --- |
@@ -202,9 +223,11 @@ The DMRG solver therefore:
 - reports a residual estimate for diagnostics, not as an acceptance criterion;
 - never restarts and does not accept a local convergence tolerance.
 
-It supports `float`, `double`, `uni20::complex<float>`, and
-`uni20::complex<double>` vector spaces through the same matrix-free operation
-boundary. The projected tridiagonal problem uses the real component type.
+The local solver uses the same scalar domain as symmetric Lanczos.
+For runtime scalars call `dmrg_lanczos_ground_state<S>(ops, initial, options, p)`.
+The separate two-site sweep still requires `LapackRealOrComplex` and
+a compatible block SVD. Its MPS/MPO environment and split machinery have
+additional storage and precision requirements.
 
 This is a fixed-work DMRG policy, not a cheaper general eigensolver. Adaptive
 DMRG work schedules may be added later, but they must respond to sweep and
@@ -229,7 +252,7 @@ numerator product risks overflow. Shift-invert can add the two terms at
 half scale when the reciprocal alone would overflow.
 
 Implicit QR compares the off-diagonal magnitude with
-`epsilon * abs(d[i]) + epsilon * abs(d[i+1])`. Near the scalar limits,
+`epsilon * abs(d[i]) + epsilon * abs(d[i+1])`. Near fixed-precision range limits,
 a common power of two scales the tridiagonal and the shifts during
 the rotations. The returned tridiagonal has its original scale.
 

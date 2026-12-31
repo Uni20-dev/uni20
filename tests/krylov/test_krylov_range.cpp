@@ -93,7 +93,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalExpansionDirection, KrylovCases::
   expect_error_at_most(uni20::math::abs(result.eigenvectors.at(0).values[1]), R{1}, tol);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, MetricProductOutsideRange, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, MetricProductOutsideRange, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using R = typename C::real_type;
@@ -116,7 +116,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, MetricProductOutsideRange, KrylovCases::Pr
   }
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, OppositeSignsInMetricSquare, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, OppositeSignsInMetricSquare, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -161,12 +161,12 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, RoundedMetricSquareCanBeNegative, KrylovCa
     ASSERT_TRUE(info.succeeded());
     ASSERT_TRUE(info.residual);
     expect_error_at_most(info.residual->rhs_norm, expected, tolerance);
-    metric.normalize_start(v);
+    metric.normalize_start(v, C::precision());
     expect_error_at_most(norm_or_inner_product<S>(metric, v), R{1}, R{64} * C::epsilon());
   }
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, FiniteElementMassAndStiffness, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, FiniteElementMassAndStiffness, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -320,7 +320,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, TaylorNonfiniteIteratesRespectThrowOption,
   }
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, MetricNormFitsWhenEuclideanNormOverflows, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, MetricNormFitsWhenEuclideanNormOverflows, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -354,7 +354,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, SingularMetricRetainsLastFiniteSquare, Kry
   }
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, ShiftInvertWithSingularMassMatrix, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, ShiftInvertWithSingularMassMatrix, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -385,7 +385,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, ShiftInvertWithSingularMassMatrix, KrylovC
     }
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, EuclideanRetryDoesNotRequireNormHook, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, EuclideanRetryDoesNotRequireNormHook, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -412,7 +412,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, EuclideanRetryDoesNotRequireNormHook, Kryl
   check(dot);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalSquaresDoNotCorruptTheBasis, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalSquaresDoNotCorruptTheBasis, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -451,7 +451,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, SubnormalSquaresDoNotCorruptTheBasis, Kryl
   expect_error_at_most(generalized.eigenvalues.at(0), expected, R{128} * C::epsilon());
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, SmallOperatorDoesNotCauseFalseBreakdown, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, SmallOperatorDoesNotCauseFalseBreakdown, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;
@@ -511,7 +511,7 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, GmresMeasuresTinyRightHandSideWithoutNormH
   expect_equal(x.values[0], b.values[0]);
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovRange, MappedPairKeepsOperatorResidual, KrylovCases::Projected)
+UNI20_PRECISION_TEST_FOR(KrylovRange, MappedPairKeepsOperatorResidual, KrylovCases::FixedLanczos)
 {
   using C = TypeParam;
   using S = typename C::scalar_type;

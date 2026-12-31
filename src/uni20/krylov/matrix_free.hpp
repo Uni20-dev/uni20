@@ -515,6 +515,15 @@ uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
 
 namespace detail
 {
+// An opaque backend with fixed working precision can use its ordinary copy.
+template <class S, class Ops, class V> void copy_lanczos_start(Ops& ops, V& dst, V const& src, Precision p)
+{
+  if constexpr (has_runtime_precision_v<S> && requires { ops.copy(dst, src, p); })
+    ops.copy(dst, src, p);
+  else
+    ops.copy(dst, src);
+}
+
 template <RealOrComplex S, class Ops, class V>
 bool try_normalize(Ops& ops, V& v, make_real_t<S> const& length, Precision p)
 {
@@ -558,7 +567,8 @@ template <uni20::Real Real>
 bool ritz_converged(Real magnitude, Real residual_bound, Real tolerance, Real operator_scale)
 {
   if (operator_scale == Real{}) return residual_bound == Real{};
-  Real const floor = uni20::math::pow(uni20::numeric_limits<Real>::epsilon(), Real{2} / Real{3}) * operator_scale;
+  Real const floor =
+      uni20::math::pow(uni20::numeric_limits<Real>::epsilon(tolerance), Real{2} / Real{3}) * operator_scale;
   return residual_bound <= tolerance * std::max(floor, magnitude);
 }
 } // namespace detail
