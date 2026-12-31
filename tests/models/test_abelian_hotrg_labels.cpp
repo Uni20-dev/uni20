@@ -114,20 +114,6 @@ template <class C> hotrg::scaled_vertex<typename C::real_type> product_vertex(bo
   return {weights_vertex(product_symmetry(), weights, C::precision()), 2 * K};
 }
 
-// The message of the std::invalid_argument a call throws; empty if it throws nothing.
-template <class Call> std::string refusal(Call&& call)
-{
-  try
-  {
-    call();
-  }
-  catch (std::invalid_argument const& error)
-  {
-    return error.what();
-  }
-  return {};
-}
-
 // A tensor of extents (u, l, r, d) with different entries.
 template <class C>
 dense::tensor4<typename C::real_type> numbered_tensor(dense::idx u, dense::idx l, dense::idx r, dense::idx d)
