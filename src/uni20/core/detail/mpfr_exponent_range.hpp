@@ -1,5 +1,8 @@
 #pragma once
 
+#include <uni20/config.hpp>
+
+#if UNI20_HAS_MPREAL
 #include <mpfr.h>
 
 namespace uni20::detail
@@ -28,3 +31,4 @@ class ScopedExponentRange {
     mpfr_exp_t emin_, emax_;
 };
 } // namespace uni20::detail
+#endif // UNI20_HAS_MPREAL
