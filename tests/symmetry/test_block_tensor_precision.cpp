@@ -220,7 +220,9 @@ TEST(BlockTensorPrecision, DiagonalComponentsRoundBeforeMultiplication)
   auto check = [&]<class S>() {
     using Diag = Matrix<S, PackedDiagonalBlockStorage<>>;
     Diag a(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, q);
-    Diag b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, Precision::bits(53));
+    Diag low(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, Precision::bits(53));
+    EXPECT_THROW((void)contract_adjacent<1>(a, low, p), std::invalid_argument);
+    Diag b(g.sym, Codomain{g.one}, Domain{g.one}, {g.k00}, p);
     auto left = a.block(g.k00);
     auto right = b.block(g.k00);
     auto x = diagonal_components(left.mdspan());
@@ -614,6 +616,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     low.block(k100)[0, 0] = S{1};
     fixed.block(g.k11)[0, 0] = S{7};
     EXPECT_THROW((contract_adjacent<2>(fixed, a, low)), std::invalid_argument);
+    EXPECT_THROW((contract_adjacent<2>(fixed, a, low, p)), std::invalid_argument);
     EXPECT_EQ((fixed.block(g.k11)[0, 0]), S{7});
     // A mapped output cannot change the precision of its owner, so nothing is written at q.
     auto mapped = permute<0, 1>(fixed);

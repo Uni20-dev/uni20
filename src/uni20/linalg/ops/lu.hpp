@@ -129,6 +129,7 @@ auto lu_factor_impl(Backend&& backend, A const& a, LuOptions<make_real_t<tensor_
   detail::require_solve_options(pivot_options);
   require_precision<S>(p);
   (void)p.bit_count();
+  uni20::detail::require_tensor_precision(a, p);
   auto work = make_tensor<ColumnMajor>(a);
   using Storage = tensor_storage_policy_t<decltype(work)>;
   auto pivots = [&] {
@@ -211,32 +212,6 @@ template <class... Args>
 
 namespace detail
 {
-template <class B> void require_lu_rhs_precision(B const& b, Precision p)
-{
-  if (b.extent(0) == 0 || b.extent(1) == 0) return;
-  auto check = [p](Precision input) {
-    require_operand_precision(
-        input, p, "LU right-hand side",
-        "Compute the right-hand side at factor precision or convert it explicitly with at_precision.");
-  };
-  if (auto declared = uni20::detail::descriptor_precision_source(b).default_precision_if_set())
-    check(*declared);
-  else if constexpr (HostReadableMdspec<tensor_mdspec_t<B>>)
-  {
-    // An unlabelled RHS can hold values of different precisions. Inspect logical
-    // elements before converting the workspace, including when it is a view.
-    auto descriptor = mdspec_of(b);
-    auto access = acquire_host_read_access_sync(descriptor);
-    auto rhs = access.mdspan();
-    for (index_type j = 0; j < b.extent(1); ++j)
-      for (index_type i = 0; i < b.extent(0); ++i)
-      {
-        tensor_element_t<B> const& value = rhs[i, j];
-        if (value.initialized()) check(precision_of(value));
-      }
-  }
-}
-
 template <KernelBackendSelector Backend, RealOrComplex S, class Storage, MutableRankedTensorView<2> B>
   requires std::same_as<S, tensor_element_t<B>>
 [[nodiscard]] SolveInfo apply_lu_solve(lu_solve_op op, Backend&& backend, LuFactorization<S, Storage> const& factor,
@@ -247,7 +222,8 @@ template <KernelBackendSelector Backend, RealOrComplex S, class Storage, Mutable
   auto bd = mdspec_of(b);
   SolveInfo info;
   auto p = factor.precision();
-  if constexpr (has_runtime_precision_v<S>) require_lu_rhs_precision(b, p);
+  if constexpr (has_runtime_precision_v<S>)
+    if (b.extent(0) && b.extent(1)) uni20::detail::require_tensor_precision(b, p, "LU right-hand side");
   auto pv = detail::LuFactorAccess::pivots(factor);
   uni20::detail::declare_output_precision(b, p, uni20::OutputValues::Workspace);
   detail::dispatch_at_precision<S>(std::forward<Backend>(backend), op, p, ad, pv, bd, info);

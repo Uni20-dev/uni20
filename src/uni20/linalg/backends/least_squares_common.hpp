@@ -114,7 +114,7 @@ KernelAttempt run(X& x, A& a, B& b, std::span<make_real_t<typename A::value_type
   }
   auto av = packed_detail::pack(as, p);
   auto bv = packed_detail::pack(bs, p);
-  auto tolerance = scalar_at_precision<R>(options.relative_diagonal_tolerance, p);
+  auto tolerance = scalar_at_precision<R>(assume_exact(options.relative_diagonal_tolerance), p);
   if (!finite(av.mdspan()) || !finite(bv.mdspan()) || !uni20::isfinite(tolerance))
   {
     info.status = LeastSquaresStatus::nonfinite_result;

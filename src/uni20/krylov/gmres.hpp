@@ -81,9 +81,9 @@ template <Real R> Tolerances<R> tolerances(GmresOptions<R> const& options, Preci
        (!uni20::isfinite(*options.relative_tolerance) || *options.relative_tolerance < 0)) ||
       !uni20::isfinite(options.absolute_tolerance) || options.absolute_tolerance < 0)
     throw std::invalid_argument("GMRES requires a positive restart and finite nonnegative tolerances");
-  R relative = options.relative_tolerance ? scalar_at_precision<R>(*options.relative_tolerance, precision)
+  R relative = options.relative_tolerance ? scalar_at_precision<R>(assume_exact(*options.relative_tolerance), precision)
                                           : math::sqrt(numeric_limits<R>::epsilon(precision));
-  R absolute = scalar_at_precision<R>(options.absolute_tolerance, precision);
+  R absolute = scalar_at_precision<R>(assume_exact(options.absolute_tolerance), precision);
   if (!uni20::isfinite(relative) || !uni20::isfinite(absolute))
     throw std::invalid_argument("GMRES tolerance is not representable at working precision");
   return {relative, absolute};

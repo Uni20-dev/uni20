@@ -17,6 +17,9 @@ relevant subsystem documents:
 
 - Scalar aliases, complex deduction and runtime precision:
   [scalar policy](../../../docs/tensor/scalar_policy.md).
+- Operands with another precision than the operation, literals in generic code and
+  `assume_exact`:
+  [precision policy](../../../docs/tensor/precision_policy.md).
 - Tensor shape construction, default zero-initialization and the explicit
   `uninitialized` API:
   [initialization contract](../../../docs/tensor/creation_and_reshape.md#owning-tensor-initialization).

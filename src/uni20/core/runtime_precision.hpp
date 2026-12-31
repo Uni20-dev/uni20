@@ -82,7 +82,8 @@ concept use_integer_or_mp_literal_or_assume_exact_or_destination_type =
     (native_precision<From>().bit_count() >= native_precision<To>().bit_count());
 } // namespace detail
 
-/// \brief Construct or convert a scalar at one explicit precision.
+/// \brief Round a scalar to the requested precision.
+/// \throws std::invalid_argument If a finite input has fewer digits than requested.
 template <class S, class V>
   requires detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<V, S> &&
            ((requires { native_precision<S>(); } && std::constructible_from<S, V const&>) ||
@@ -90,6 +91,8 @@ template <class S, class V>
 [[nodiscard]] constexpr S scalar_at_precision(V const& value, Precision p)
 {
   require_precision<S>(p);
+  if constexpr (has_runtime_precision_v<V> && !has_runtime_precision_v<S>)
+    detail::require_rounding(precision_of(value), p);
   if constexpr (has_runtime_precision_v<S>)
     return S(value, p);
   else

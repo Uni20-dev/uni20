@@ -90,7 +90,7 @@ TEST(MpfrLinalg, ProductAndSolveUseTensorDefaults)
   EXPECT_EQ((a[0, 0]), 0); // Preserving solve.
 }
 
-TEST(MpfrLinalg, ExplicitPrecisionOverridesDifferingDefaults)
+TEST(MpfrLinalg, ExplicitPrecisionRoundsDifferingDefaults)
 {
   auto p = Precision::bits(256), q = Precision::bits(80);
   DenseMatrix<mpreal> a(1, 1, p), b(1, 1, q), out;
@@ -98,14 +98,20 @@ TEST(MpfrLinalg, ExplicitPrecisionOverridesDifferingDefaults)
   b[0, 0] = mpreal(6, q);
   EXPECT_THROW(linalg::assign_product(out, a, b), std::invalid_argument);
   EXPECT_THROW((void)linalg::solve(a, b), std::invalid_argument);
-  linalg::assign_product(out, a, b, p);
+  EXPECT_THROW(linalg::assign_product(out, a, b, p), std::invalid_argument);
+  EXPECT_THROW((void)linalg::solve(a, b, p), std::invalid_argument);
+  EXPECT_THROW((void)linalg::solve_inplace_with_info(a, b, Precision::bits(160)), std::invalid_argument);
+  EXPECT_EQ(a.default_precision(), p);
+  EXPECT_EQ(b.default_precision(), q);
+  EXPECT_EQ((b[0, 0]), 6);
+  linalg::assign_product(out, a, b, q);
   EXPECT_EQ((out[0, 0]), 12);
-  auto result = linalg::solve(a, b, p);
+  auto result = linalg::solve(a, b, q);
   EXPECT_EQ((result[0, 0]), 3);
-  EXPECT_EQ(result.default_precision(), p);
-  auto info = linalg::solve_inplace_with_info(a, b, p);
+  EXPECT_EQ(result.default_precision(), q);
+  auto info = linalg::solve_inplace_with_info(a, b, q);
   EXPECT_TRUE(info.succeeded());
-  EXPECT_EQ(b.default_precision(), p);
+  EXPECT_EQ(b.default_precision(), q);
 }
 
 TEST(MpfrLinalg, PreservingSolveSelectsFromHostWorkspaces)
@@ -152,7 +158,7 @@ TEST(MpfrLinalg, InferredSolveRecordsFinitePrecisionOnExactDefaults)
 TEST(MpfrLinalg, ExplicitSolveGivesEvenEmptyWorkspacesTheOperationPrecision)
 {
   auto check = []<class S>() {
-    auto p = Precision::bits(256), q = Precision::bits(80);
+    auto p = Precision::bits(256), q = Precision::bits(320);
     for (auto shape : {std::pair{0, 3}, std::pair{2, 0}})
     {
       auto [n, nrhs] = shape;
@@ -200,7 +206,7 @@ TEST(MpfrLinalg, ExplicitSolveUsesPrecisionWithoutWorkspaceDefaults)
 
 TEST(MpfrLinalg, FailedExplicitSolveLeavesWorkspacesAtTheOperationPrecisionAndStrictFailurePolicy)
 {
-  auto p = Precision::bits(256), q = Precision::bits(80);
+  auto p = Precision::bits(80), q = Precision::bits(256);
   DenseMatrix<mpreal> a(1, 1, q), b(1, 1, q);
   b[0, 0] = mpreal{1};
   auto info = linalg::solve_inplace_with_info(a, b, p);
@@ -232,6 +238,10 @@ TEST(MpfrLinalg, GemmNoReadCasesAndOutputPrecision)
   out[0, 0] = mpreal(7, q);
   out[1, 0] = mpreal(9, q);
   EXPECT_THROW(linalg::gemm(out, mpreal(0, p), a, b, mpreal(1, p)), std::invalid_argument);
+  EXPECT_THROW(linalg::gemm(out, mpreal(0, p), a, b, mpreal(2, p), p), std::invalid_argument);
+  EXPECT_EQ(out.default_precision(), q);
+  EXPECT_EQ((out[0, 0]), 7);
+  out = at_precision(assume_exact(out), p);
   linalg::gemm(out, mpreal(0, p), a, b, mpreal(2, p), p);
   EXPECT_EQ((out[0, 0]), 14);
   EXPECT_EQ((out[1, 0]), 18);
@@ -399,7 +409,8 @@ TEST(MpfrLinalg, SolveResolvesAProblemThatRoundsToSingularAtBinary128Precision)
   // Independent scalar residual at a higher precision, without provider GEMM.
   for (int i = 0; i != 2; ++i)
   {
-    auto residual = a[i, 0].at(check) * x[0, 0].at(check) + a[i, 1].at(check) * x[1, 0].at(check) - b[i, 0].at(check);
+    auto residual = assume_exact(a[i, 0]).at(check) * assume_exact(x[0, 0]).at(check) +
+                    assume_exact(a[i, 1]).at(check) * assume_exact(x[1, 0]).at(check) - assume_exact(b[i, 0]).at(check);
     EXPECT_EQ(residual, 0);
   }
   auto info = linalg::solve_inplace_with_info(a, b, Precision::bits(113));
@@ -446,7 +457,7 @@ TEST(MpfrLinalg, AsyncReservedParentAliasesAcceptExplicitOperationPrecision)
   using Matrix = DenseMatrix<complex<mpreal>>;
   DebugScheduler scheduler;
   ScopedScheduler scope(&scheduler);
-  auto p = Precision::bits(256), q = Precision::bits(80);
+  auto p = Precision::bits(80), q = Precision::bits(256);
   Async<Matrix> a, b, product;
   auto conjugated = uni20::async::conj(a);
   linalg::assign_product(product, conjugated, b, p);

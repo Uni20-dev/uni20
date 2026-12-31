@@ -119,7 +119,7 @@ UNI20_PRECISION_TEST(NumericalScalar, ThetaJetAccuracy)
   this->RecordProperty("backend", "scalar_math");
   auto const hp = Precision::bits(1280);
   auto const one = C::real(1);
-  auto const eps = mpreal(C::epsilon(), hp);
+  auto const eps = scalar_at_precision<mpreal>(assume_exact(C::epsilon()), hp);
   constexpr int bits = C::digits();
   constexpr int previous = bits <= 24    ? 12
                            : bits <= 53  ? 24
@@ -137,11 +137,14 @@ UNI20_PRECISION_TEST(NumericalScalar, ThetaJetAccuracy)
         auto jet = elliptic_theta_jet(kind, u, t);
         // Widen the original inputs, including their final low bits, instead of
         // comparing different rounded mathematical problems across precisions.
-        complex<mpreal> wide_u(mpreal(u.real(), hp), mpreal(u.imag(), hp));
-        auto reference = theta_jet_reference::product_reference(kind, wide_u, mpreal(t, hp));
+        complex<mpreal> wide_u(scalar_at_precision<mpreal>(assume_exact(u.real()), hp),
+                               scalar_at_precision<mpreal>(assume_exact(u.imag()), hp));
+        auto reference =
+            theta_jet_reference::product_reference(kind, wide_u, scalar_at_precision<mpreal>(assume_exact(t), hp));
         if (index == 1)
         {
-          auto const gaussian = theta_jet_reference::gaussian_reference(kind, wide_u, mpreal(t, hp));
+          auto const gaussian =
+              theta_jet_reference::gaussian_reference(kind, wide_u, scalar_at_precision<mpreal>(assume_exact(t), hp));
           for (unsigned d : {0u, 2u})
           {
             auto const expected = reference[d] / reference[1];
@@ -151,13 +154,14 @@ UNI20_PRECISION_TEST(NumericalScalar, ThetaJetAccuracy)
         }
         for (unsigned d = 0; d < 3; ++d)
         {
-          complex<mpreal> scaled(mpreal(jet.derivative[d].real(), hp), mpreal(jet.derivative[d].imag(), hp));
-          auto value = math::exp(mpreal(jet.log_scale, hp)) * scaled;
+          complex<mpreal> scaled(scalar_at_precision<mpreal>(assume_exact(jet.derivative[d].real()), hp),
+                                 scalar_at_precision<mpreal>(assume_exact(jet.derivative[d].imag()), hp));
+          auto value = math::exp(scalar_at_precision<mpreal>(assume_exact(jet.log_scale), hp)) * scaled;
           auto const scale = 1 + math::abs(reference[d]);
           auto const error = math::abs(value - reference[d]) / scale;
-          EXPECT_LE(error, eps * 256 * (1 + math::abs(mpreal(jet.log_scale, hp))));
+          EXPECT_LE(error, eps * 256 * (1 + math::abs(scalar_at_precision<mpreal>(assume_exact(jet.log_scale), hp))));
           error_sum += error;
-          auto narrowed = reference[d].at(Precision::bits(previous)).at(hp);
+          auto narrowed = round_trip(reference[d], Precision::bits(previous));
           previous_sum += math::abs(narrowed - reference[d]) / scale;
         }
       }
@@ -178,12 +182,16 @@ UNI20_PRECISION_TEST(NumericalScalar, ThetaJetAccuracy)
           auto const u_near = C::scalar(xx, yy);
           auto const jet = elliptic_theta_jet(kind, u_near, t);
           auto const reference = theta_jet_reference::gaussian_reference(
-              kind, complex<mpreal>(mpreal(xx, hp), mpreal(yy, hp)), mpreal(t, hp));
+              kind,
+              complex<mpreal>(scalar_at_precision<mpreal>(assume_exact(xx), hp),
+                              scalar_at_precision<mpreal>(assume_exact(yy), hp)),
+              scalar_at_precision<mpreal>(assume_exact(t), hp));
           for (unsigned d : {0u, 2u})
           {
             if (d == 0 && xx == x && yy == y) continue; // Exact zero is tested above.
             auto const ratio = jet.derivative[d] / jet.derivative[1];
-            complex<mpreal> const wide_ratio(mpreal(ratio.real(), hp), mpreal(ratio.imag(), hp));
+            complex<mpreal> const wide_ratio(scalar_at_precision<mpreal>(assume_exact(ratio.real()), hp),
+                                             scalar_at_precision<mpreal>(assume_exact(ratio.imag()), hp));
             auto const expected = reference[d] / reference[1];
             expect_error_at_most(wide_ratio, expected, eps * 2048 * math::abs(expected));
           }

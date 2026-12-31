@@ -68,8 +68,8 @@ Precision product_precision(A const& a, B const& b, std::optional<Precision> req
 ///          output scalar before multiplication. An explicit precision must match fixed result types; otherwise
 ///          input defaults infer precision (including the output when beta is nonzero).
 ///          Coefficients are converted to the output scalar type. Runtime-precision
-///          coefficients also accept integers or exact literals. With inferred finite
-///          precision, a lower-precision coefficient is rejected before changing the output.
+///          coefficients also accept integers or exact literals. An input with fewer bits
+///          than the operation precision is rejected before changing the output.
 ///          Multiplication observes the supplied views. Transpose or conjugate explicitly.
 ///          With `beta == 0`, old output elements are not read. With `alpha == 0` or
 ///          `k == 0`, only the beta scaling remains. An empty output has no elements
@@ -88,6 +88,11 @@ void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTen
            "GEMM operand shapes do not agree");
   auto output_span = uni20::mdspec_of(output);
   auto p = detail::product_precision<scalar_type>(lhs, rhs, requested);
+  if (requested)
+  {
+    uni20::detail::require_tensor_precision(lhs, p, "left operand");
+    uni20::detail::require_tensor_precision(rhs, p, "right operand");
+  }
   auto [alpha_scalar, beta_scalar] =
       detail::product_coefficients(output, alpha, beta, p, !requested, "gemm alpha", "gemm beta");
   auto lhs_span = uni20::detail::operand_at_precision(lhs, p);

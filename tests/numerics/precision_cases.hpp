@@ -105,13 +105,19 @@ template <class C> class PrecisionTest : public testing::Test {
 };
 
 #if UNI20_HAS_MPREAL
+// Measure the error of a lower precision in the oracle's arithmetic.
+template <class S> S round_trip(S const& reference, Precision lower)
+{
+  return assume_exact(reference.at(lower)).at(precision_of(reference));
+}
+
 // Transfer the native binary value exactly into a wider independent oracle.
 // Decimal round trips and casts through double would contaminate the oracle.
 template <class R> mpreal widen(R value)
 {
   auto p = Precision::bits(512);
   if constexpr (std::same_as<R, mpreal>)
-    return value.at(p);
+    return assume_exact(value).at(p);
   else
   {
     // The significand reconstruction below handles finite nonzero values.
@@ -154,7 +160,7 @@ template <class C> void expect_rational_accuracy(typename C::real_type component
   mpreal const reference = mpreal(numerator, check) / mpreal(denominator, check);
   mpreal const low = mpreal(numerator, lower) / mpreal(denominator, lower);
   auto const error = abs(widen(component) - reference);
-  auto const low_error = abs(low.at(check) - reference);
+  auto const low_error = abs(assume_exact(low).at(check) - reference);
   EXPECT_GT(error, 0); // These non-dyadic references are not exactly representable.
   EXPECT_LE(error, widen(C::epsilon()));
   EXPECT_LT(error * 16, low_error);

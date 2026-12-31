@@ -56,39 +56,36 @@ async::AsyncTask co_assign_product(BackendSelector const selector, async::WriteB
   auto const& alpha_value = std::get<3>(awaited);
 
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
-  auto lhs_descriptor = uni20::mdspec_of(lhs_value);
-  auto rhs_descriptor = uni20::mdspec_of(rhs_value);
   auto p = product_precision<scalar_type>(lhs_value, rhs_value, requested);
   require_precision<scalar_type>(p);
-  uni20::detail::require_stored_precision<LhsTensor, RhsTensor>(p);
-  auto const alpha_scalar = product_coefficient<scalar_type>(alpha_value, p);
 #if UNI20_HAS_MPREAL
   if constexpr (has_runtime_precision_v<scalar_type>)
   {
-    if (!requested) require_coefficient_precision(alpha_scalar, p, "assign_product alpha");
     if constexpr (async::is_async_alias_v<OutputTensor>)
     {
       auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
-      uni20::linalg::assign_product(selector, output_value, lhs_value, rhs_value, alpha_scalar, p);
+      assign_runtime_product(selector, output_value, lhs_value, rhs_value, alpha_value, p);
     }
     else
-    {
-      auto& result = prepare_output(std::get<0>(awaited), matrix_product_shape(lhs_value, rhs_value), p);
-      uni20::linalg::assign_product(selector, result, lhs_value, rhs_value, alpha_scalar, p);
-    }
+      assign_runtime_product(selector, std::get<0>(awaited), lhs_value, rhs_value, alpha_value, p);
   }
   else
 #endif
-      if constexpr (async::is_async_alias_v<OutputTensor>)
   {
-    auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
-    co_await co_dispatch_kernel(selector, assign_product_op{}, output_value, alpha_scalar, lhs_descriptor,
-                                rhs_descriptor);
-  }
-  else
-  {
-    auto& storage = std::get<0>(awaited);
-    co_await co_dispatch_kernel(selector, assign_product_op{}, storage, alpha_scalar, lhs_descriptor, rhs_descriptor);
+    auto lhs_descriptor = uni20::mdspec_of(lhs_value);
+    auto rhs_descriptor = uni20::mdspec_of(rhs_value);
+    auto const alpha_scalar = product_coefficient<scalar_type>(alpha_value, p);
+    if constexpr (async::is_async_alias_v<OutputTensor>)
+    {
+      auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
+      co_await co_dispatch_kernel(selector, assign_product_op{}, output_value, alpha_scalar, lhs_descriptor,
+                                  rhs_descriptor);
+    }
+    else
+    {
+      auto& storage = std::get<0>(awaited);
+      co_await co_dispatch_kernel(selector, assign_product_op{}, storage, alpha_scalar, lhs_descriptor, rhs_descriptor);
+    }
   }
   co_return;
 }

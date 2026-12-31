@@ -149,7 +149,7 @@ auto p = Precision::bits(256), low = Precision::bits(80);
 mpreal x("0.1", p);
 x = mpreal{1} / mpreal{3};   // Exact: rounded once into 256 bits.
 // x = mpreal("0.1", low);   // Another precision: std::invalid_argument.
-x = mpreal("0.1", low).at(p); // Converted explicitly: stored.
+x = assume_exact(mpreal("0.1", low)).at(p); // Accept the stored 80 bits.
 x.reset();                    // No value and no precision,
 x = mpreal("0.1", low);       // so x now takes 80 bits.
 
@@ -189,14 +189,16 @@ Two consequences need care:
 - **A swap or a move can change the precision of a tensor element.** Swapping
   an element with a value at another precision gives the element that
   precision, and moving a value out of an element leaves it without one. Do not
-  do this: convert the value with `at(p)` first. The library trusts the
+  do this. Supply a value at the tensor precision. The library trusts the
   precision of a tensor without scanning its elements, so such an element is
   only found when a later operation writes into it.
 
 Binary arithmetic between approximate `mpreal` values, including compound
 assignment, requires equal finite precision. A mismatch throws
-`std::invalid_argument` before modifying either operand. Explicit conversion uses `x.at(p)` or `mpreal{x, p}`; reducing precision
-rounds, and increasing precision cannot restore digits already lost. With one
+`std::invalid_argument` before modifying either operand. Use
+`x.at(p)` to round to fewer bits. Requesting more bits than a finite input
+has throws, even for zero. The constructors `mpreal{x, p}` and
+`mpcomplex{x, p}` follow the same [precision policy](precision_policy.md). With one
 exact operand, basic `+`, `-`, `*` and `/` retain its rational value until the
 result is rounded at the approximate operand's precision. For example, at three
 bits `mpreal(1, p) - mpreal{9.0_mp / 8_mp}` gives `-1/8`, rather than zero.
@@ -230,15 +232,15 @@ Transcendental functions and mixed `hypot` retain input conversion.
 
 ```cpp
 auto q = Precision::bits(400);
-auto promoted = x.at(q);         // x keeps its 256 bits; promoted has 400.
+auto promoted = assume_exact(x).at(q); // Keep exactly the stored digits of x.
 // promoted + y would throw: y still has 256 bits.
-auto sum = promoted + y.at(q);
+auto sum = promoted + assume_exact(y).at(q);
 ```
 
 Arithmetic and conversions round to nearest, ties to even. Native floating-point
-inputs require a constructor with explicit precision, such as `mpreal{0.1, p}`;
-this imports the already-rounded binary64 value. Use decimal text or `_mp`
-literals to avoid that initial rounding. Plain integer operands are accepted.
+inputs require explicit precision. For example, `mpreal{0.1, p}` accepts up
+to 53 bits. For more bits, use decimal text or `0.1_mp`. To import the binary64
+approximation deliberately, use `scalar_at_precision<mpreal>(assume_exact(0.1), p)`. Plain integer operands are accepted.
 No implicit conversion to a native floating type is provided; explicit `float`,
 `double`, `long double`, and configured `uni20::float128` conversions accept exact
 and approximate values. Exact conversion rounds directly to the destination
@@ -375,7 +377,9 @@ is changed, including across async tasks.
 - All other cases in the table use **input conversion followed by evaluation**.
   This includes roots of approximate inputs, `hypot` with an approximate
   operand, general `pow` and the transcendental functions. Here `f(x, p)` means
-  `f(x.at(p))` and `f(x, y, p)` means `f(x.at(p), y.at(p))`.
+  `f(x.at(p))` and `f(x, y, p)` means `f(x.at(p), y.at(p))`. A finite
+  operand with fewer bits than `p` is rejected. To evaluate a stored
+  approximation with more bits, use `f(assume_exact(x).at(p))`.
 
 ```cpp
 auto exact_root = sqrt(mpreal{4});       // Exact 2.
@@ -662,7 +666,7 @@ uni20::DenseMatrix<mpreal> work(uni20::uninitialized, 2, 3, p);
 a[0, 0] = mpreal{1} / mpreal{3};   // Exact: rounded once into 256 bits.
 a[0, 1] = mpreal("0.1", p);        // The tensor's precision: stored.
 // a[0, 2] = mpreal("0.1", low);   // Another precision: std::invalid_argument.
-a[0, 2] = mpreal("0.1", low).at(p); // Converted explicitly: stored.
+a[0, 2] = assume_exact(mpreal("0.1", low)).at(p); // Accept the stored 80 bits.
 work[1, 2] = mpreal{7};            // An unset element has the precision too.
 
 auto x = a[0, 0];                  // A copy keeps the element's precision;
@@ -681,7 +685,7 @@ An element is a value whose precision is the tensor's, so the rules of
 |---|---|
 | Exact | Rounded once, to nearest, into the tensor's precision |
 | Finite, at the tensor's precision | Stored |
-| Finite, at any other precision | `std::invalid_argument`; convert it with `at(p)` first |
+| Finite, at any other precision | `std::invalid_argument`; supply a value at `p` |
 | Any approximation, into an exact tensor | `std::invalid_argument` |
 | Unset | The element becomes unset and keeps its precision |
 
@@ -707,8 +711,9 @@ uninitialized allocation creates unset objects, without skipping their C++
 lifetimes.
 
 There is no setter. `at_precision(tensor, p)` builds another tensor with every
-element converted, and rejects unset source elements. A low-precision input's
-lost digits cannot be recovered by conversion to a higher precision.
+element rounded. It rejects unset source elements and finite inputs below
+`p`. Use `at_precision(assume_exact(tensor), p)` to reuse the stored values
+with more bits. This cannot recover lost digits.
 
 A tensor built without a `Precision` has none. Each of its elements takes the
 precision of the first finite value assigned to it, nothing guarantees that
@@ -745,18 +750,22 @@ unless the caller supplies a finite operation precision.
 
 For `gemm`, `contract`, `assign_product` and `add_product`, tensor defaults
 select the precision, including the output when its old value participates.
-With an inferred finite precision, a coefficient with fewer bits throws
-`std::invalid_argument` before the output can be resized or changed. This
-includes finite zeros and empty products. Exact coefficients are neutral and
-higher-precision ones are rounded. Async calls check after awaiting the
-operands and report the error through the output epoch.
+A trailing precision selects the arithmetic and result precision. With
+either choice, an ordinary finite input or coefficient with fewer bits
+throws `std::invalid_argument` before the output can be resized or changed.
+This includes finite zeros and coefficients of empty products. Exact inputs
+are neutral and wider inputs are rounded. A declared tensor precision is
+checked once. For a tensor without one, the check applies to each logical
+element. Async calls check after awaiting inputs and report the error
+through the output epoch.
 
 For 256-bit inputs, `gemm(c, alpha, a, b, 0)` rejects
 `alpha = uni20::pi<mpreal>.at(Precision::bits(128))`. Converting that value
 to 256 bits cannot recover the missing digits of π. Compute π at 256 bits
 instead. If the stored approximation is intentional, mark just that input
-with [`assume_exact`](#using-stored-digits). An explicit trailing precision
-currently permits conversion of all product operands in either direction.
+with [`assume_exact`](#using-stored-digits). If a wider input will be used many
+times at fewer bits, round it once with `at_precision` and reuse the result.
+Passing a lower operation precision can incur conversion costs on each call.
 
 An operation gives its output the operation precision before it writes. The
 list below says what this preparation does to each kind of output. An output
@@ -775,7 +784,7 @@ the general rule.
   elements promised by its contract. An output already at `p` keeps its values.
 - **An output that is also read.** An accumulation, such as `gemm` with a
   nonzero `beta`, converts the values of an owning output to `p` first, like any
-  other input. A value that overflows on rounding becomes an infinity.
+  other input. A narrower output is rejected. A value that overflows on rounding becomes an infinity.
 - **A workspace of an in-place solve.** `solve_inplace` and `lu_solve_inplace`
   prepare owning workspaces at `p`. With [reusable LU factors](../linalg/lu.md#precision-and-providers),
   a nonempty right-hand side below factor precision is rejected before conversion.

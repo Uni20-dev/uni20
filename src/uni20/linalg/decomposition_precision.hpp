@@ -18,6 +18,7 @@ template <TensorView A> Precision decomposition_precision(A const& a, std::optio
   auto p = requested ? *requested : precision_of(a);
   require_precision<tensor_element_t<A>>(p);
   (void)p.bit_count();
+  if (requested) uni20::detail::require_tensor_precision(a, p);
   return p;
 }
 } // namespace uni20::linalg::detail

@@ -113,7 +113,7 @@ UNI20_PRECISION_TEST(NumericalScalar, FiniteQuadratureAccuracy)
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = math::abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = math::abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 8, previous_error);
   this->RecordProperty("quadrature_log_two_error", format_scalar(error));
 }

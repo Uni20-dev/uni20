@@ -144,7 +144,7 @@ template <class C, class F> void compound_accuracy()
         inputs.emplace_back(scalar_at_precision<R>(math::expm1(target / n), C::precision()), n);
   }
   // Fixed regression for the observed subnormal double rounding maximum.
-  inputs.emplace_back(scalar_at_precision<R>(-0.4999999105930328369140625L, C::precision()), 127);
+  inputs.emplace_back(scalar_at_precision<R>(assume_exact(-0.4999999105930328369140625L), C::precision()), 127);
   // Native exp(n*log1p(x)) exceeded 100 to 20,000 spacing units on these
   // ordinary finite-output cases in the prototype scan.
   for (auto [text, n] : std::array<std::pair<char const*, std::int64_t>, 4>{
@@ -172,7 +172,7 @@ template <class C, class F> void compound_accuracy()
     }
     if (++sample % 257 == 0)
     {
-      auto reference_1024 = math::compound(wide.at(Precision::bits(1024)), n).at(p);
+      auto reference_1024 = math::compound(assume_exact(wide).at(Precision::bits(1024)), n).at(p);
       EXPECT_EQ(reference, reference_1024);
     }
   }
@@ -192,7 +192,7 @@ template <class C, class F> void compound_accuracy()
                            : bits <= 128 ? 113
                                          : 128;
   auto error = abs(widen(result) - reference);
-  auto previous_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 16, previous_error);
 }
 } // namespace

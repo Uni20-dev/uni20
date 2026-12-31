@@ -182,7 +182,7 @@ template <Real R> void check_miller_cutoff(unsigned cutoff, R const& x, bool sca
   auto const oracle_precision = Precision::bits(p.bit_count() + 256);
   auto widen_input = [&](R const& v) {
     if constexpr (has_runtime_precision_v<R>)
-      return v.at(oracle_precision);
+      return assume_exact(v).at(oracle_precision);
     else
       return widen(v).at(oracle_precision);
   };
@@ -214,7 +214,7 @@ TEST(ModifiedBessel, ThousandBitMillerCutoff)
 TEST(ModifiedBessel, ScaledSequenceAtMpfrExponentFloor)
 {
   auto p = Precision::bits(128);
-  auto x = mpreal(2, p), high = x.at(Precision::bits(256));
+  auto x = mpreal(2, p), high = assume_exact(x).at(Precision::bits(256));
   // Two blocks straddle the exponent floor. Their upper endpoint rounds
   // either to zero or to the smallest positive MPFR value.
   for (auto [emin, k] : {std::pair{-20000, 2085}, {-20276, 2109}})
@@ -260,7 +260,7 @@ UNI20_PRECISION_TEST(NumericalScalar, ModifiedBesselAccuracy)
                              {5000, 500},
                              {10000, 3162.25}})
   {
-    auto x = scalar_at_precision<R>(argument, C::precision());
+    auto x = scalar_at_precision<R>(assume_exact(argument), C::precision());
     auto high = widen(x).at(Precision::bits(C::digits() + 128));
     auto reference = i_series(n, high);
     for (bool scaled : {false, true})

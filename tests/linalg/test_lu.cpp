@@ -144,7 +144,8 @@ TEST(Lu, RuntimePrecisionAndComplex)
   auto q = Precision::bits(768);
   for (std::size_t i = 0; i < 2; ++i)
   {
-    auto residual = a[i, 0].at(q) * x[0, 0].at(q) + a[i, 1].at(q) * x[1, 0].at(q) - b[i, 0].at(q);
+    auto residual =
+        a[i, 0].at(q) * assume_exact(x[0, 0]).at(q) + a[i, 1].at(q) * assume_exact(x[1, 0]).at(q) - b[i, 0].at(q);
     EXPECT_LT(abs(residual), mpreal("1e-152", q));
   }
   auto d = slogdet(f);
@@ -349,7 +350,8 @@ TEST(Lu, FactorPrecisionOwnsReusePolicy)
   DenseMatrix<mpreal> a(1, 1, q), b(1, 1, q);
   a[0, 0] = mpreal("1.5", q);
   b[0, 0] = mpreal{3};
-  auto factor = lu_factor(a, p);
+  EXPECT_THROW((void)lu_factor(a, p), std::invalid_argument);
+  auto factor = lu_factor(at_precision(assume_exact(a), p));
   EXPECT_EQ(a.default_precision(), q);
   EXPECT_EQ((a[0, 0].precision()), q);
   // A view cannot change the precision of its tensor, so it is not a workspace for this factor.
@@ -358,7 +360,7 @@ TEST(Lu, FactorPrecisionOwnsReusePolicy)
   EXPECT_EQ((b[0, 0]), 3);
   EXPECT_EQ(b.default_precision(), q);
   // The caller explicitly widens the workspace before the solve.
-  b = at_precision(b, p);
+  b = at_precision(assume_exact(b), p);
   b[0, 0] = mpreal("inf", p);
   EXPECT_EQ(lu_solve_inplace_with_info(factor, b).status, SolveStatus::nonfinite_input);
   EXPECT_EQ(b.default_precision(), p);

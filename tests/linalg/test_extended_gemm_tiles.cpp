@@ -222,13 +222,13 @@ template <class Case> void check_gemm_storage()
   auto mapping = [](bool padded) {
     return batch::Mapping{batch::Extents{n, n}, std::array<index_type, 2>{1, n + padded}};
   };
-  // Exact, narrower and wider inputs all round once to the operation precision.
+  // Exact, matching and wider inputs all round once to the operation precision.
   std::array<S, 21> samples;
   for (int i = 0; i < 21; ++i)
   {
     auto x = Case::scalar(R(i + 1), R(i % 5 - 2)) / S(23);
     if constexpr (Case::runtime)
-      if (i % 3) x = x.at(Precision::bits(i % 3 == 1 ? 67 : 301));
+      if (i % 3) x = x.at(Precision::bits(i % 3 == 1 ? p.bit_count() : 301));
     samples[i] = x;
   }
   auto const guard = Case::scalar(-7);
@@ -349,6 +349,12 @@ template <class Case> void check_compact_update()
     {
       DenseMatrix<S> other(1, 1, q);
       other[0, 0] = S(-1, q) / S(3, q);
+      if (q.bit_count() < p.bit_count())
+      {
+        EXPECT_THROW(linalg::gemm(BlasBackend{}, other, 1, one, one, 1, p), std::invalid_argument);
+        EXPECT_EQ(other.default_precision(), q);
+        continue;
+      }
       auto const expected = Case::scalar(1) + other[0, 0].at(p);
       linalg::gemm(BlasBackend{}, other, 1, one, one, 1, p);
       ASSERT_TRUE((other[0, 0] == expected));

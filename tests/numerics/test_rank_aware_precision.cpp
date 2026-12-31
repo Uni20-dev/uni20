@@ -38,7 +38,7 @@ UNI20_PRECISION_TEST(NumericalLinalg, ProviderSvdLeastSquares)
                                : C::digits() <= 64  ? 53
                                : C::digits() <= 113 ? 64
                                                     : 113);
-  EXPECT_LT(abs(actual - expected), abs(expected.at(lower).at(p) - expected) / 8);
+  EXPECT_LT(abs(actual - expected), abs(round_trip(expected, lower) - expected) / 8);
 #endif
   // The default must retain this direction at every precision. A dimension
   // multiplier in the cutoff would incorrectly drop it.
@@ -135,7 +135,7 @@ template <class C, class Backend> void check_lu_condition_precision(Backend back
                                : C::digits() <= 64  ? 53
                                : C::digits() <= 113 ? 64
                                                     : 113);
-  EXPECT_LT(abs(widen(*one.estimate) - expected), abs(expected.at(lower).at(p) - expected) / 8);
+  EXPECT_LT(abs(widen(*one.estimate) - expected), abs(round_trip(expected, lower) - expected) / 8);
 #endif
   // The factorization and retained norms must both keep a sub-double increment.
   a[0, 0] = C::scalar(1);

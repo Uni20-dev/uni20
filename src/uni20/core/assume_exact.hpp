@@ -9,6 +9,21 @@ namespace uni20
 {
 namespace detail
 {
+// Keep the unchecked import private to the explicit marker. This also
+// permits a real value to be used as the real part of a complex result.
+struct stored_scalar_access
+{
+    template <class S, class V> static S import(V const& value, Precision p)
+    {
+      S result(p);
+      if constexpr (has_runtime_precision_v<V>)
+        value.copy_to(result.approximate());
+      else
+        result.import_native(value);
+      return result;
+    }
+};
+
 // Consume the stored binary value directly. Even a finite MPFR number can
 // require an impractically large numerator or denominator as a rational.
 template <class S, class V>
@@ -21,6 +36,18 @@ template <class S, class V>
   {
     if (p.is_exact() && !precision_of(value).is_exact())
       throw std::invalid_argument("assume_exact: pass a finite precision for a stored approximation");
+    if constexpr (has_runtime_precision_v<V>)
+    {
+      if (!value.is_exact())
+      {
+        if constexpr (std::same_as<S, V>)
+          return stored_scalar_access::import <S>(value, p);
+        else
+          return S(stored_scalar_access::import <V>(value, p));
+      }
+    }
+    else if constexpr (!native_precision<V>().is_exact())
+      return stored_scalar_access::import <S>(value, p);
     return S(value, p);
   }
   else

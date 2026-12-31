@@ -128,7 +128,7 @@ template <class C> void dilog_accuracy()
   }
   testing::Test::RecordProperty("dilog_max_bound_fraction", format_scalar(maximum));
   testing::Test::RecordProperty("dilog_worst_input", format_scalar(worst));
-  EXPECT_EQ(math::dilog_real(worst), math::dilog_real(worst.at(Precision::bits(1024))).at(p));
+  EXPECT_EQ(math::dilog_real(worst), math::dilog_real(assume_exact(worst).at(Precision::bits(1024))).at(p));
   // Independent constants, not calls to the function being tested.
   auto pi_value = pi<mpreal>.at(p), ln2 = log_two<mpreal>.at(p);
   auto sixth = pi_value * pi_value / 6;
@@ -158,7 +158,7 @@ template <class C> void dilog_accuracy()
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = abs(positive_reference.at(Precision::bits(previous)).at(p) - positive_reference);
+  auto previous_error = abs(round_trip(positive_reference, Precision::bits(previous)) - positive_reference);
   EXPECT_LT(error * 16, previous_error);
 }
 } // namespace

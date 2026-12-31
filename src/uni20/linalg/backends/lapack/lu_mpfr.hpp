@@ -42,7 +42,7 @@ KernelAttempt try_kernel(LapackBackend, lu_factor_op const&, A& a, std::span<std
   }
   detail::capture_lu_norms(work.mdspan(), norms, mpreal(0, p));
   auto scale = detail::lu_input_scale(work.mdspan(), mpreal(0, p));
-  auto tolerance = options.relative_pivot_tolerance.at(p);
+  auto tolerance = assume_exact(options.relative_pivot_tolerance).at(p);
   std::vector<std::size_t> provider_pivots;
   auto singular = mplapack::getrf(pivots.size(), mpfr_detail::values(work), provider_pivots, p);
   mpfr_detail::unpack(work, s);

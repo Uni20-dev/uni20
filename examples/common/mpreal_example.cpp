@@ -1,4 +1,5 @@
 #include <iostream>
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/core/mpreal.hpp>
 
 int main()
@@ -26,11 +27,12 @@ int main()
   auto higher = Precision::bits(400);
   try
   {
-    (void)(x + x.at(higher));
+    (void)(x + mpreal(2, higher));
   }
   catch (std::invalid_argument const& error)
   {
     std::cout << "Mixed precision is rejected: " << error.what() << "\n";
   }
-  std::cout << "Explicit promotion: " << x.at(higher) + x.at(higher) << "\n";
+  auto stored = assume_exact(x).at(higher);
+  std::cout << "Explicit promotion: " << stored + stored << "\n";
 }

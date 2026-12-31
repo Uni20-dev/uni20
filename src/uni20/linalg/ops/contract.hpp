@@ -190,7 +190,7 @@ void validate_contraction_aliasing(OutputTensor& output, LhsTensor const& lhs, R
 ///          Surviving left axes precede surviving right axes in their original
 ///          order. Backend selection occurs before operands are normalized to
 ///          mdspec values. Runtime precision is explicit or inferred from input defaults,
-///          including output when beta is nonzero. Coefficients below an inferred
+///          including output when beta is nonzero. Inputs below the selected
 ///          finite precision are rejected before output preparation. Fixed results use
 ///          native precision. Runtime precision is forwarded to nested GEMM dispatch.
 /// \pre Output storage does not overlap either input, beyond the cheap
@@ -224,6 +224,11 @@ void contract(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, Lh
     else
       return native_precision<scalar_type>();
   }();
+  if (requested)
+  {
+    uni20::detail::require_tensor_precision(lhs, p, "left operand");
+    uni20::detail::require_tensor_precision(rhs, p, "right operand");
+  }
   auto [alpha_scalar, beta_scalar] =
       detail::product_coefficients(output, alpha, beta, p, !requested, "contract alpha", "contract beta");
   auto lhs_descriptor = uni20::detail::operand_at_precision(lhs, p);

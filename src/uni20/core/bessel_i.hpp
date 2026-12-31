@@ -302,7 +302,7 @@ template <Real R> R miller(std::uint64_t n, R const& x, bool scaled, std::span<R
 {
   auto p = precision_of(x);
   if constexpr (has_runtime_precision_v<R>)
-    return miller_sweep<R>(n, x.at(Precision::bits(p.bit_count() + 80)), scaled, sequence, p);
+    return miller_sweep<R>(n, assume_exact(x).at(Precision::bits(p.bit_count() + 80)), scaled, sequence, p);
   else if constexpr (std::same_as<R, float>)
     return miller_sweep<double>(n, static_cast<double>(x), scaled, sequence, p);
   else
@@ -328,7 +328,7 @@ template <Real R> R positive_order(std::uint64_t n, R const& x, bool scaled)
     {
       // Keep the order bits through cancellation of the unscaled saddle exponent.
       auto work = Precision::bits(p.bit_count() + 80);
-      return large_order(n, x.at(work), scaled).at(p);
+      return large_order(n, assume_exact(x).at(work), scaled).at(p);
     }
     else if constexpr (std::same_as<R, float>)
       return static_cast<float>(large_order(n, static_cast<double>(x), scaled));

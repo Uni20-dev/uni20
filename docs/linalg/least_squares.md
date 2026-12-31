@@ -36,9 +36,9 @@ All overloads accept an optional first backend selector. Default dispatch uses
 the input storage policy. Fixed scalars require their native precision;
 runtime scalars require finite precision. Without an explicit request, input
 defaults must agree when both are finite; exact defaults are neutral. All-exact
-inputs require an explicit finite request. Backends convert actual inputs and
-tolerances at the selected precision. Higher precision does not restore digits
-already lost in approximate inputs. Results and residuals carry the working
+inputs require an explicit finite request. A finite matrix or right-hand side
+below the selected precision is rejected. Comparison tolerances can have
+fewer bits. Results and residuals carry the working
 precision. No process-global precision or error policy is changed.
 
 | Backend | Implementation and coverage |
