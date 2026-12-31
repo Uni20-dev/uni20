@@ -10,11 +10,9 @@
 #include <uni20/linalg/backends/cpu/mpfr_product.hpp>
 #include <uni20/linalg/cpu/gemm.hpp>
 #include <uni20/linalg/dispatch.hpp>
-#include <uni20/linalg/matrix_product_shape.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/tensor/access.hpp>
 #include <uni20/tensor/concepts.hpp>
-#include <uni20/tensor/output.hpp>
 
 #include <concepts>
 #include <type_traits>
@@ -35,18 +33,6 @@ consteval bool cpu_gemm_mdspan_types_compatible()
   using lhs_span = uni20::host_read_mdspan_t<LhsMdspan>;
   using rhs_span = uni20::host_read_mdspan_t<RhsMdspan>;
   return uni20::linalg::cpu::GemmCompatible<output_span, Scalar, lhs_span, rhs_span>;
-}
-
-template <class OutputTensor, class LhsMdspan, class RhsMdspan>
-concept HostAssignProductAccess =
-    HostGemmMdspanAccess<std::remove_cvref_t<decltype(uni20::mdspec_of(std::declval<OutputTensor&>()))>, LhsMdspan,
-                         RhsMdspan>;
-
-template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
-consteval bool cpu_assign_product_types_compatible()
-{
-  using output_span = std::remove_cvref_t<decltype(uni20::mdspec_of(std::declval<OutputTensor&>()))>;
-  return cpu_gemm_mdspan_types_compatible<output_span, Scalar, LhsMdspan, RhsMdspan>();
 }
 
 template <uni20::MutableRankedMdspecLike<2> OutputMdspan, uni20::Scalar Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
@@ -113,56 +99,5 @@ KernelAttempt try_kernel(CpuReferenceBackend, gemm_op const&, C& c, S const& alp
   return detail::try_cpu_gemm(c, alpha, a, b, beta, cpu::detail::ProductArithmetic<S>{p});
 }
 #endif
-
-/// \brief Report eligibility for replaceable-output host tensor matrix products.
-template <uni20::MutableRankedTensorView<2> OutputTensor, uni20::Scalar Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
-  requires detail::HostAssignProductAccess<OutputTensor, LhsMdspan, RhsMdspan>
-consteval auto kernel_accepts_types(CpuReferenceBackend const&, assign_product_op const&, OutputTensor&, Scalar const&,
-                                    LhsMdspan&, RhsMdspan&)
-{
-  if constexpr (!has_runtime_precision_v<Scalar> &&
-                detail::cpu_assign_product_types_compatible<OutputTensor, Scalar, LhsMdspan, RhsMdspan>())
-    return kernel_types_yes;
-  else
-    return kernel_types_no;
-}
-
-/// \brief Lower a replaceable-output host tensor matrix product to fixed-output GEMM.
-template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
-KernelAttempt try_kernel(CpuReferenceBackend, assign_product_op const&, OutputTensor& output, Scalar alpha,
-                         LhsMdspan& lhs, RhsMdspan& rhs)
-{
-  auto const shape = detail::matrix_product_shape(lhs, rhs);
-  uni20::prepare_output(output, shape);
-  auto output_span = uni20::mdspec_of(output);
-  return detail::try_cpu_gemm(output_span, alpha, lhs, rhs, Scalar{});
-}
-
-/// \brief Report eligibility for a deferred host Tensor matrix-product output.
-template <uni20::MutableRankedTensorView<2> OutputTensor, uni20::Scalar Scalar, uni20::RankedMdspecLike<2> LhsMdspan,
-          uni20::RankedMdspecLike<2> RhsMdspan>
-  requires detail::HostAssignProductAccess<OutputTensor, LhsMdspan, RhsMdspan>
-consteval auto kernel_accepts_types(CpuReferenceBackend const&, assign_product_op const&,
-                                    async::shared_storage<OutputTensor>&, Scalar const&, LhsMdspan&, RhsMdspan&)
-{
-  if constexpr (!has_runtime_precision_v<Scalar> &&
-                detail::cpu_assign_product_types_compatible<OutputTensor, Scalar, LhsMdspan, RhsMdspan>())
-    return kernel_types_yes;
-  else
-    return kernel_types_no;
-}
-
-/// \brief Construct or resize a deferred host output and run reference GEMM.
-template <class OutputTensor, class Scalar, class LhsMdspan, class RhsMdspan>
-KernelAttempt try_kernel(CpuReferenceBackend, assign_product_op const&,
-                         async::shared_storage<OutputTensor>& output_storage, Scalar alpha, LhsMdspan& lhs,
-                         RhsMdspan& rhs)
-{
-  auto const shape = detail::matrix_product_shape(lhs, rhs);
-  auto& output = uni20::prepare_output(output_storage, shape);
-  auto output_span = uni20::mdspec_of(output);
-  return detail::try_cpu_gemm(output_span, alpha, lhs, rhs, Scalar{});
-}
 
 } // namespace uni20::linalg

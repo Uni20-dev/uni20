@@ -4,10 +4,8 @@
 #if UNI20_HAS_MPLAPACK_FLOAT80
 #include "packed_gemm.hpp"
 #include <uni20/linalg/dispatch.hpp>
-#include <uni20/linalg/matrix_product_shape.hpp>
 #include <uni20/linalg/operation_tags.hpp>
 #include <uni20/tensor/access.hpp>
-#include <uni20/tensor/output.hpp>
 
 namespace uni20::linalg
 {
@@ -41,52 +39,6 @@ KernelAttempt try_kernel(BlasBackend, gemm_op const&, C& c, S const& alpha, A& a
   auto const run = blas::detail::extended_gemm_runner(a.extent(0), b.extent(1), a.extent(1));
   packed_detail::gemm(cs, alpha, as, bs, beta, run);
   return KernelAttempt::success;
-}
-
-/// \brief Accept replaceable binary80 host outputs for matrix-product assignment.
-template <MutableRankedTensorView<2> C, mplapack_binary80_detail::Binary80Scalar S, RankedMdspecLike<2> A,
-          RankedMdspecLike<2> B>
-  requires HostWritableMdspec<mutable_tensor_mdspec_t<C>> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
-           std::same_as<tensor_element_t<C>, S> && std::same_as<typename A::value_type, S> &&
-           std::same_as<typename B::value_type, S>
-consteval auto kernel_accepts_types(BlasBackend, assign_product_op const&, C&, S const&, A&, B&)
-{
-  return kernel_types_yes;
-}
-
-// Overload resolution: select the binary80 adapter for the shared BLAS operation.
-/// \brief Prepare the host output and lower assignment to binary80 GEMM.
-template <class C, class S, class A, class B>
-  requires mplapack_binary80_detail::Binary80Scalar<S>
-KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&, C& c, S const& alpha, A& a, B& b)
-{
-  auto shape = detail::matrix_product_shape(a, b);
-  prepare_output(c, shape);
-  auto out = mdspec_of(c);
-  return try_kernel(backend, gemm_op{}, out, alpha, a, b, S{});
-}
-
-/// \brief Accept deferred host binary80 matrix-product outputs.
-template <MutableRankedTensorView<2> C, mplapack_binary80_detail::Binary80Scalar S, RankedMdspecLike<2> A,
-          RankedMdspecLike<2> B>
-  requires HostWritableMdspec<mutable_tensor_mdspec_t<C>> && HostReadableMdspec<A> && HostReadableMdspec<B> &&
-           std::same_as<tensor_element_t<C>, S> && std::same_as<typename A::value_type, S> &&
-           std::same_as<typename B::value_type, S>
-consteval auto kernel_accepts_types(BlasBackend, assign_product_op const&, async::shared_storage<C>&, S const&, A&, B&)
-{
-  return kernel_types_yes;
-}
-
-// Overload resolution: select the binary80 adapter for the shared BLAS operation.
-/// \brief Construct or resize a deferred output before binary80 GEMM.
-template <class C, class S, class A, class B>
-  requires mplapack_binary80_detail::Binary80Scalar<S>
-KernelAttempt try_kernel(BlasBackend backend, assign_product_op const&, async::shared_storage<C>& storage,
-                         S const& alpha, A& a, B& b)
-{
-  auto& output = prepare_output(storage, detail::matrix_product_shape(a, b));
-  auto out = mdspec_of(output);
-  return try_kernel(backend, gemm_op{}, out, alpha, a, b, S{});
 }
 
 } // namespace uni20::linalg
