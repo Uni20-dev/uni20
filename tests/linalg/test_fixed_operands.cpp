@@ -185,6 +185,55 @@ TEST(FixedOperands, ChecksRuntimeDigitsBeforeChangingFixedOutput)
 }
 #endif
 
+#if UNI20_BACKEND_BLAS
+TEST(FixedOperands, MarkedReadsKeepBlasDispatch)
+{
+  // These selectors cannot fall back to a reference loop.
+  auto const blas = linalg::BlasBackend{};
+  auto const direct = linalg::DirectGemmContractionBackend{blas};
+  Matrix a(2, 2), b(2, 2), out(2, 2);
+  a[0, 1] = 2.;
+  b[1, 0] = 3.;
+  linalg::gemm(blas, out, 1, assume_exact(a), assume_exact(b), 0);
+  EXPECT_EQ((out[0, 0]), 6.);
+  linalg::assign_product(blas, out, assume_exact(a), assume_exact(b), 2);
+  EXPECT_EQ((out[0, 0]), 12.);
+  linalg::contract(direct, out, -1, assume_exact(a), assume_exact(b), axes, 0);
+  EXPECT_EQ((out[0, 0]), -6.);
+#if UNI20_EXACT_DMATCOPY_N
+  uni20::copy(blas, out, assume_exact(a));
+  EXPECT_EQ((out[0, 1]), 2.);
+#endif
+
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  async::Async<Matrix> x(std::move(a)), y(std::move(b)), result(Matrix(2, 2));
+  linalg::gemm(blas, result, 1, assume_exact(x), assume_exact(y), 0);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 6.);
+  linalg::assign_product(blas, result, assume_exact(x), assume_exact(y), 2);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), 12.);
+  linalg::contract(direct, result, -1, assume_exact(x), assume_exact(y), axes, 0);
+  EXPECT_EQ((result.get_wait(scheduler)[0, 0]), -6.);
+#if UNI20_EXACT_DMATCOPY_N
+  uni20::copy(blas, result, assume_exact(x));
+  EXPECT_EQ((result.get_wait(scheduler)[0, 1]), 2.);
+#endif
+}
+
+TEST(FixedOperands, StrippingTheMarkRetainsPermutationAndConjugation)
+{
+  DenseMatrix<cdouble> a(2, 2), b(2, 2), out(2, 2);
+  a[1, 0] = cdouble(2., 3.);
+  b[1, 1] = 1.;
+  auto const lhs = permute<1, 0>(conj(assume_exact(a)));
+  linalg::gemm(linalg::BlasBackend{}, out, 1, lhs, b, 0);
+  EXPECT_EQ((out[0, 1]), cdouble(2., -3.));
+  auto const marked = assume_exact(conj(a));
+  linalg::gemm(linalg::BlasBackend{}, out, -1, permute<1, 0>(marked), b, 0);
+  EXPECT_EQ((out[0, 1]), cdouble(-2., 3.));
+}
+#endif
+
 TEST(FixedOperands, AcceptsStoredInputsAndRoundsWiderOperands)
 {
   NarrowMatrix a(1, 1);

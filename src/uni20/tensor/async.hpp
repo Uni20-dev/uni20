@@ -29,7 +29,11 @@ template <class T> class StoredTensorAlias : public ConstTensorView<T> {
   public:
     using ConstTensorView<T>::ConstTensorView;
     auto mdspec() const { return uni20::assume_exact(this->base()).mdspec(); }
-    auto mdspan() const { return this->mdspec(); }
+    auto mdspan() const
+      requires ImmediateTensorView<T>
+    {
+      return this->mdspec();
+    }
     auto precision_source() const
       requires has_runtime_precision_v<tensor_element_t<T>>
     {
@@ -57,7 +61,7 @@ template <class S> class StoredScalarAlias {
 /// \details Only aliases can be marked again. Copying an independent Async value
 ///          would schedule a snapshot on a new queue.
 template <class T>
-  requires(Scalar<T> || AssumedExactScalar<T> || (ImmediateTensorView<T> && Scalar<tensor_element_t<T>>)) &&
+  requires(Scalar<T> || AssumedExactScalar<T> || (TensorView<T> && requires(T const& t) { uni20::assume_exact(t); })) &&
           (async::is_async_alias_v<T> || !(AssumedExactScalar<T> || detail::AssumedExactTensor<T>))
 [[nodiscard]] auto assume_exact(async::Async<T> const& input)
 {

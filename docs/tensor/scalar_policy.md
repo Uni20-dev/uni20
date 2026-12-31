@@ -184,8 +184,15 @@ if the bits of a stored `float x` are the intended input. For an `mpreal x`,
 `fill(a, x)` checks the [precision of the value](precision_policy.md)
 before writing or scheduling the fill. A finite 24-bit `x` throws
 `std::invalid_argument`. At 53 bits or more the conversion succeeds.
-Likewise `copy(out, assume_exact(input))` accepts the stored entries of a narrower
-tensor. The marker retains the input accessor and borrows its storage.
+A contraction into the same output checks both runtime-precision tensors
+against 53 bits even when the caller omits the precision argument.
+
+`copy(out, assume_exact(input))` accepts the stored entries of a narrower
+tensor. For fixed inputs, products and copies consume the mark after checking
+precision. The backend sees the original accessor, including conjugation,
+and the current mapping. Marking a CUDA tensor retains its device storage.
+Same-type operands keep their ordinary BLAS or cuBLAS eligibility.
+
 Element assignment and ordinary scalar arithmetic follow their C++ rules.
 
 ## Scalar Spelling

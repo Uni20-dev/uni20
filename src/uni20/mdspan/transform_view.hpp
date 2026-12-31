@@ -28,7 +28,7 @@ concept ConstDirectlyCallable = requires(Function const& function) { function(st
 template <class Function, class... Arguments>
 using direct_call_result_t = decltype(std::declval<Function const&>()(std::declval<Arguments>()...));
 
-template <class Function, MdspanLike Span> class unary_transform_accessor {
+template <class Function, MdspecLike Span> class unary_transform_accessor {
   public:
     using function_type = Function;
     using span_type = Span;
@@ -55,6 +55,12 @@ template <class Function, MdspanLike Span> class unary_transform_accessor {
         -> reference
     {
       return function_(accessor_.access(handle, std::forward<Offset>(offset)));
+    }
+
+    /// \brief Return the original accessor, including any state needed to read the input.
+    [[nodiscard]] UNI20_HOST_DEVICE constexpr wrapped_accessor_type const& wrapped_accessor() const noexcept
+    {
+      return accessor_;
     }
 
   private:
@@ -129,7 +135,7 @@ template <class Function, MdspanLike... Spans> class transform_accessor {
 } // namespace detail
 
 /// \brief A unary transform is accessible wherever its wrapped span is accessible.
-template <class Function, MdspanLike Span, class Domain>
+template <class Function, MdspecLike Span, class Domain>
 inline constexpr bool enable_accessor_in_domain<detail::unary_transform_accessor<Function, Span>, Domain> =
     enable_accessor_in_domain<typename Span::accessor_type, Domain>;
 

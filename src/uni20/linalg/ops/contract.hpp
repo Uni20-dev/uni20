@@ -152,8 +152,8 @@ template <class Out, class Left, class Right, std::size_t K, class Selector = vo
 consteval bool supports_diagonal_contraction()
 {
 #if UNI20_BACKEND_CUDA
-  using A = tensor_mdspec_t<Left>;
-  using B = tensor_mdspec_t<Right>;
+  using A = decltype(uni20::detail::operand_mdspec(std::declval<Left const&>()));
+  using B = decltype(uni20::detail::operand_mdspec(std::declval<Right const&>()));
   if constexpr ((DiagonalMdspecLike<A> || DiagonalMdspecLike<B>) &&
                 (CudaAccessibleMdspec<A> || CudaAccessibleMdspec<B>))
   {

@@ -92,7 +92,7 @@ void copy(BackendSelector&& selector, OutputTensor&& output, InputTensor const& 
 {
   prepare_output(output, input.extents());
   auto output_span = mdspec_of(output);
-  auto input_span = mdspec_of(input);
+  auto input_span = uni20::detail::operand_mdspec(input);
   linalg::dispatch_kernel(std::forward<BackendSelector>(selector), linalg::copy_op{}, output_span, input_span);
 }
 

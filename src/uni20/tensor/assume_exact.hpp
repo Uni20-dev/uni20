@@ -1,6 +1,7 @@
 #pragma once
 
 #include <uni20/core/assume_exact.hpp>
+#include <uni20/mdspan/mdspec.hpp>
 #include <uni20/mdspan/transform_view.hpp>
 #include <uni20/tensor/conjugate.hpp>
 #include <uni20/tensor/mdspec_tensor_view.hpp>
@@ -27,6 +28,39 @@ template <class Input, class Out>
 concept TensorPrecisionFor =
     AssumedExactTensor<Input> ||
     use_integer_or_mp_literal_or_assume_exact_or_destination_type<tensor_element_t<Input>, tensor_element_t<Out>>;
+
+// A marker must survive a permutation, so keep the current mapping and the
+// original handle or deferred allocation descriptor when changing accessors.
+template <MdspecLike Span, class A> auto with_operand_accessor(Span const& span, A accessor)
+{
+  using T = typename A::element_type;
+  using E = typename Span::extents_type;
+  using L = typename Span::layout_type;
+  if constexpr (MdspanLike<Span>)
+    return mdspan<T, E, L, A>{span.data_handle(), span.mapping(), std::move(accessor)};
+  else
+    return mdspec<T, E, L, A, typename Span::data_descriptor_type>{span.data_descriptor(), span.mapping(),
+                                                                   std::move(accessor)};
+}
+
+template <MdspecLike Span> auto without_stored_digits(Span const& span)
+{
+  // Conjugation may have been applied on either side of the marker.
+  if constexpr (accessor_applies_conjugation_v<typename Span::accessor_type>)
+    return uni20::conj(without_stored_digits(uni20::conj(span)));
+  else
+    return with_operand_accessor(span, span.accessor().wrapped_accessor());
+}
+
+// Fixed digits only affect overload eligibility. Providers must see the
+// underlying accessor, including conjugation and device access semantics.
+template <TensorView T> auto operand_mdspec(T const& input)
+{
+  if constexpr (AssumedExactTensor<T> && !has_runtime_precision_v<tensor_element_t<T>>)
+    return without_stored_digits(mdspec_of(input));
+  else
+    return mdspec_of(input);
+}
 
 struct exact_default
 {
@@ -77,21 +111,25 @@ template <TensorView T> auto operand_at_precision(T const& input, Precision p)
     return transform_view(convert_stored_digits<tensor_element_t<T>>{p}, mdspec_of(input));
   }
   else
-    return mdspec_of(input);
+    return operand_mdspec(input);
 }
 } // namespace detail
 
 /// \brief Borrow a read-only tensor whose stored values may be used at any finite precision.
 /// \pre The source storage must remain valid for the lifetime of the returned descriptor.
-template <ImmediateTensorView T>
-  requires Scalar<tensor_element_t<T>> && detail::BorrowableTensor<T>
+template <TensorView T>
+  requires Scalar<tensor_element_t<T>> && detail::BorrowableTensor<T> &&
+           (ImmediateTensorView<T> || !has_runtime_precision_v<tensor_element_t<T>>)
 [[nodiscard]] auto assume_exact(T&& input)
 {
   auto span = mdspec_of(std::as_const(input));
   if constexpr (detail::AssumedExactTensor<T>)
     return detail::stored_view(input, span);
   else
-    return detail::stored_view(input, transform_view(detail::stored_digits{}, span));
+  {
+    using A = detail::unary_transform_accessor<detail::stored_digits, decltype(span)>;
+    return detail::stored_view(input, detail::with_operand_accessor(span, A(detail::stored_digits{}, span)));
+  }
 }
 
 /// \brief Conjugate a temporary marked descriptor without borrowing the descriptor itself.

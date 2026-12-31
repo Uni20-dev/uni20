@@ -80,8 +80,8 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
     detail::assign_runtime_product(std::forward<Selector>(selector), output, a, b, alpha, p);
   else
   {
-    auto ad = mdspec_of(a);
-    auto bd = mdspec_of(b);
+    auto ad = uni20::detail::operand_mdspec(a);
+    auto bd = uni20::detail::operand_mdspec(b);
     dispatch_kernel(std::forward<Selector>(selector), assign_product_op{}, output,
                     detail::product_coefficient<S>(alpha, p), ad, bd);
   }

@@ -83,7 +83,7 @@ async::AsyncTask co_copy(BackendSelector const selector, async::WriteBuffer<Outp
     auto const& input_value = std::get<1>(awaited);
     prepare_output(output_value, input_value.extents());
     auto output_descriptor = mdspec_of(output_value);
-    auto input_descriptor = mdspec_of(input_value);
+    auto input_descriptor = uni20::detail::operand_mdspec(input_value);
     co_await linalg::co_dispatch_kernel(selector, linalg::copy_op{}, output_descriptor, input_descriptor);
   }
   else
@@ -103,7 +103,7 @@ async::AsyncTask co_copy(BackendSelector const selector, async::WriteBuffer<Outp
 #endif
       prepare_async_copy_output(storage, input_value);
     auto output_descriptor = mdspec_of(*storage);
-    auto input_descriptor = mdspec_of(input_value);
+    auto input_descriptor = uni20::detail::operand_mdspec(input_value);
     co_await linalg::co_dispatch_kernel(selector, linalg::copy_op{}, output_descriptor, input_descriptor);
   }
   co_return;
@@ -172,7 +172,7 @@ async::AsyncTask co_to_device(async::WriteBuffer<ResultTensor> output, async::Re
   co_await co_allocate_cuda_output(
       storage, convert_tensor_extents<tensor_extents_t<ResultTensor>>(input_value.extents()), *resources);
   auto output_descriptor = mdspec_of(*storage);
-  auto input_descriptor = mdspec_of(input_value);
+  auto input_descriptor = uni20::detail::operand_mdspec(input_value);
   // A CUDA input may be on another device; the CUDA copy list includes peer staging.
   if constexpr (std::same_as<tensor_storage_policy_t<InputTensor>, CudaStorage>)
     co_await linalg::co_dispatch_kernel(linalg::select_backend_for<ResultTensor, InputTensor>(linalg::copy_op{}),

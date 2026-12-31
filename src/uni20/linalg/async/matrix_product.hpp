@@ -72,8 +72,8 @@ async::AsyncTask co_assign_product(BackendSelector const selector, async::WriteB
   else
 #endif
   {
-    auto lhs_descriptor = uni20::mdspec_of(lhs_value);
-    auto rhs_descriptor = uni20::mdspec_of(rhs_value);
+    auto lhs_descriptor = uni20::detail::operand_mdspec(lhs_value);
+    auto rhs_descriptor = uni20::detail::operand_mdspec(rhs_value);
     auto const alpha_scalar = product_coefficient<scalar_type>(alpha_value, p);
     if constexpr (async::is_async_alias_v<OutputTensor>)
     {
@@ -111,8 +111,8 @@ async::AsyncTask co_gemm(BackendSelector const selector, async::WriteBuffer<Outp
   auto const beta_scalar = product_argument<scalar_type>(beta_value);
   if (requested) require_precision<scalar_type>(*requested);
   auto output_span = uni20::mdspec_of(output_value);
-  auto lhs_span = uni20::mdspec_of(lhs_value);
-  auto rhs_span = uni20::mdspec_of(rhs_value);
+  auto lhs_span = uni20::detail::operand_mdspec(lhs_value);
+  auto rhs_span = uni20::detail::operand_mdspec(rhs_value);
 #if UNI20_HAS_MPREAL
   if constexpr (has_runtime_precision_v<scalar_type>)
     uni20::linalg::gemm(selector, output_value, alpha_scalar, lhs_value, rhs_value, beta_scalar, requested);
