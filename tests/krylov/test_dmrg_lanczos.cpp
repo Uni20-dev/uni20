@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <stdexcept>
@@ -187,20 +188,82 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, NormalizesAtTheReciprocalOverflowBound
   expect_error_at_most(uni20::math::abs(result.vector.values[0]), R{1}, R{8} * C::epsilon());
 }
 
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ComplexZeroMode, KrylovCases::LanczosComplex)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  using namespace uni20::krylov;
+  using uni20::tensor_network::dmrg_lanczos_ground_state;
+  // (u,1) is the zero mode of the projector onto (u,-1).
+  R const angle = C::real(11) / C::real(10);
+  S const u = C::scalar(uni20::math::cos(angle), uni20::math::sin(angle));
+  DenseHostVector<S> const start{{u, C::scalar(1)}};
+  for (R scale : {C::real(1), C::real(1000)})
+  {
+    R const half = scale / C::real(2);
+    S const a = C::scalar(half, C::real(0));
+    DenseHostVectorOps<S> op(2, {a, -u * half, -uni20::math::conj(u) * half, a});
+    auto const result = dmrg_lanczos_ground_state<S>(op, start, {}, C::precision());
+    expect_error_at_most(result.energy, C::real(0), C::real(16) * C::epsilon() * scale);
+    if (scale == C::real(1))
+    {
+      auto const one = dmrg_lanczos_ground_state<S>(op, start, {.matvec_iterations = 1}, C::precision());
+      EXPECT_EQ(one.matvec_count, 1);
+      expect_error_at_most(one.energy, C::real(0), C::real(16) * C::epsilon());
+    }
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ComplexCancellationAtTheFirstStep, KrylovCases::LanczosComplex)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  using namespace uni20::krylov;
+  using uni20::tensor_network::dmrg_lanczos_ground_state;
+  // The imaginary terms cancel exactly before rounding. No later
+  // direction supplies a scale on a one-dimensional block.
+  auto cancellation = [](R scale) {
+    R const tiny = scale * C::epsilon() / C::real(4);
+    return C::scalar(C::real(0), ((scale + tiny) - scale) - tiny);
+  };
+  S const noise = cancellation(C::real(1));
+  S const zero = C::scalar(0);
+  DenseHostVectorOps<S> scalar(1, {noise});
+  DenseHostVector<S> const unit{{C::scalar(1)}};
+  auto const single = dmrg_lanczos_ground_state<S>(scalar, unit, {}, C::precision());
+  expect_equal(single.energy, C::real(0));
+
+  DenseHostVector<S> const start{{C::scalar(1), zero}};
+  DenseHostVectorOps<S> small(2, {noise, zero, zero, -noise});
+  auto const pair = dmrg_lanczos_ground_state<S>(small, start, {.matvec_iterations = 1}, C::precision());
+  EXPECT_EQ(pair.matvec_count, 1);
+  expect_equal(pair.energy, C::real(0));
+
+  // Only the second product reveals the scale of the cancelled terms.
+  S const coupling = C::scalar(C::real(1000) * C::epsilon(), C::real(0));
+  DenseHostVectorOps<S> large(2, {cancellation(C::real(1000)), coupling, coupling, C::scalar(1000)});
+  auto const result = dmrg_lanczos_ground_state<S>(large, start, {}, C::precision());
+  EXPECT_EQ(result.matvec_count, 2);
+  expect_error_at_most(result.energy, C::real(0), C::real(1000) * C::epsilon());
+}
+
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, ProjectionImaginaryToleranceUsesTheLocalActionScale,
                          KrylovCases::LanczosComplex)
 {
   using C = TypeParam;
-  using R = typename C::real_type;
-  using Scalar = uni20::complex<R>;
-  Scalar const projected{C::real(-1), R{256} * C::epsilon()};
-
-  EXPECT_THROW((void)uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected, C::real(1)),
+  using S = typename C::scalar_type;
+  using namespace uni20::krylov;
+  using uni20::tensor_network::dmrg_lanczos_ground_state;
+  S const projected = C::scalar(C::real(-1), C::real(256) * C::epsilon());
+  DenseHostVector<S> const initial{{C::scalar(1), C::scalar(0)}};
+  DenseHostVectorOps<S> small(2, {projected, C::scalar(0), C::scalar(0), C::scalar(1)});
+  DenseHostVectorOps<S> large(2, {projected, C::scalar(8), C::scalar(8), C::scalar(1)});
+  EXPECT_THROW((void)dmrg_lanczos_ground_state<S>(small, initial, {.matvec_iterations = 1}, C::precision()),
                std::runtime_error);
-  EXPECT_NO_THROW({
-    R const real_part = uni20::tensor_network::detail::dmrg_lanczos_projection_scalar(projected, R{8});
-    expect_equal(real_part, projected.real());
-  });
+  auto const result = dmrg_lanczos_ground_state<S>(large, initial, {.matvec_iterations = 1}, C::precision());
+  expect_equal(result.energy, C::real(-1));
 }
 
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, GradedHermitianProjection, KrylovCases::LanczosComplex)
@@ -235,7 +298,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, GradedHermitianProjection, KrylovCases
 
     // A diagonal imaginary part well above roundoff remains an error
     // even when the whole operator is small.
-    S const invalid = C::scalar(scale, C::real(1024) * C::epsilon() * scale);
+    S const invalid = C::scalar(scale, C::real(1024) * C::epsilon() * std::max(C::real(1), scale));
     DenseHostVectorOps<S> nonhermitian(1, {invalid});
     DenseHostVector<S> unit{{C::scalar(1)}};
     EXPECT_THROW((void)dmrg_lanczos_ground_state<S>(nonhermitian, unit, {}, C::precision()), std::runtime_error);

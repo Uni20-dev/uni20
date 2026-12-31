@@ -241,14 +241,21 @@ The DMRG solver therefore:
 - reports a residual estimate for diagnostics, not as an acceptance criterion;
 - never restarts and does not accept a local convergence tolerance.
 
-Rounding in a later direction can reflect large terms from earlier steps.
-The solver tracks the largest magnitude of the diagonal and subdiagonal
-entries so far. For complex vectors it also includes the norm of
-$Hq_j-\beta_{j-1}q_{j-1}$ before removing the diagonal term. With this
-running scale $s$, an imaginary diagonal larger than $100\epsilon s$ in
-magnitude raises `std::runtime_error`. A residual norm at most
-$10\epsilon s$ ends the recurrence before a new direction is normalized.
-Both tests scale with the Hamiltonian, including when its norm is below one.
+The solver stops before normalizing a residual of norm at most
+$10\epsilon s$, where $s$ is the largest magnitude of the diagonal and
+subdiagonal entries so far. For complex vectors the running scale also
+includes the norms of $Hq_j-\beta_{j-1}q_{j-1}$ before removal of the
+diagonal term. The breakdown threshold scales with the Hamiltonian even
+below unit scale.
+
+At a zero-energy eigenvector the first product can consist entirely of
+rounding noise. Later products may reveal the size of the cancelling
+terms. After the recurrence a complex solve raises `std::runtime_error`
+if any projected diagonal has imaginary part larger in magnitude than
+$100\epsilon\max(1,s)$ using the final scale. A one-step solve or an
+operator that cancels in every direction may never expose that scale.
+The unit floor allows absolute imaginary errors up to $100\epsilon$,
+so this diagnostic can miss non-Hermiticity below that threshold.
 
 The local solver uses the same scalar domain as symmetric Lanczos.
 For runtime scalars call `dmrg_lanczos_ground_state<S>(ops, initial, options, p)`.
