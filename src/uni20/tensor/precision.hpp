@@ -31,11 +31,7 @@ template <TensorView Input>
 void require_tensor_precision(Input const& input, Precision p, char const* argument = "tensor")
 {
   using S = tensor_element_t<Input>;
-  if constexpr (AssumedExactTensor<Input>)
-    return;
-  else if constexpr (!has_runtime_precision_v<S>)
-    require_rounding(native_precision<S>(), p, argument);
-  else
+  if constexpr (has_runtime_precision_v<S> && !AssumedExactTensor<Input>)
   {
     if (auto declared = descriptor_precision_source(input).default_precision_if_set())
       return require_rounding(*declared, p, argument);
