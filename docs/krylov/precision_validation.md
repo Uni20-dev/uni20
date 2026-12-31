@@ -208,7 +208,10 @@ starts through magnitudes close to the largest finite value. It covers
 both norm interfaces, singular mass matrices, the Euclidean retry for
 a start with an unrepresentable metric norm, and subnormal residuals.
 For non-diagonal mass matrices the tests cover overflow with opposite
-signs and a positive squared norm that rounds negative. An eight-node
+signs and a positive squared norm that rounds negative. In every Lanczos
+precision a dense rank-one metric exercises cancellation in the application
+of the metric itself. An indefinite metric must reject a negative residual
+square with either norm interface and with a fused metric product. An eight-node
 finite-element test uses a backend `metric_inner_product` and checks
 both ends of the spectrum against the sine modes, with direct and
 shift-invert operators across the exponent range.

@@ -71,7 +71,7 @@ A backend can supply a scaled `norm(x)` to avoid squaring extreme
 magnitudes. Otherwise the solver measures `inner_product(x, x)`. For
 fixed-precision types, the solver retries up to twice on a copy scaled
 by powers of two. It scales down for a nonfinite square and up for a
-finite square with a nonpositive or subnormal real part. Both cases can
+finite square with a zero or subnormal real part. Both cases can
 occur with a positive definite mass matrix. Terms of opposite signs in
 `x* B x` can overflow and sum to NaN, or round in the subnormal range
 and leave a zero or negative sum. The solver undoes the scale after
@@ -151,6 +151,23 @@ a backend norm hook. The basis and residuals use the metric norm throughout.
 For a singular mass matrix, a residual in the null space of `B` has zero
 metric norm even if its entries are large. If scaling up the copy produces
 a nonfinite product, the solver keeps the last finite square and its scale.
+
+A significantly negative real self-product raises `std::invalid_argument`.
+The test follows any subnormal retries. For generalized Lanczos, the sum of
+the absolute dot-product terms is at most $\|x\|\,\|Bx\|$. Near a null
+direction, cancellation in the application of $B$ can matter more than
+rounding in the dot product. For $y=Bx$ the solver therefore also estimates
+the scale of $B$ along $y$. It treats negative squares within
+
+$$
+16 n \epsilon \max\left(\|x\|\,\|y\|,\;\|x\|^2 \frac{\|By\|}{\|y\|}\right)
+$$
+
+as zero. Here $n$ is the problem dimension. The extra products occur only
+on a negative square. Even a fused metric backend must supply the matching
+action of $B$ for this check. If the scale cannot be resolved, the solver
+keeps the zero norm. This diagnostic catches many invalid metrics. It
+cannot certify definiteness from the directions visited by the solver.
 
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg

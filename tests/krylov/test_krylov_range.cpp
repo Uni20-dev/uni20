@@ -132,6 +132,60 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, OppositeSignsInMetricSquare, KrylovCases::
   expect_error_at_most(result.eigenvalues.at(0) / s, (R{4} + uni20::math::sqrt(R{7})) / R{3}, R{64} * C::epsilon());
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsNegativeMetricResidual, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  // B OP is symmetric, but OP maps the positive start onto a negative direction.
+  V const start{{C::scalar(1), C::scalar(0)}};
+  DenseHostVectorOps<S> op(2, {C::scalar(0), C::scalar(1), C::scalar(-1), C::scalar(0)});
+  DotOnly<S> dot(2, {C::scalar(0), C::scalar(1), C::scalar(-1), C::scalar(0)});
+  for (R scale : {C::real(1) / C::real(1000000), C::real(1), C::real(1000000)})
+  {
+    S const b = C::scalar(scale, C::real(0));
+    DenseHostVectorOps<S> metric(2, {b, C::scalar(0), C::scalar(0), -b});
+    struct Fused
+    {
+        S b;
+        S metric_inner_product(V const& x, V const& y)
+        {
+          return b * (uni20::math::conj(x.values[0]) * y.values[0] - uni20::math::conj(x.values[1]) * y.values[1]);
+        }
+    } fused{b};
+    auto check = [&](auto& action, auto& product) {
+      EXPECT_THROW(symmetric_lanczos_restarted_generalized_transformed<S>(action, metric, product, start, {}, {},
+                                                                          C::precision()),
+                   std::invalid_argument);
+    };
+    check(op, metric);
+    check(dot, metric);
+    check(op, fused);
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, DenseRankOneMetricAllowsRoundoff, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  using Ops = DenseHostVectorOps<S>;
+  // B = u u*, u = (1,3). For x = (3+2 eps,-1), Bx rounds to
+  // (2 eps,8 eps), so the computed square is negative even though
+  // the true value is 4 eps^2. Scaling B by powers of two preserves it.
+  V const v{{C::scalar(C::real(3) + C::real(2) * C::epsilon(), C::real(0)), C::scalar(-1)}};
+  for (R scale : {C::power_of_two(-20), C::real(1), C::power_of_two(20)})
+  {
+    S const b = C::scalar(scale, C::real(0));
+    Ops op(2, {b, C::scalar(3) * b, C::scalar(3) * b, C::scalar(9) * b});
+    detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(op, op, op);
+    ASSERT_LT(uni20::math::real(metric.inner_product(v, v)), C::real(0));
+    expect_equal(norm_or_inner_product<S>(metric, v), C::real(0));
+  }
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovRange, RoundedMetricSquareCanBeNegative, KrylovCases::Fixed)
 {
   using C = TypeParam;

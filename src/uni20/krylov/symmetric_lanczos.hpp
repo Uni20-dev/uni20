@@ -126,6 +126,38 @@ class SymmetricBMetricOps {
 
     void matvec(Vector& y, Vector const& x) { op_ops_.matvec(y, x); }
 
+    // Only a negative square needs extra products. The absolute sum of
+    // the dot-product terms is bounded by ||x|| ||Bx||. Near the kernel
+    // of B, cancellation in Bx itself can dominate that bound. One more
+    // application along Bx estimates the operator scale in that case.
+    bool negative_square_is_roundoff(Vector const& x, make_real_t<Scalar> const& square)
+    {
+      using R = make_real_t<Scalar>;
+      auto length = [&](Vector const& v) {
+        return inner_product_norm<Scalar>(op_ops_, v, op_ops_.inner_product(v, v));
+      };
+      auto const nx = length(x);
+      if (!nx || *nx == 0) return true;
+
+      // The fallback has just formed Bx in scratch. A fused product
+      // needs an explicit application only on this diagnostic path.
+      if constexpr (MetricInnerProductOps<MetricOps, Vector, Scalar>) b_ops_.matvec(*scratch_, x);
+      auto const ny = length(*scratch_);
+      if (!ny || *ny == 0) return true;
+
+      // Compare square roots to avoid forming ||x||^2 or ||x|| ||Bx||.
+      R const relative = R{16} * static_cast<R>(this->problem_dimension()) * numeric_limits<R>::epsilon(square);
+      R const threshold = math::sqrt(relative);
+      R const negative = math::sqrt(-square) / *nx;
+      if (negative <= threshold * (math::sqrt(*ny) / math::sqrt(*nx))) return true;
+
+      normalize<Scalar>(op_ops_, *scratch_, *ny);
+      Vector image = b_ops_.allocate_like(x);
+      b_ops_.matvec(image, *scratch_);
+      auto const scale = length(image);
+      return !scale || negative <= threshold * math::sqrt(*scale);
+    }
+
     void normalize_start(Vector& start, Precision p)
     {
       // The metric norm may fit even when the Euclidean norm overflows.
