@@ -44,12 +44,9 @@ review-specific reminders for recurring false positives.
 
 ## Krylov Review Notes
 
-- `tests/krylov/test_dense_linalg_unused.cpp` is intentionally compiled. It
-  keeps quarantined dense-wrapper code tested without making those wrappers part
-  of the normal Krylov API surface.
-- Projected dense problems already use `uni20::DenseMatrix`; the separate
-  Krylov `Matrix` type has been removed. Keep the quarantined wrapper inventory
-  separate from the supported algorithms.
+- Projected dense problems use `uni20::DenseMatrix`. See
+  [dense wrapper coverage](docs/linalg/dense_blas_lapack_coverage.md) for
+  the distinction between provider entry points and projected solvers.
 - Check [Krylov algorithms](docs/krylov/algorithms.md) and
   [precision validation](docs/krylov/precision_validation.md) for scalar and
   backend coverage. MPFR/MPC scalar support alone does not imply arbitrary-

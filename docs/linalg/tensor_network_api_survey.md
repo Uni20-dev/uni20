@@ -23,20 +23,19 @@ boundaries.
 
 ## Current Uni20 Fit
 
-Uni20 currently has a strong real dense projected-kernel prototype:
+The real Krylov solvers use local vector and matrix operations, tridiagonal
+eigensystems and nonsymmetric eigenvalue and Schur decompositions.
+[Dense linalg and its LAPACK providers](dense_blas_lapack_coverage.md) also cover
 
-- real BLAS-like local vector and matrix operations;
-- real dense, banded, tridiagonal, SPD, and symmetric-indefinite solves with
-  condition and refinement variants;
-- real QR/LQ/QL/RQ, SVD, selected SVD, Hermitian eigensystems, generalized
-  Hermitian eigensystems, Schur, QZ, and condition diagnostics;
+- dispatched dense solves, condition estimates, QR, LQ, SVD and symmetric
+  eigensystems
+- lower-level LAPACK wrappers for banded and structured systems, QL, RQ,
+  selected SVD, generalized eigenproblems and QZ
 - real binary128 coverage for selected Krylov eigensolvers, Krylov exponential
   actions, dense matrix exponentials, and precision-validation probes when
   `UNI20_ENABLE_FLOAT128=ON` and `UNI20_BACKEND_MPLAPACK=ON`.
 
-The complex dense surface is still narrower than the real survey, but the
-checked provider layer now includes the main prerequisites for tensor
-factorizations:
+The complex provider layer supports the following operations.
 
 - complex BLAS-like operations exist for ordinary `c`/`z` paths and selected
   binary128 probes;

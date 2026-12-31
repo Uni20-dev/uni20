@@ -1,8 +1,5 @@
 set(_uni20_krylov_test_sources
     test_dense_linalg.cpp
-    # Intentionally compiled: keeps the opt-in direct-LAPACK wrapper inventory
-    # tested without exposing it through the default Krylov API surface.
-    test_dense_linalg_unused.cpp
     test_dense_subspace.cpp
     test_known_matrices.cpp
     test_krylov_exponential.cpp
@@ -57,20 +54,4 @@ if(TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
       uni20_backend_cublas
       uni20_backend_cusolver
   )
-endif()
-
-if(UNI20_HAS_MPLAPACK_FLOAT128)
-  add_executable(uni20_krylov_mplapack_binary128_tests
-    test_mplapack_binary128_dense_subspace.cpp
-    "${PROJECT_SOURCE_DIR}/tests/uni20_tests_main.cpp"
-  )
-  target_link_libraries(uni20_krylov_mplapack_binary128_tests
-    PRIVATE
-      uni20_krylov
-      GTest::gtest
-  )
-  target_compile_definitions(uni20_krylov_mplapack_binary128_tests PRIVATE
-      UNIT_TEST
-      UNI20_KRYLOV_MATRIX_MARKET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/matrix_market")
-  gtest_discover_tests(uni20_krylov_mplapack_binary128_tests DISCOVERY_TIMEOUT 60)
 endif()

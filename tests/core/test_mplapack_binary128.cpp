@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <numbers>
 #include <sstream>
@@ -170,6 +171,7 @@ TEST(MplapackBinary128Test, Uni20ScalarConceptsSeeBackendScalar)
   static_assert(uni20::LapackComplex<ComplexBinary128>);
   static_assert(uni20::LapackComplexReal<Binary128>);
   static_assert(uni20::LapackScalar<ComplexBinary128>);
+  static_assert(std::same_as<uni20::make_complex_t<Binary128>, ComplexBinary128>);
 #if defined(MPLAPACK_BINARY128_MODE) && (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
   static_assert(uni20::BlasReal<Binary128>);
   static_assert(uni20::BlasScalar<Binary128>);

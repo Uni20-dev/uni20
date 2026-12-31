@@ -245,6 +245,31 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, AppliesComplexConjugatedRankOneUpdat
   expect_equal((matrix[0, 1]), (C::scalar(8, -1)));
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, LocalProductsRetainSmallIncrements, KrylovCases::Real)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const gap = C::gap();
+  auto const one = C::real(1);
+  std::vector<R> const x{one + gap, -one}, ones{one, one};
+  expect_equal(uni20::krylov::dot(const_span(x), const_span(ones)), gap);
+
+  std::vector<R> const increment{gap};
+  std::vector<R> y{one};
+  uni20::krylov::axpy(span(y), one, const_span(increment));
+  expect_equal(y[0], one + gap);
+
+  uni20::DenseMatrix<R> a(1, 2, C::precision());
+  a[0, 0] = x[0];
+  a[0, 1] = x[1];
+  uni20::krylov::gemv(span(y), one, a, const_span(ones), C::real(0));
+  expect_equal(y[0], gap);
+
+  uni20::DenseMatrix<R> rank_one(2, 2, C::precision());
+  uni20::krylov::geru(rank_one, one, const_span(x), const_span(ones));
+  expect_equal(rank_one[0, 0], one + gap);
+}
+
 TEST(KrylovDenseLinalg, RejectsMismatchedVectorSizes)
 {
   std::vector<double> x{1.0, 2.0};

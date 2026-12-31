@@ -30,10 +30,6 @@ norms and inner products.
   projected-problem infrastructure used by the Krylov solvers. Owning matrices
   are `uni20::DenseMatrix` aliases, and active projected eigensystem, Schur, and
   matrix-exponential paths use the operation-tag linalg dispatch layer.
-- `dense_subspace_unused.hpp`: quarantined experimental helper inventory. It is
-  retained for possible future mining and compiled by dedicated regression
-  tests, but is not exposed through the default Krylov API or used by the
-  supported projected-problem path.
 - `dense_host_vector.hpp`: simple host-vector adapter for tests, examples, and
   prototype callers.
 - `block_tensor_vector.hpp` provides vector algebra for a fixed block structure
@@ -54,7 +50,7 @@ norms and inner products.
   [`/docs/krylov/solver_defaults.md`](../../../docs/krylov/solver_defaults.md).
 - Precision validation status lives in
   [`/docs/krylov/precision_validation.md`](../../../docs/krylov/precision_validation.md).
-- Dense provider and quarantined helper coverage lives in [Dense BLAS/LAPACK
+- Dense provider coverage lives in [Dense BLAS/LAPACK
   Wrapper Coverage](../../../docs/linalg/dense_blas_lapack_coverage.md).
 - Test matrix provenance and stress-test intent live in
   [`/docs/krylov/test_matrices.md`](../../../docs/krylov/test_matrices.md).

@@ -33,6 +33,7 @@ add_test(NAME NativeSpecialMath.ProviderAvailability COMMAND uni20_native_specia
 if(UNI20_HAS_MPLAPACK_FLOAT128)
   add_executable(uni20_mplapack_binary128_tests
     test_mplapack_binary128.cpp
+    test_mplapack_binary128_workspace.cpp
     "${PROJECT_SOURCE_DIR}/tests/uni20_tests_main.cpp"
   )
   target_link_libraries(uni20_mplapack_binary128_tests
