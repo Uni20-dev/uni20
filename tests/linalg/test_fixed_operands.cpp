@@ -126,6 +126,32 @@ TEST(FixedOperands, RoundsBinary128CoefficientsAndMatrices)
 #endif
 
 #if UNI20_HAS_MPREAL
+TEST(FixedOperands, ChecksRuntimeTensorDigitsBeforeContractingIntoFixedOutput)
+{
+  DenseMatrix<mpreal> low(1, 1, Precision::bits(24)), high(1, 1, Precision::bits(128));
+  low[0, 0] = mpreal("0.1", Precision::bits(24));
+  high[0, 0] = mpreal("0.1", Precision::bits(128));
+  Matrix a(1, 1), out(1, 1);
+  uni20::fill(a, 2);
+  uni20::fill(out, 7);
+  EXPECT_THROW(linalg::contract(out, 1, low, a, axes, 0), std::invalid_argument);
+  EXPECT_THROW(linalg::contract(out, 1, a, low, axes, 0), std::invalid_argument);
+  EXPECT_EQ((out[0, 0]), 7.);
+  linalg::contract(out, 1, high, a, axes, 0);
+  EXPECT_EQ((out[0, 0]), 0.2);
+  linalg::contract(out, 1, a, assume_exact(low), axes, 0);
+  EXPECT_EQ((out[0, 0]), 2. * 0.1f);
+
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  async::Async<DenseMatrix<mpreal>> x(std::move(low));
+  async::Async<Matrix> y(std::move(a)), rejected(Matrix(1, 1)), accepted(Matrix(1, 1));
+  linalg::contract(rejected, 1, y, x, axes, 0);
+  EXPECT_THROW((void)rejected.get_wait(scheduler), std::invalid_argument);
+  linalg::contract(accepted, 1, assume_exact(x), y, axes, 0);
+  EXPECT_EQ((accepted.get_wait(scheduler)[0, 0]), 2. * 0.1f);
+}
+
 TEST(FixedOperands, ChecksRuntimeDigitsBeforeChangingFixedOutput)
 {
   mpreal const low("0.1", Precision::bits(24));

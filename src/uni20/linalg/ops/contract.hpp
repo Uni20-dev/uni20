@@ -224,7 +224,8 @@ void contract(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, Lh
     else
       return native_precision<scalar_type>();
   }();
-  if (requested)
+  // A fixed result supplies a target even without an explicit precision.
+  if (requested || !has_runtime_precision_v<scalar_type>)
   {
     uni20::detail::require_tensor_precision(lhs, p, "left operand");
     uni20::detail::require_tensor_precision(rhs, p, "right operand");

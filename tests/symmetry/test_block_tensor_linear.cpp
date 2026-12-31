@@ -149,6 +149,7 @@ TYPED_TEST(BlockTensorLinearTest, AppliesLinearOperationsWithSparseZeroSemantics
 
 #if UNI20_HAS_MPREAL
   mpreal const low("0.1", Precision::bits(24));
+  EXPECT_THROW(scale(output, low), std::invalid_argument);
   EXPECT_THROW(assign_scale(output, low, lhs), std::invalid_argument);
   EXPECT_THROW(axpy(output, low, lhs), std::invalid_argument);
   EXPECT_DOUBLE_EQ(output.block(key00)[], -0.5);
@@ -444,6 +445,10 @@ TEST(BlockTensorLinearTest, AsyncStorageSchedulesLinearUpdatesAndSupportsBlockin
   EXPECT_DOUBLE_EQ(norm_host(lhs), std::sqrt(13.0));
 
   using namespace uni20::literals;
+#if UNI20_HAS_MPREAL
+  EXPECT_THROW(scale(result, mpreal("0.1", Precision::bits(24))), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(result.async_block(key00).get_wait(scheduler)[], 5.5);
+#endif
   assign_scale(result, assume_exact(0.1f), lhs);
   axpy(result, 0.1_mp, lhs);
   EXPECT_DOUBLE_EQ(result.async_block(key00).get_wait(scheduler)[], 2.0 * 0.1f + 0.2);
