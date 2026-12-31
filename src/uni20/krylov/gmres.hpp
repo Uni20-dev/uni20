@@ -136,23 +136,6 @@ template <RealOrComplex S, class Ops, class V> std::optional<make_real_t<S>> nor
   }
 }
 
-template <RealOrComplex S, class Ops, class V> void normalize(Ops& ops, V& v, make_real_t<S> const& length, Precision p)
-{
-  using R = make_real_t<S>;
-  auto one = scalar_at_precision<R>(1, p);
-  R inverse = one / length;
-  if (uni20::isfinite(inverse) && inverse != 0)
-    ops.scal(v, scalar_at_precision<S>(inverse, p));
-  else
-  {
-    // A finite vector norm can have an unrepresentable reciprocal. Two
-    // square-root factors avoid overflowing the scale before applying it.
-    S factor = scalar_at_precision<S>(one / math::sqrt(length), p);
-    ops.scal(v, factor);
-    ops.scal(v, factor);
-  }
-}
-
 template <Real R> bool reached(R const& residual, R const& rhs, R const& relative, R const& absolute)
 {
   // Compare ratios instead of forming a potentially overflowing rtol*||b||.
@@ -238,7 +221,7 @@ GmresInfo<make_real_t<S>> gmres_with_info(Ops& ops, Op& op, P& preconditioner, V
     basis.reserve(m + 1);
     basis.push_back(ops.allocate_like(b));
     ops.copy(basis.back(), residual);
-    gmres_detail::normalize<S>(ops, basis.back(), *beta, precision);
+    if (!detail::try_normalize<S>(ops, basis.back(), *beta, precision)) return fail(GmresStatus::nonfinite_result);
     std::fill(h.begin(), h.end(), zero);
     std::fill(g.begin(), g.end(), zero);
     g[0] = scalar_at_precision<S>(*beta, precision);
@@ -281,7 +264,7 @@ GmresInfo<make_real_t<S>> gmres_with_info(Ops& ops, Op& op, P& preconditioner, V
       {
         basis.push_back(ops.allocate_like(b));
         ops.copy(basis.back(), work);
-        gmres_detail::normalize<S>(ops, basis.back(), *after, precision);
+        if (!detail::try_normalize<S>(ops, basis.back(), *after, precision)) return fail(GmresStatus::nonfinite_result);
       }
       for (std::size_t k = 0; k < j; ++k)
         gmres_detail::rotate(rotations[k], H(k, j), H(k + 1, j));

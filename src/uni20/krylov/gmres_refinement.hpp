@@ -169,7 +169,8 @@ auto gmres_refine_with_info(
   {
     // Normalization happens before narrowing: a small residual can still
     // generate an ordinary-size inner RHS even outside the inner exponent range.
-    gmres_detail::normalize<R>(rs.ops, residual, *beta, rs.precision);
+    if (!detail::try_normalize<R>(rs.ops, residual, *beta, rs.precision))
+      return fail(GmresRefinementStatus::nonfinite_result);
     context.transfer(ib, residual, is.precision);
     if (!gmres_detail::norm<I>(is.ops, ib, is.precision)) return fail(GmresRefinementStatus::nonfinite_result);
     is.ops.set_zero(correction);

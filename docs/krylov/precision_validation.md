@@ -190,6 +190,12 @@ spectrum, the zero operator and the classification of scaled imaginary pairs.
 Float80 and MPFR/MPC support for those eigensolver/exponential paths remains
 unsupported; runtime Ritz-reality helpers do not certify those solvers.
 
+`KrylovRange` tests basis directions and Ritz values from subnormal
+starts through magnitudes close to the largest finite value. It covers
+both norm interfaces, generalized metric products and subnormal residuals.
+The fixed-precision cases also check both shift signs, implicit QR
+similarity and the unit floor in the departure from normality.
+
 `GmresRotationAndSolve`, `GmresAccuracyImprovesWithPrecision`, and
 `GmresMixedRefinement` cover the new GMRES paths across all twelve configured
 real/complex cases. These do not need projected LAPACK. The accuracy probe uses

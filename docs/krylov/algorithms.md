@@ -64,6 +64,20 @@ does not inspect vector storage and assumes only vector allocation, copy,
 problem dimension comes from the operation object and is checked against the
 prototype or initial vector.
 
+Provide a scaled `norm(x)` when vector magnitudes can approach the limits
+of the scalar type. Without it the solver derives the norm from
+`inner_product(x, x)`. A nonfinite squared norm is an error. A squared
+norm that rounds to zero is indistinguishable from the zero vector.
+Lanczos and Arnoldi reject nonfinite start norms. The exponential actions
+retain their zero-vector result for a zero norm.
+
+Normalization usually takes one reciprocal scaling. If the reciprocal
+lies outside the scalar range, two inverse square-root factors bring the
+vector to unit scale. A subnormal norm can have very few significant bits,
+so the solver measures the rescaled vector again and corrects its length.
+These safeguards cannot recover products lost to overflow or underflow
+inside a caller's matrix-vector operation.
+
 Lanczos, Arnoldi, GMRES and exponential actions inherit the replay conditions
 of the initial vector, matvec, inner products, norms and projected dense solves.
 Run-dependent rounding can change a tolerance comparison and the iteration
@@ -115,7 +129,11 @@ host-resident and uses the ordinary LAPACK path.
 
 Generalized symmetric paths may additionally use `metric_inner_product(x, y)`.
 When it is absent, the current wrapper applies `B*y` into backend-owned scratch
-and then calls the ordinary inner product.
+and then calls the ordinary inner product. With a norm hook, generalized
+Lanczos first scales the start to unit Euclidean norm if squaring its
+norm risks overflow or underflow. If the original metric product itself
+is zero, subnormal or nonfinite, it retries on the Euclidean unit vector.
+The resulting basis uses the metric norm throughout.
 
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg
@@ -183,6 +201,18 @@ The transformed path supports the following eigenvalue maps:
 | `Buckling` | `lambda = sigma * theta / (theta - 1)` |
 | `Cayley` | `lambda = sigma * (theta + 1) / (theta - 1)` |
 | `GeneralizedInverse` | `lambda = theta` |
+
+Only eigenvalues are mapped. Residual bounds, diagnostics and convergence
+tests refer to the transformed operator `OP`, including for generalized
+problems. A pole raises `std::domain_error`. An out-of-range result raises
+`std::overflow_error`. Buckling and Cayley form the ratio first when the
+numerator product risks overflow. Shift-invert can add the two terms at
+half scale when the reciprocal alone would overflow.
+
+Implicit QR compares the off-diagonal magnitude with
+`epsilon * abs(d[i]) + epsilon * abs(d[i+1])`. Near the scalar limits,
+a common power of two scales the tridiagonal and the shifts during
+the rotations. The returned tridiagonal has its original scale.
 
 ### Nonsymmetric Arnoldi
 
@@ -550,7 +580,11 @@ diagnostics.
 
 Diagnostics can include projected eigenvalues, Ritz residual bounds, final
 Lanczos or Arnoldi residual norm, restart counts, and projected departure from
-normality where implemented.
+normality where implemented. For the projected matrix `H`, the departure
+is `||H* H - H H*||_F / max(1, ||H||_F^2)`, where `H*` denotes the
+adjoint. A power of two chosen from the largest component scales the
+matrix before forming the commutator. For `||H||_F < 1` the numerator
+is rescaled to preserve the unit floor in the denominator.
 
 Exponential action results report the action vector, projected dimension,
 matvec count, initial norm, final Krylov residual norm, a top-level

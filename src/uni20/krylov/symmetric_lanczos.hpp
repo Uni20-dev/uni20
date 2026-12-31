@@ -124,12 +124,45 @@ class SymmetricBMetricOps {
 
     void matvec(Vector& y, Vector const& x) { op_ops_.matvec(y, x); }
 
+    // Keep the metric normalization in the usual order unless x* B x
+    // risks losing the scale of the start vector.
+    void normalize_start(Vector& start)
+    {
+      using R = uni20::make_real_t<Scalar>;
+      R const length = norm_or_inner_product<Scalar>(op_ops_, start);
+      using Limits = uni20::numeric_limits<R>;
+      if (length > uni20::math::sqrt(Limits::min()) && length < uni20::math::sqrt(Limits::max()))
+      {
+        Scalar const square = this->inner_product(start, start);
+        if (uni20::isfinite(square) && uni20::math::real(square) >= Limits::min())
+        {
+          normalize<Scalar>(*this, start, uni20::math::sqrt(uni20::math::real(square)));
+          return;
+        }
+      }
+      // The metric itself can put the first product outside the range.
+      normalize<Scalar>(op_ops_, start, length);
+      normalize<Scalar>(*this, start, norm_or_inner_product<Scalar>(*this, start));
+    }
+
   private:
     OpOps& op_ops_;
     BOps& b_ops_;
     MetricOps& metric_ops_;
     std::optional<Vector> scratch_;
 };
+
+template <class S, class Ops, class V> void normalize_lanczos_start(Ops& ops, V& start)
+{
+  normalize<S>(ops, start, norm_or_inner_product<S>(ops, start));
+}
+
+template <class S, class V, class Op, class B, class Metric>
+  requires KrylovNorm<Op, V, S>
+void normalize_lanczos_start(SymmetricBMetricOps<S, V, Op, B, Metric>& ops, V& start)
+{
+  ops.normalize_start(start);
+}
 
 template <uni20::Real Scalar> struct GivensRotation
 {
@@ -672,6 +705,27 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
   }
 
   Scalar const epsilon = uni20::numeric_limits<Scalar>::epsilon();
+  // Leave headroom for d - shift, hypot and the two-sided rotations.
+  // Exact binary scaling leaves ordinary sweeps unchanged.
+  Scalar largest{};
+  for (auto const* entries : {&std::as_const(diagonal), &std::as_const(subdiagonal), &shifts})
+    for (Scalar x : *entries)
+      largest = std::max(largest, uni20::math::abs(x));
+  using Limits = uni20::numeric_limits<Scalar>;
+  Scalar const factor = largest > Limits::max() / Scalar{8} ? Scalar{1} / Scalar{16}
+                        : largest < Limits::min() / epsilon ? Scalar{1} / Limits::min()
+                                                            : Scalar{1};
+  if (factor != Scalar{1})
+  {
+    for (auto& x : diagonal)
+      x *= factor;
+    for (auto& x : subdiagonal)
+      x *= factor;
+  }
+  auto negligible = [&](std::size_t i) {
+    return uni20::math::abs(subdiagonal[i]) <=
+           epsilon * uni20::math::abs(diagonal[i]) + epsilon * uni20::math::abs(diagonal[i + 1]);
+  };
   std::size_t itop = 0;
   for (Scalar const shift : shifts)
   {
@@ -681,8 +735,7 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
       std::size_t iend = order - 1;
       for (std::size_t i = istart; i + 1 < order; ++i)
       {
-        Scalar const big = uni20::math::abs(diagonal[i]) + uni20::math::abs(diagonal[i + 1]);
-        if (uni20::math::abs(subdiagonal[i]) <= epsilon * big)
+        if (negligible(i))
         {
           subdiagonal[i] = Scalar{};
           iend = i;
@@ -692,7 +745,7 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
 
       if (istart < iend)
       {
-        Scalar f = diagonal[istart] - shift;
+        Scalar f = diagonal[istart] - shift * factor;
         Scalar g = subdiagonal[istart];
         auto rotation = detail::lartg_like(f, g);
         Scalar c = rotation.c;
@@ -759,13 +812,19 @@ SymmetricQrShiftResult<Scalar> apply_symmetric_qr_shifts(std::vector<Scalar> dia
 
   for (std::size_t i = itop; i + 1 < order; ++i)
   {
-    Scalar const big = uni20::math::abs(diagonal[i]) + uni20::math::abs(diagonal[i + 1]);
-    if (uni20::math::abs(subdiagonal[i]) <= epsilon * big)
+    if (negligible(i))
     {
       subdiagonal[i] = Scalar{};
     }
   }
 
+  if (factor != Scalar{1})
+  {
+    for (auto& x : diagonal)
+      x /= factor;
+    for (auto& x : subdiagonal)
+      x /= factor;
+  }
   result.diagonal = std::move(diagonal);
   result.subdiagonal = std::move(subdiagonal);
   return result;
@@ -915,12 +974,7 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
 
   Vector start = ops.allocate_like(initial);
   ops.copy(start, initial);
-  Real const start_norm = norm_or_inner_product<Scalar>(ops, start);
-  if (start_norm <= Real{})
-  {
-    throw std::invalid_argument("symmetric Lanczos initial vector has zero norm");
-  }
-  ops.scal(start, Scalar{1} / static_cast<Scalar>(start_norm));
+  detail::normalize_lanczos_start<Scalar>(ops, start);
   basis.push_back(std::move(start));
 
   for (int step = 0; step < basis_limit; ++step)
@@ -949,7 +1003,7 @@ symmetric_lanczos_standard(Ops& ops, Vector const& initial,
       break;
     }
 
-    ops.scal(w, Scalar{1} / static_cast<Scalar>(beta));
+    detail::normalize<Scalar>(ops, w, beta);
     subdiagonal.push_back(beta);
     basis.push_back(std::move(w));
   }
@@ -1025,12 +1079,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
 
   Vector start = ops.allocate_like(initial);
   ops.copy(start, initial);
-  Real const start_norm = norm_or_inner_product<Scalar>(ops, start);
-  if (start_norm <= Real{})
-  {
-    throw std::invalid_argument("restarted symmetric Lanczos initial vector has zero norm");
-  }
-  ops.scal(start, Scalar{1} / static_cast<Scalar>(start_norm));
+  detail::normalize_lanczos_start<Scalar>(ops, start);
   basis.push_back(std::move(start));
 
   Real operator_scale{};
@@ -1109,7 +1158,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
           break;
       }
 
-      ops.scal(residual, Scalar{1} / static_cast<Scalar>(beta));
+      detail::normalize<Scalar>(ops, residual, beta);
       subdiagonal.push_back(beta);
       basis.push_back(std::move(residual));
     }
@@ -1198,7 +1247,7 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
                                                                   operator_scale));
     }
 
-    ops.scal(residual, Scalar{1} / static_cast<Scalar>(residual_norm));
+    detail::normalize<Scalar>(ops, residual, residual_norm);
     subdiagonal.push_back(residual_norm);
     basis.push_back(std::move(residual));
   }
@@ -1215,11 +1264,15 @@ symmetric_lanczos_restarted_standard(Ops& ops, Vector const& initial,
 /// \tparam Scalar Real or complex vector-field scalar type.
 /// \param transformed_value Ritz value of the caller-supplied `OP`.
 /// \param options Spectral transform represented by `OP`.
+/// \throws std::domain_error At a pole of the transform.
+/// \throws std::overflow_error If the mapped eigenvalue is outside the scalar range.
 /// \return Eigenvalue in the original symmetric problem.
 template <uni20::Real Scalar>
 Scalar map_symmetric_transformed_eigenvalue(Scalar transformed_value,
                                             SymmetricSpectralTransformOptions<Scalar> const& options)
 {
+  using Limits = uni20::numeric_limits<Scalar>;
+  Scalar value;
   switch (options.transform)
   {
     case SymmetricSpectralTransform::Regular:
@@ -1227,24 +1280,35 @@ Scalar map_symmetric_transformed_eigenvalue(Scalar transformed_value,
       return transformed_value;
     case SymmetricSpectralTransform::ShiftInvert:
       if (transformed_value == Scalar{})
-      {
         throw std::domain_error("shift-invert eigenvalue map received a zero transformed Ritz value");
-      }
-      return options.sigma + Scalar{1} / transformed_value;
+      // A reciprocal just above max can still cancel a shift of the opposite sign.
+      if (uni20::math::abs(transformed_value) < Limits::min())
+        value = Scalar{2} * (options.sigma / Scalar{2} + (Scalar{1} / Scalar{2}) / transformed_value);
+      else
+        value = options.sigma + Scalar{1} / transformed_value;
+      break;
     case SymmetricSpectralTransform::Buckling:
-      if (transformed_value == Scalar{1})
-      {
-        throw std::domain_error("buckling eigenvalue map received a unit transformed Ritz value");
-      }
-      return options.sigma * transformed_value / (transformed_value - Scalar{1});
     case SymmetricSpectralTransform::Cayley:
+    {
       if (transformed_value == Scalar{1})
-      {
-        throw std::domain_error("Cayley eigenvalue map received a unit transformed Ritz value");
-      }
-      return options.sigma * (transformed_value + Scalar{1}) / (transformed_value - Scalar{1});
+        throw std::domain_error("buckling or Cayley eigenvalue map received a unit transformed Ritz value");
+      Scalar const numerator =
+          options.transform == SymmetricSpectralTransform::Buckling ? transformed_value : transformed_value + Scalar{1};
+      Scalar const denominator = transformed_value - Scalar{1};
+      Scalar const magnitude = uni20::math::abs(numerator);
+      // Preserve the original rounding order while the product is in range.
+      if ((magnitude > Scalar{1} && uni20::math::abs(options.sigma) >= Limits::max() / magnitude) ||
+          uni20::math::abs(options.sigma) < Limits::min())
+        value = options.sigma * (numerator / denominator);
+      else
+        value = options.sigma * numerator / denominator;
+      break;
+    }
+    default:
+      throw std::invalid_argument("unknown symmetric spectral transform");
   }
-  throw std::invalid_argument("unknown symmetric spectral transform");
+  if (!uni20::isfinite(value)) throw std::overflow_error("transformed Ritz value is outside the scalar range");
+  return value;
 }
 
 /// \brief Run restarted symmetric Lanczos on a caller-supplied transformed operator.
@@ -1303,6 +1367,7 @@ symmetric_lanczos_restarted_transformed(Ops& op_ops, Vector const& initial,
 /// \param params Solver parameters for the transformed problem.
 /// \param options Transform metadata used for eigenvalue back-transformation.
 /// \return Eigenvalues mapped to the original problem, with generalized Ritz vectors.
+///         Residual bounds and convergence refer to the transformed operator `OP`.
 template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> OpOps,
           KrylovMatrixFreeOperator<Vector, Scalar> BOps, typename MetricOps>
 EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_generalized_transformed(
@@ -1338,6 +1403,7 @@ EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_gene
 /// \param params Solver parameters for the transformed problem.
 /// \param options Transform metadata used for eigenvalue back-transformation.
 /// \return Eigenvalues mapped to the original problem, with generalized Ritz vectors.
+///         Residual bounds and convergence refer to the transformed operator `OP`.
 template <uni20::LapackRealOrComplex Scalar, typename Vector, KrylovMatrixFreeOperator<Vector, Scalar> OpOps,
           KrylovMatrixFreeOperator<Vector, Scalar> BOps>
 EigenResult<uni20::make_real_t<Scalar>, Vector> symmetric_lanczos_restarted_generalized_transformed(
