@@ -37,6 +37,9 @@ of projected LAPACK availability. See [the full operation contract](gmres_refine
 for callback precision, failure/publication rules, and the distinction between
 relative residual and backward error.
 
+When no norm callback is supplied, a significantly negative self-product
+raises `std::invalid_argument` at both fixed and runtime precision.
+
 GMRES defaults to a restart length of 30, 1000 Arnoldi steps, a relative target
 of `sqrt(epsilon)` and zero absolute tolerance. Refinement defaults to ten
 corrections and a relative target of working-precision epsilon. Both require a

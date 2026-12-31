@@ -183,6 +183,8 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, DenseRankOneMetricAllowsRoundoff, KrylovCa
     detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(op, op, op);
     ASSERT_LT(uni20::math::real(metric.inner_product(v, v)), C::real(0));
     expect_equal(norm_or_inner_product<S>(metric, v), C::real(0));
+    // A rounded negative square supplies no positive norm for GMRES.
+    EXPECT_FALSE(gmres_detail::norm<S>(metric, v, C::precision()));
   }
 }
 
