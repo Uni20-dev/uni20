@@ -130,10 +130,10 @@ An output whose old value is used is an operand too. This is the case for
 
 ## Tolerances
 
-GMRES, LU and least squares use tolerances for comparisons. These limits
-may have fewer bits than the operation. A routine with a separate requirement
-for matching precisions, such as tanh-sinh quadrature, retains that requirement. This does not apply to a number that enters the result, such as the norm
-of a matrix in a condition estimate.
+GMRES, LU and least squares use tolerances only for comparisons. A tolerance
+may have fewer bits than the operation. Tanh-sinh quadrature requires its
+tolerances at the working precision. A number that enters the result, such as
+the matrix norm in a condition estimate, follows the usual input rule.
 
 ## What the rule does not do
 

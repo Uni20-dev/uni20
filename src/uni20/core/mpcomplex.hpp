@@ -297,8 +297,8 @@ class mpcomplex {
     {
       auto const q = component.precision();
       if (!q.is_exact() && q != p)
-        throw std::invalid_argument(
-            "complex<mpreal>: a value keeps its precision; convert the component with at(p) first");
+        throw std::invalid_argument("complex<mpreal>: a value keeps its precision. Round the component with at(p) or "
+                                    "compute it with as many bits");
     }
     mpc_ptr approximate()
     {
@@ -348,7 +348,8 @@ class mpcomplex {
         return;
       }
       if (!v.is_exact() && mpc_get_prec(std::get<detail::mpc_value>(v.value_).value) != bits)
-        throw std::invalid_argument("complex<mpreal>: a value keeps its precision; convert the value with at(p) first");
+        throw std::invalid_argument(
+            "complex<mpreal>: a value keeps its precision. Round the value with at(p) or compute it with as many bits");
       auto* current = std::get_if<detail::mpc_value>(&value_);
       if (current == nullptr)
       {

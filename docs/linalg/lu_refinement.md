@@ -42,8 +42,11 @@ problems use the same API, spelling complex families as `uni20::complex<Real>`.
 All role and input scalars must have the same real/complex kind, but may otherwise
 differ. Fixed types reject precision arguments other than their native precision.
 Runtime roles reject exact precision; exact input values are permitted and
-converted separately for each role. The precision of an input tensor does not
-replace the explicit policy.
+converted separately for each role. For a nonempty solve, both `A` and `B` must
+supply at least `p.working` bits, including when reusing a factorization.
+[Mark the inputs](../tensor/precision_policy.md) if their stored digits are the
+intended data. The method uses those digits directly at `p.residual`, which may
+be higher than the input precision.
 
 `Precision` specifies a significand size, not an exponent range. The caller
 selects the arithmetic by its scalar type. Precision ordering is not enforced;
