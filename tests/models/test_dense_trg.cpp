@@ -165,7 +165,7 @@ TYPED_TEST(DenseTrg, GlueIsThePlaquetteTermByTerm)
       testing::Test::RecordProperty(event.operation, std::string(*selected));
       if (event.operation == "gemm")
       {
-        EXPECT_EQ(*selected, "blas");
+        EXPECT_EQ(*selected, has_runtime_precision_v<R> ? "cpu_tiling" : "blas");
       }
       if (event.operation == "contract")
       {

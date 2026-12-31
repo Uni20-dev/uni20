@@ -82,9 +82,15 @@ calls infer precisions after awaiting input epochs.
 
 Direct and looped strategies forward runtime precision to each nested GEMM,
 including every loop slice's beta update. With `UNI20_BACKEND_BLAS=ON`,
-[packed GEMM](#packed-gemm) does the same. MPLAPACK MPFR handles
-finite `mpreal` and `complex<mpreal>` contractions whenever the layout admits
-one of these plans. The CPU reference backend supports finite and exact
+[packed GEMM](#packed-gemm) does the same. On the host, ordinary finite
+`mpreal` matrices use the same in-place product as [GEMM](mplapack_mpfr.md),
+including inputs marked with `assume_exact`. This also applies to regular
+batches and to individual products of block contractions. Each accumulator
+uses the operation precision. A fused multiply-add can change the last bits
+compared with MPLAPACK. Explicit BLAS strategies still request the provider,
+as does the default for supported finite `complex<mpreal>` layouts.
+
+The CPU reference backend supports finite and exact
 products independently of MPLAPACK, including crossed axes and compressed
 diagonal inputs. In finite mode it rounds each participating input, coefficient
 and old output value to the operation precision before multiplying and
@@ -133,7 +139,7 @@ it projects the operands to rank-two `layout_stride` mdspecs without copying
 or acquiring their handles. The projection retains each descriptor and accessor.
 The selected GEMM backend owns acquisition and provider lowering.
 
-For one host product the default strategy tries BLAS, then
+For native host BLAS scalars the default strategy tries BLAS, then
 [layout repair](../architecture/kernel_dispatch.md#host-matrix-layout-repair),
 then the CPU reference GEMM. The same cost threshold as standalone GEMM
 applies to copies for unsupported strides or conjugation without transpose.
@@ -309,10 +315,16 @@ Packed cuBLAS accepts `double` and `complex<double>`. It also accepts
 `complex<float>` when at least one input is conjugated, whether or not
 cuTENSOR is enabled.
 
+When crossed contracted axes prevent a single K axis, `CpuTilingBackend`
+reads ordinary finite real `mpreal` arrays at their original strides.
+It partitions the output at the [extended GEMM threshold](mdspan_dispatch.md#single-products-and-scheduled-batches).
+Each worker evaluates complete dot products in reference order with the
+caller's MPFR exponent range. This path needs no permutation buffers.
+Custom accessors retain their existing provider or reference paths.
+
 With `UNI20_BACKEND_BLAS=OFF`, configured binary80 and MPFR/MPC GEMM
-adapters remain available to the direct and looped strategies. When crossed
-contracted axes prevent both strategies from forming a single K axis, the
-default host selector uses the CPU reference contraction.
+adapters remain available to the direct and looped strategies. The CPU
+reference handles layouts left over after the in-place real product.
 
 The planner tries the free-axis orders of the destination and the corresponding
 input, and the paired contracted-axis orders of both inputs. It chooses the

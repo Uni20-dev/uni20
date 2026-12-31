@@ -553,7 +553,7 @@ using Cases = testing::Types<PrecisionCase<PrecisionKind::mp128, false>, Precisi
 template <class C> class MpfrBlockContraction : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(MpfrBlockContraction, Cases);
 
-struct BlasCount
+template <class C> struct ProductCount
 {
     int calls = 0;
     linalg::dispatch_diagnostics::scoped_sink sink{[this](auto const& event) {
@@ -561,7 +561,7 @@ struct BlasCount
       {
         ASSERT_TRUE(event.succeeded());
         ASSERT_TRUE(event.selected_backend());
-        EXPECT_EQ(*event.selected_backend(), "blas");
+        EXPECT_EQ(*event.selected_backend(), C::is_complex ? "blas" : "cpu_tiling");
         ++calls;
       }
     }};
@@ -590,7 +590,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     a.block(k010)[0, 0] = C::scalar(2);
     b.block(k000)[0, 0] = C::scalar(1);
     b.block(k100)[0, 0] = C::scalar(1);
-    BlasCount count;
+    ProductCount<C> count;
     auto result = contract_adjacent<2>(a, b);
     EXPECT_EQ(result.stored_block_count(), 1);
     EXPECT_EQ((result.block(g.k00)[0, 0]), expected);
@@ -655,7 +655,7 @@ TYPED_TEST(MpfrBlockContraction, AsyncBlocksCaptureLogicalPrecisionAndAwaitValue
   async::DebugScheduler scheduler;
   async::ScopedScheduler scoped(&scheduler);
   auto first_write = a.async_block(g.k00).write();
-  BlasCount count;
+  ProductCount<C> count;
   auto out = contract<1, 0>(a, b);
   scheduler.schedule(publish(std::move(first_write), std::move(first)));
   auto const& value = out.async_block(g.k00).get_wait(scheduler);
