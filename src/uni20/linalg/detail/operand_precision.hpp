@@ -31,7 +31,7 @@ template <class S> void require_coefficient_precision(S const& value, Precision 
 template <class S, class V> auto product_argument(V const& value)
 {
   if constexpr (!AssumedExactScalar<V>)
-    return static_cast<S>(value);
+    return uni20::detail::operation_value<S>(value);
   else if constexpr (has_runtime_precision_v<S>)
     return value;
   else
@@ -43,7 +43,7 @@ template <class S, class V> S product_coefficient(V const& value, Precision p)
   if constexpr (AssumedExactScalar<V>)
     return scalar_at_precision<S>(value, p);
   else
-    return S(value);
+    return uni20::detail::operation_value<S>(value);
 }
 
 // Test beta before rounding. Its stored value decides whether the old

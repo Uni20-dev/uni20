@@ -39,10 +39,6 @@ void validate_matrix_product_aliasing(OutputTensor& output, LhsTensor const& lhs
            "matrix product output must not alias an input tensor");
 }
 
-template <class OutputTensor, class LhsTensor, class RhsTensor>
-concept CompatibleMatrixProductTensors =
-    std::same_as<uni20::tensor_element_t<OutputTensor>, uni20::tensor_element_t<LhsTensor>> &&
-    std::same_as<uni20::tensor_element_t<OutputTensor>, uni20::tensor_element_t<RhsTensor>>;
 } // namespace detail
 
 /// \brief Overwrite a resizable or already-compatible output with alpha * a * b.
@@ -58,7 +54,7 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
 {
   using S = tensor_element_t<Output>;
   detail::validate_matrix_product_aliasing(output, a, b);
-  auto p = requested ? *requested : common_default_precision(a, b);
+  auto p = detail::product_precision<S>(a, b, requested);
   require_precision<S>(p);
   if constexpr (has_runtime_precision_v<S>)
   {

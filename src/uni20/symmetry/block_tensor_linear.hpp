@@ -436,12 +436,14 @@ void set_zero(Tensor& tensor)
 /// \brief Multiply every stored numerical block by a scalar in place.
 /// \details The stored key pattern is unchanged, including when the factor is zero.
 template <MutableBlockTensorView Tensor, class Scalar>
-  requires PlanarBlockTensor<Tensor>
-void scale(Tensor& tensor, Scalar factor)
+  requires PlanarBlockTensor<Tensor> &&
+           detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<Scalar, block_tensor_value_t<Tensor>>
+void scale(Tensor& tensor, Scalar input)
 {
+  auto factor = detail::scale_factor<block_tensor_value_t<Tensor>>(input);
 #if UNI20_BACKEND_CUDA
   if constexpr (detail::CudaPartitionedBlockTensor<Tensor> &&
-                linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Tensor>, Scalar>)
+                linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Tensor>, decltype(factor)>)
   {
     if (!tensor.storage().has_padding() || uni20::isfinite(factor))
     {

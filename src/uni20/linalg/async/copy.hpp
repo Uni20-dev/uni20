@@ -32,9 +32,13 @@ namespace detail
 {
 
 template <class OutputTensor, class InputTensor>
-concept AsyncCopyTensors = AsyncTensorOutput<OutputTensor> && TensorView<InputTensor> &&
-                           (tensor_mdspec_t<OutputTensor>::rank() == tensor_mdspec_t<InputTensor>::rank()) &&
-                           std::same_as<tensor_element_t<OutputTensor>, tensor_element_t<InputTensor>>;
+concept AsyncCopyTensors =
+    AsyncTensorOutput<OutputTensor> && TensorView<InputTensor> &&
+    (tensor_mdspec_t<OutputTensor>::rank() == tensor_mdspec_t<InputTensor>::rank()) &&
+    TensorPrecisionFor<InputTensor, OutputTensor> &&
+    (std::same_as<tensor_element_t<OutputTensor>, tensor_element_t<InputTensor>> ||
+     (FixedFloating<tensor_element_t<OutputTensor>> && !has_runtime_precision_v<tensor_element_t<InputTensor>> &&
+      std::constructible_from<tensor_element_t<OutputTensor>, tensor_element_t<InputTensor>>));
 
 template <AsyncTensorOutput OutputTensor, TensorView InputTensor>
 OutputTensor& prepare_async_copy_output(async::shared_storage<OutputTensor>& storage, InputTensor const& input)

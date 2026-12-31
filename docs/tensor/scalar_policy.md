@@ -140,6 +140,39 @@ documents current coverage and provider-specific state.
 The runnable [generic precision example](../../examples/linalg/generic_precision_example.cpp)
 solves the same system with `double` and, when configured, MPFR at 128 and 256 bits.
 
+## Fixed-precision inputs and decimal literals
+
+For native floating-point results, Uni20 compares significand widths at
+compile time. The output type supplies the precision for dense `gemm`,
+`contract`, `assign_product`, `add_product`, `fill` and tensor `copy`.
+In-place block `scale` uses the tensor's type. A complex scalar contributes
+the precision of its real component. Wider inputs round to the destination
+format. A narrower input is refused, even if its value happens to be zero.
+Integers and exact inputs fit. These rules apply to asynchronous calls too.
+
+```cpp
+#include <uni20/core/decimal_literal.hpp>
+using namespace uni20::literals;
+auto x = static_cast<double>(-0.1_mp);
+auto y = static_cast<long double>(1.000000000000000001_mp);
+```
+
+The literal needs neither GMP nor MPFR. Its sign and decimal spelling
+survive until conversion. Explicit conversion rounds directly to the target
+format, including subnormal results. It never passes through an intermediate
+`double`. For a complex coefficient the literal supplies the real part and
+the imaginary part is zero. Operation arguments accept the literal directly.
+Use an explicit cast for ordinary arithmetic with a native number.
+[Exact rational arithmetic](mpreal.md#exact-literal-arithmetic) additionally
+requires GMP.
+
+For a `double` tensor, `fill(a, 0.1f)` would preserve a binary32 approximation.
+Use `fill(a, 0.1_mp)` for the decimal value or `fill(a, assume_exact(x))`
+if the bits of a stored `float x` are the intended input. Likewise
+`copy(out, assume_exact(input))` accepts the stored entries of a narrower
+tensor. The marker retains the input accessor and borrows its storage.
+Element assignment and ordinary scalar arithmetic follow their C++ rules.
+
 ## Scalar Spelling
 
 Uni20 code should spell real and complex scalar types through the project-level

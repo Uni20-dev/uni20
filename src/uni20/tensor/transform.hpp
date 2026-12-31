@@ -7,9 +7,10 @@
  */
 
 #include <uni20/common/trace.hpp>
+#include <uni20/core/operation_value.hpp>
 #include <uni20/linalg/backend_selector.hpp>
-#include <uni20/linalg/backends/cpu/transform.hpp>
 #include <uni20/linalg/backends/cpu/tiled_permutation.hpp>
+#include <uni20/linalg/backends/cpu/transform.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -148,19 +149,38 @@ void assign_transform(OutputTensor&& output, Function&& function)
   detail::dispatch_transform(std::move(selector), std::move(operation), output_descriptor);
 }
 
+namespace detail
+{
+template <class T> struct fill_scalar
+{
+    using type = std::remove_cv_t<typename std::remove_cvref_t<T>::element_type>;
+};
+template <TensorView T> struct fill_scalar<T>
+{
+    using type = tensor_element_t<T>;
+};
+template <class T> using fill_scalar_t = typename fill_scalar<T>::type;
+
+template <class Output, class Value>
+concept FillValue = use_integer_or_mp_literal_or_assume_exact_or_destination_type<Value, fill_scalar_t<Output>>;
+} // namespace detail
+
 /// \brief Fill a fixed-shape mdspan or Tensor without reading its old values.
 template <class BackendSelector, class Output, class Value>
-  requires(detail::OverwriteTransformSpans<Output> || MutableTensorView<Output>)
+  requires(detail::OverwriteTransformSpans<Output> || MutableTensorView<Output>) && detail::FillValue<Output, Value>
 void fill(BackendSelector&& selector, Output&& output, Value&& value)
 {
   assign_transform(std::forward<BackendSelector>(selector), std::forward<Output>(output),
-                   linalg::constant{std::forward<Value>(value)});
+                   linalg::constant{detail::fill_value<detail::fill_scalar_t<Output>>(std::forward<Value>(value))});
 }
 
 /// \brief Fill a fixed-shape Tensor without reading its old values.
-template <MutableTensorView Output, class Value> void fill(Output&& output, Value&& value)
+template <MutableTensorView Output, class Value>
+  requires detail::FillValue<Output, Value>
+void fill(Output&& output, Value&& value)
 {
-  assign_transform(std::forward<Output>(output), linalg::constant{std::forward<Value>(value)});
+  assign_transform(std::forward<Output>(output),
+                   linalg::constant{detail::fill_value<detail::fill_scalar_t<Output>>(std::forward<Value>(value))});
 }
 
 /// \brief Overwrite a Tensor output through an explicit backend selector.

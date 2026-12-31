@@ -12,7 +12,8 @@ namespace detail
 // Consume the stored binary value directly. Even a finite MPFR number can
 // require an impractically large numerator or denominator as a rational.
 template <class S, class V>
-  requires requires(V const& v, Precision p) { scalar_at_precision<S>(v, p); }
+  requires((requires { native_precision<S>(); } && std::constructible_from<S, V const&>) ||
+           (has_runtime_precision_v<S> && std::constructible_from<S, V const&, Precision>))
 [[nodiscard]] constexpr S stored_at_precision(V const& value, Precision p)
 {
   require_precision<S>(p);

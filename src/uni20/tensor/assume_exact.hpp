@@ -23,6 +23,11 @@ template <class A> inline constexpr bool reads_stored_digits<conjugated_accessor
 template <class T>
 concept AssumedExactTensor = TensorView<T> && reads_stored_digits<typename tensor_mdspec_t<T>::accessor_type>;
 
+template <class Input, class Out>
+concept TensorPrecisionFor =
+    AssumedExactTensor<Input> ||
+    use_integer_or_mp_literal_or_assume_exact_or_destination_type<tensor_element_t<Input>, tensor_element_t<Out>>;
+
 struct exact_default
 {
     constexpr std::optional<Precision> default_precision_if_set() const { return Precision::exact(); }
@@ -32,8 +37,14 @@ inline constexpr exact_default stored_precision{};
 template <class T, class Span> auto stored_view(T const& input, Span span)
 {
   using selector = std::remove_cvref_t<decltype(input.backend_selector())>;
-  return MdspecTensorView<Span, Span, tensor_storage_policy_t<T>, selector>{
-      span, span, precision_source<tensor_element_t<T>>{stored_precision}, input.backend_selector()};
+  auto source = [] {
+    if constexpr (has_runtime_precision_v<tensor_element_t<T>>)
+      return precision_source<tensor_element_t<T>>{stored_precision};
+    else
+      return precision_source<tensor_element_t<T>>{};
+  }();
+  return MdspecTensorView<Span, Span, tensor_storage_policy_t<T>, selector>{span, span, source,
+                                                                            input.backend_selector()};
 }
 
 template <class T> inline constexpr bool borrowed_conjugate = false;
@@ -60,7 +71,7 @@ template <class S> struct convert_stored_digits
 
 template <TensorView T> auto operand_at_precision(T const& input, Precision p)
 {
-  if constexpr (AssumedExactTensor<T>)
+  if constexpr (AssumedExactTensor<T> && has_runtime_precision_v<tensor_element_t<T>>)
   {
     require_stored_precision<T>(p);
     return transform_view(convert_stored_digits<tensor_element_t<T>>{p}, mdspec_of(input));
@@ -73,7 +84,7 @@ template <TensorView T> auto operand_at_precision(T const& input, Precision p)
 /// \brief Borrow a read-only tensor whose stored values may be used at any finite precision.
 /// \pre The source storage must remain valid for the lifetime of the returned descriptor.
 template <ImmediateTensorView T>
-  requires has_runtime_precision_v<tensor_element_t<T>> && detail::BorrowableTensor<T>
+  requires Scalar<tensor_element_t<T>> && detail::BorrowableTensor<T>
 [[nodiscard]] auto assume_exact(T&& input)
 {
   auto span = mdspec_of(std::as_const(input));

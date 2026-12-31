@@ -58,7 +58,7 @@ async::AsyncTask co_assign_product(BackendSelector const selector, async::WriteB
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
   auto lhs_descriptor = uni20::mdspec_of(lhs_value);
   auto rhs_descriptor = uni20::mdspec_of(rhs_value);
-  auto p = requested ? *requested : common_default_precision(lhs_value, rhs_value);
+  auto p = product_precision<scalar_type>(lhs_value, rhs_value, requested);
   require_precision<scalar_type>(p);
   uni20::detail::require_stored_precision<LhsTensor, RhsTensor>(p);
   auto const alpha_scalar = product_coefficient<scalar_type>(alpha_value, p);

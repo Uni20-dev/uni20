@@ -191,8 +191,9 @@ using std::imag;
 ///          types use the exemplar's exact state or finite precision. This does
 ///          not invent working precision when the exemplar is exact.
 template <Scalar S, class Value>
-  requires(std::constructible_from<S, Value const&> ||
-           requires(S const& exemplar, Value const& value) { S(value, exemplar.precision()); })
+  requires detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<Value, S> &&
+               (std::constructible_from<S, Value const&> ||
+                requires(S const& exemplar, Value const& value) { S(value, exemplar.precision()); })
 [[nodiscard]] constexpr auto scalar_like(S const& exemplar, Value const& value) -> S
 {
   if constexpr (requires { S(value, exemplar.precision()); })

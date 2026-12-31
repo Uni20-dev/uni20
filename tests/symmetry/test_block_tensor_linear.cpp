@@ -47,6 +47,12 @@ concept CanAddBlockTensorWithStorage =
 
 using ImmediateLinearConceptTensor =
     BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, PackedSparseBlockStorage<>>;
+template <class V>
+concept CanScale = requires(ImmediateLinearConceptTensor& t, V v) { uni20::scale(t, v); };
+static_assert(!CanScale<float>);
+static_assert(CanScale<int> && CanScale<double> && CanScale<long double>);
+static_assert(CanScale<decimal_literal> && CanScale<AssumedExact<float>>);
+
 using AsyncLinearConceptTensor =
     BlockTensor<double, Codomain<LocalSpace>, Domain<LocalSpace>, AsyncSeparateSparseBlockStorage<>>;
 
@@ -122,7 +128,9 @@ TYPED_TEST(BlockTensorLinearTest, AppliesLinearOperationsWithSparseZeroSemantics
   EXPECT_DOUBLE_EQ(output.block(key10)[], 6.0);
   EXPECT_DOUBLE_EQ(output.block(key11)[], 0.0);
 
-  scale(output, 0.5);
+  using namespace uni20::literals;
+  scale(output, -0.5_mp);
+  scale(output, assume_exact(-1.f));
   EXPECT_DOUBLE_EQ(output.block(key00)[], -0.5);
   EXPECT_DOUBLE_EQ(output.block(key01)[], -3.5);
   EXPECT_DOUBLE_EQ(output.block(key10)[], 3.0);

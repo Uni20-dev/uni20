@@ -69,10 +69,24 @@ constexpr void require_precision(Precision p)
     if (p != native_precision<T>()) throw std::invalid_argument("fixed-precision scalar requires its native precision");
 }
 
+namespace detail
+{
+template <class T>
+concept FixedFloating =
+    is_real_or_complex_v<T> && !has_runtime_precision_v<std::remove_cvref_t<T>> && requires { native_precision<T>(); };
+
+// Keep the remedy in the diagnostic when a finite source would gain bits.
+template <class From, class To>
+concept use_integer_or_mp_literal_or_assume_exact_or_destination_type =
+    !FixedFloating<From> || !FixedFloating<To> ||
+    (native_precision<From>().bit_count() >= native_precision<To>().bit_count());
+} // namespace detail
+
 /// \brief Construct or convert a scalar at one explicit precision.
 template <class S, class V>
-  requires((requires { native_precision<S>(); } && std::constructible_from<S, V const&>) ||
-           (has_runtime_precision_v<S> && std::constructible_from<S, V const&, Precision>))
+  requires detail::use_integer_or_mp_literal_or_assume_exact_or_destination_type<V, S> &&
+           ((requires { native_precision<S>(); } && std::constructible_from<S, V const&>) ||
+            (has_runtime_precision_v<S> && std::constructible_from<S, V const&, Precision>))
 [[nodiscard]] constexpr S scalar_at_precision(V const& value, Precision p)
 {
   require_precision<S>(p);

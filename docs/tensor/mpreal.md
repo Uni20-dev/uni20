@@ -277,8 +277,10 @@ auto b = x + third;               // Add exact third, then round at x's precisio
 ```
 
 The `_mp` literal records source characters without conversion through a machine
-float. Its descriptor can be `constexpr`; operations on descriptors materialize
-owning GMP rationals at runtime. `exact_rational` accepts decimal or
+float. Its descriptor can be `constexpr`. Unary signs preserve the descriptor.
+[Explicit conversion to native types](scalar_policy.md#fixed-precision-inputs-and-decimal-literals)
+requires only `<uni20/core/decimal_literal.hpp>`. Rational arithmetic on
+descriptors materializes owning GMP rationals at runtime. `exact_rational` accepts decimal or
 integer-fraction text for runtime input and formats as a reduced
 numerator/denominator, or an integer. Its declaration is in
 `<uni20/core/exact_rational.hpp>`; include `<uni20/core/mpreal.hpp>` when
