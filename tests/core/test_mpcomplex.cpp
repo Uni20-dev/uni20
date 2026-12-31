@@ -113,7 +113,8 @@ TEST(MpComplex, EagerArithmeticAndAliasing)
   b -= 2;
   b /= 2;
   EXPECT_EQ(b, C("3", "-4", p));
-  EXPECT_EQ(b, b.at(Precision::bits(400)));
+  EXPECT_THROW((void)b.at(Precision::bits(400)), std::invalid_argument);
+  EXPECT_EQ(b, assume_exact(b).at(Precision::bits(400)));
   EXPECT_THROW(b += b.at(Precision::bits(80)), std::invalid_argument);
   EXPECT_EQ(b, C("3", "-4", p));
 }
@@ -418,14 +419,15 @@ template <int Bits> mpreal hyperbolic_accuracy()
   for (auto const& result : {sh, ch, ah})
     Case::expect_precision(result);
   // Independent real-component identities; no MPC hyperbolic call in the oracle.
-  auto x = z.real().at(oracle), y = z.imag().at(oracle);
+  auto x = uni20::assume_exact(z.real()).at(oracle), y = uni20::assume_exact(z.imag()).at(oracle);
   C sh_ref(math::sinh(x) * math::cos(y), math::cosh(x) * math::sin(y));
   C ch_ref(math::cosh(x) * math::cos(y), math::sinh(x) * math::sin(y));
   auto const a = (math::hypot(x + 1, y) + math::hypot(x - 1, y)) / 2;
   C ah_ref(math::acosh(a), math::acos(x / a)); // y > 0 selects the upper half-plane.
-  auto error = std::max(
-      {math::abs(sh.at(oracle) - sh_ref), math::abs(ch.at(oracle) - ch_ref), math::abs(ah.at(oracle) - ah_ref)});
-  EXPECT_LT(error, 8 * Case::epsilon().at(oracle));
+  auto error = std::max({math::abs(uni20::assume_exact(sh).at(oracle) - sh_ref),
+                         math::abs(uni20::assume_exact(ch).at(oracle) - ch_ref),
+                         math::abs(uni20::assume_exact(ah).at(oracle) - ah_ref)});
+  EXPECT_LT(error, 8 * uni20::assume_exact(Case::epsilon()).at(oracle));
   EXPECT_LT(math::abs(math::cosh(ah) - z), 16 * Case::epsilon());
   EXPECT_EQ(math::sinh(conj(z)), conj(sh));
   EXPECT_EQ(math::cosh(conj(z)), conj(ch));
@@ -524,11 +526,11 @@ template <int Bits> mpreal atan_accuracy()
   Case::expect_precision(value);
   // Independent real-component formula at widened ORIGINAL input values.
   // The oracle does not call MPC atan or the complex production overload.
-  auto const x = z.real().at(oracle), y = z.imag().at(oracle);
+  auto const x = uni20::assume_exact(z.real()).at(oracle), y = uni20::assume_exact(z.imag()).at(oracle);
   C const reference(math::atan2(2 * x, 1 - x * x - y * y) / 2,
                     math::log((x * x + (y + 1) * (y + 1)) / (x * x + (y - 1) * (y - 1))) / 4);
-  auto const error = math::abs(value.at(oracle) - reference);
-  EXPECT_LT(error, 4 * Case::epsilon().at(oracle));
+  auto const error = math::abs(uni20::assume_exact(value).at(oracle) - reference);
+  EXPECT_LT(error, 4 * uni20::assume_exact(Case::epsilon()).at(oracle));
   EXPECT_EQ(math::atan(conj(z)), conj(value));
   EXPECT_EQ(math::atan(-z), -value);
   return error;

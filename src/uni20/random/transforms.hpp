@@ -93,7 +93,7 @@ template <class Real> struct ComplexNormalDistribution
       constexpr double inverse_sqrt_two = std::numbers::sqrt2 / 2;
 #else
       // The uniform supplies finite working precision even when sigma is exact.
-      Real const inverse_sqrt_two = math::sqrt(scalar_like(u1, 0.5));
+      Real const inverse_sqrt_two = math::sqrt(scalar_like(u1, 1) / 2);
 #endif
       Real const scale = sigma * inverse_sqrt_two;
       return {{complex<Real>{mu.real() + scale * pair.values[0], mu.imag() + scale * pair.values[1]}}};

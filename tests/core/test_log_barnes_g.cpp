@@ -71,7 +71,7 @@ TEST(LogBarnesG, PrecisionAwareBudgetsAndExplicitLimits)
     complex<mpreal> const z(2, p);
     // Explicit limits remain strict even when coefficient preparation succeeds.
     EXPECT_THROW(limited.log_abs_barnes_g_ratio_right(z, mpreal(30, p)), std::runtime_error);
-    auto const eps = mpreal(uni20::numeric_limits<mpreal>::epsilon(p), oracle);
+    auto const eps = uni20::assume_exact(uni20::numeric_limits<mpreal>::epsilon(p)).at(oracle);
     for (int h : {8, 19, 30, 40, 58})
     {
       SCOPED_TRACE(h);
@@ -86,9 +86,10 @@ TEST(LogBarnesG, PrecisionAwareBudgetsAndExplicitLimits)
         auto const shift = mpreal(sign * h, p);
         auto const result = automatic.log_abs_barnes_g_ratio_right(input, shift);
         auto const larger = expanded.log_abs_barnes_g_ratio_right(input, shift);
-        auto const error = uni20::math::abs(result.value.at(oracle) - sign * expected);
+        auto const error = uni20::math::abs(uni20::assume_exact(result.value).at(oracle) - sign * expected);
         EXPECT_LE(error, 16 * eps * uni20::math::abs(expected));
-        EXPECT_LE(error, result.truncation_bound.at(oracle) + result.roundoff_indicator.at(oracle));
+        EXPECT_LE(error, uni20::assume_exact(result.truncation_bound).at(oracle) +
+                             uni20::assume_exact(result.roundoff_indicator).at(oracle));
         EXPECT_EQ(uni20::precision_of(result.value), p);
         EXPECT_EQ(result.value, larger.value);
         EXPECT_EQ(result.truncation_bound, larger.truncation_bound);
@@ -130,7 +131,7 @@ TEST(LogBarnesG, IndependentReferencesThrough1024Bits)
     SCOPED_TRACE(bits);
     auto p = Precision::bits(bits);
     log_barnes_g_context<mpreal> context(p);
-    auto eps = mpreal(uni20::numeric_limits<mpreal>::epsilon(p), oracle);
+    auto eps = uni20::assume_exact(uni20::numeric_limits<mpreal>::epsilon(p)).at(oracle);
     for (auto const& ref : uni20::test::log_barnes_g_references)
     {
       SCOPED_TRACE(ref.re);
@@ -141,11 +142,12 @@ TEST(LogBarnesG, IndependentReferencesThrough1024Bits)
       auto r = context.log_abs_barnes_g_ratio_right(z, mpreal(ref.shift, p));
       auto compare = [&](auto const& result, char const* text, bool relative) {
         auto const expected = mpreal(text, oracle);
-        auto const error = uni20::math::abs(result.value.at(oracle) - expected);
+        auto const error = uni20::math::abs(uni20::assume_exact(result.value).at(oracle) - expected);
         auto scale = uni20::math::abs(expected);
         if (!relative) scale += mpreal(1, oracle);
         EXPECT_LE(error, eps * scale * 16);
-        EXPECT_LE(error, result.truncation_bound.at(oracle) + result.roundoff_indicator.at(oracle));
+        EXPECT_LE(error, uni20::assume_exact(result.truncation_bound).at(oracle) +
+                             uni20::assume_exact(result.roundoff_indicator).at(oracle));
         EXPECT_EQ(uni20::precision_of(result.value), p);
         EXPECT_EQ(uni20::precision_of(result.truncation_bound), p);
         EXPECT_EQ(uni20::precision_of(result.roundoff_indicator), p);

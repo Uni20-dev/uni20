@@ -168,7 +168,7 @@ TEST(ComplexLogGamma, IndependentReferencesThrough1024Bits)
     SCOPED_TRACE(bits);
     auto p = Precision::bits(bits);
     log_gamma_context<mpreal> context(p);
-    auto eps = mpreal(uni20::numeric_limits<mpreal>::epsilon(p), oracle);
+    auto eps = uni20::assume_exact(uni20::numeric_limits<mpreal>::epsilon(p)).at(oracle);
     for (auto const& ref : uni20::test::complex_log_gamma_references)
     {
       SCOPED_TRACE(ref.im);
@@ -177,7 +177,8 @@ TEST(ComplexLogGamma, IndependentReferencesThrough1024Bits)
       auto r = context.log_gamma_ratio_right(z, mpreal(ref.shift, p));
       auto compare = [&](auto const& value, char const* re, char const* im) {
         auto rr = mpreal(re, oracle), ri = mpreal(im, oracle);
-        auto error = uni20::math::hypot(value.real().at(oracle) - rr, value.imag().at(oracle) - ri);
+        auto error = uni20::math::hypot(uni20::assume_exact(value.real()).at(oracle) - rr,
+                                        uni20::assume_exact(value.imag()).at(oracle) - ri);
         EXPECT_LE(error, eps * uni20::math::hypot(rr, ri) * 16);
         EXPECT_EQ(uni20::precision_of(value), p);
       };
@@ -198,7 +199,7 @@ TEST(ComplexLogGamma, PrecisionAwareBudgetsAndExplicitLimits)
     log_gamma_context<mpreal> limited(p, {.max_terms = 512});
     log_gamma_context<mpreal> expanded(p, {.max_terms = 1024});
     EXPECT_THROW(limited.log_gamma_ratio_right(complex<mpreal>(2048, p), mpreal(256, p)), std::runtime_error);
-    auto const eps = mpreal(uni20::numeric_limits<mpreal>::epsilon(p), oracle);
+    auto const eps = uni20::assume_exact(uni20::numeric_limits<mpreal>::epsilon(p)).at(oracle);
     // With no recurrence, h=256 lies exactly at the small-logarithm cutoff.
     // Gamma(z+h)/Gamma(z) = product(z+k, k=0,...,h-1) supplies an
     // independent complex-log oracle on both sides of the cutoff.
@@ -217,9 +218,10 @@ TEST(ComplexLogGamma, PrecisionAwareBudgetsAndExplicitLimits)
           auto const shift = mpreal(sign * h, p);
           auto const result = automatic.log_gamma_ratio_right(input, shift);
           auto const larger = expanded.log_gamma_ratio_right(input, shift);
-          auto const error = uni20::math::abs(result.value.at(oracle) - sign * expected);
+          auto const error = uni20::math::abs(uni20::assume_exact(result.value).at(oracle) - sign * expected);
           EXPECT_LE(error, 16 * eps * uni20::math::abs(expected));
-          EXPECT_LE(error, result.truncation_bound.at(oracle) + result.roundoff_indicator.at(oracle));
+          EXPECT_LE(error, uni20::assume_exact(result.truncation_bound).at(oracle) +
+                               uni20::assume_exact(result.roundoff_indicator).at(oracle));
           EXPECT_EQ(uni20::precision_of(result.value), p);
           EXPECT_EQ(result.value, larger.value);
           EXPECT_EQ(result.truncation_bound, larger.truncation_bound);

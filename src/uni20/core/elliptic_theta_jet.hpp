@@ -412,7 +412,8 @@ theta_jet_result<C> elliptic_theta_jet(unsigned kind, C const& u, make_real_t<C>
     if (p.bit_count() > std::numeric_limits<Precision::bit_count_type>::max() - 32)
       throw std::overflow_error("theta jet guard precision exceeds supported range");
     auto const work = Precision::bits(p.bit_count() + 32);
-    auto result = detail::theta_jet_detail::evaluate(kind, u.at(work), t.at(work), max_terms);
+    auto result =
+        detail::theta_jet_detail::evaluate(kind, assume_exact(u).at(work), assume_exact(t).at(work), max_terms);
     // The guarded values keep their precision, so each is replaced by its rounding to p.
     auto round_to_p = [p](auto& value) {
       auto rounded = value.at(p);

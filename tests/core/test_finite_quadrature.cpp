@@ -395,8 +395,8 @@ TEST(FiniteQuadratureMpfr, PrecisionGrowthAndExtendedExponents)
       auto f = [&](auto const& x) { return std::array{one / (scale + x.value)}; };
       auto result = tanh_sinh_integrate(f, mpreal(0, p), scale, options);
       ASSERT_EQ(result.status, Status::converged) << "bits=" << bits << " scale=" << text;
-      auto error = math::abs(result.value[0].at(oracle_p) - reference);
-      EXPECT_LE(error, numeric_limits<mpreal>::epsilon(p).at(oracle_p) * 16);
+      auto error = math::abs(uni20::assume_exact(result.value[0]).at(oracle_p) - reference);
+      EXPECT_LE(error, uni20::assume_exact(numeric_limits<mpreal>::epsilon(p)).at(oracle_p) * 16);
       if (text == std::string_view("1"))
       {
         EXPECT_LT(error * 1024, last_error);

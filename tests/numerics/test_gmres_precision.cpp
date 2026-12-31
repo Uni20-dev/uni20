@@ -50,7 +50,7 @@ UNI20_PRECISION_TEST(NumericalKrylov, GmresAccuracyImprovesWithPrecision)
   mpreal reference("2/5", Precision::bits(512));
   auto error = abs(widen(uni20::real(x.values[0])) - reference);
   auto low = Precision::bits(C::digits() <= 24 ? 12 : C::digits() / 2);
-  EXPECT_LT(error, abs(reference.at(low).at(reference.precision()) - reference) / 16);
+  EXPECT_LT(error, abs(round_trip(reference, low) - reference) / 16);
   expect_error_at_most(x.values[1], S(-C::scalar(1) / C::real(5)), C::epsilon() * C::real(16));
 #endif
 }

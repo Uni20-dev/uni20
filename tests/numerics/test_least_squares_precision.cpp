@@ -52,7 +52,7 @@ template <class C, class Backend> void check_least_squares(Backend backend)
                                : C::digits() <= 64  ? 53
                                : C::digits() <= 113 ? 64
                                                     : 113);
-  EXPECT_LT(abs(actual - expected), abs(expected.at(lower).at(p) - expected) / 8);
+  EXPECT_LT(abs(actual - expected), abs(round_trip(expected, lower) - expected) / 8);
 #endif
   auto d = C::matrix(3, 2), rhs = C::matrix(3, 1);
   d[0, 0] = C::scalar(1);

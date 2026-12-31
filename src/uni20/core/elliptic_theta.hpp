@@ -92,7 +92,7 @@ theta_constant_result<R> elliptic_theta_constant(unsigned kind, R const& t, std:
     if (p.bit_count() > std::numeric_limits<Precision::bit_count_type>::max() - 32)
       throw std::overflow_error("theta constant guard precision exceeds supported range");
     auto const work = Precision::bits(p.bit_count() + 32);
-    auto result = detail::theta_constant_series(kind, t.at(work), max_terms);
+    auto result = detail::theta_constant_series(kind, assume_exact(t).at(work), max_terms);
     theta_constant_result<R> rounded{result.scaled_value.at(p), result.log_scale.at(p)};
     if (!uni20::isfinite(rounded.log_scale))
       throw std::overflow_error("theta constant logarithmic scale exceeds result range");

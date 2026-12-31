@@ -28,7 +28,7 @@ template <class C, class Backend> void check_refinement(Backend backend)
   C::expect_precision((*result.solution)[0, 0]);
   EXPECT_EQ(precision_of(*result.solution), C::precision());
   EXPECT_LE(result.columns[0].error.componentwise_backward_error,
-            scalar_at_precision<R>(C::epsilon(), residual_precision));
+            scalar_at_precision<R>(assume_exact(C::epsilon()), residual_precision));
   if constexpr (C::digits() > 24)
   {
     EXPECT_EQ(initial.info.status, RefinementStatus::iteration_limit);
@@ -40,7 +40,7 @@ template <class C, class Backend> void check_refinement(Backend backend)
   auto reference = mpreal("2/5", Precision::bits(512));
   auto lower = Precision::bits(C::digits() <= 24 ? 12 : C::digits() / 2);
   EXPECT_LT(abs(widen(uni20::real((*result.solution)[0, 0])) - reference),
-            abs(reference.at(lower).at(reference.precision()) - reference) / 16);
+            abs(round_trip(reference, lower) - reference) / 16);
 #endif
 }
 

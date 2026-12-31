@@ -1,6 +1,7 @@
 // Exercise the include order where a consumer includes MPFR before Uni20.
 #include <gtest/gtest.h>
 #include <mpfr.h>
+#include <uni20/core/assume_exact.hpp>
 #include <uni20/core/mpreal.hpp>
 
 namespace
@@ -68,16 +69,18 @@ TYPED_TEST(MpRealNativeConversion, ImportRetainsEverySignificandBit)
   for (int bits : {128, 256})
   {
     auto p = Precision::bits(bits);
+    EXPECT_THROW((void)mpreal(R(0), p), std::invalid_argument);
+    EXPECT_THROW((void)mpreal(R(1), p), std::invalid_argument);
     for (int bit = 1; bit < TypeParam::digits; ++bit)
     {
       SCOPED_TRACE(bit);
       auto native = R(1) + native_power<R>(-bit);
       auto expected = mpreal{1} + exact_power(-bit);
-      auto imported = mpreal(native, p);
+      auto imported = scalar_at_precision<mpreal>(assume_exact(native), p);
       EXPECT_EQ(imported.precision(), p);
       EXPECT_EQ(imported, expected);
       EXPECT_TRUE(static_cast<R>(imported) == native);
-      EXPECT_EQ(mpreal(-native, p), -expected);
+      EXPECT_EQ(scalar_at_precision<mpreal>(assume_exact(-native), p), -expected);
     }
   }
   EXPECT_THROW((void)mpreal(R(1), Precision::exact()), std::logic_error);
@@ -124,7 +127,7 @@ TYPED_TEST(MpRealNativeConversion, SubnormalNormalAndOverflowBoundaries)
   auto denorm = native_power<R>(sub_exp);
   auto normal = native_power<R>(TypeParam::min_exponent - 1);
   auto max = (R(2) - native_power<R>(1 - TypeParam::digits)) * native_power<R>(TypeParam::max_exponent - 1);
-  auto p = Precision::bits(256);
+  auto p = Precision::bits(TypeParam::digits);
   EXPECT_EQ(mpreal(denorm, p), exact_power(sub_exp));
   EXPECT_EQ(mpreal(normal, p), exact_power(TypeParam::min_exponent - 1));
   auto exact_max = exact_power(TypeParam::max_exponent) - exact_power(TypeParam::max_exponent - TypeParam::digits);
@@ -151,7 +154,7 @@ TYPED_TEST(MpRealNativeConversion, SubnormalNormalAndOverflowBoundaries)
 TYPED_TEST(MpRealNativeConversion, PreservesSignedZeroAndSpecialValueClasses)
 {
   using R = typename TypeParam::real_type;
-  auto p = Precision::bits(128);
+  auto p = Precision::bits(TypeParam::digits);
   for (auto negative : {false, true})
   {
     R zero = negative ? -R(0) : R(0);

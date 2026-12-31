@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace uni20
 {
@@ -52,6 +53,20 @@ class Precision {
     explicit constexpr Precision(bit_count_type bits) : bits_(bits) {}
     bit_count_type bits_;
 };
+
+namespace detail
+{
+// An exact source contributes no finite precision constraint. An explicit
+// request may discard digits, but cannot supply missing ones.
+constexpr void require_rounding(Precision source, Precision target, char const* argument = "input")
+{
+  if (!source.is_exact() && !target.is_exact() && source.bit_count() < target.bit_count())
+    throw std::invalid_argument(std::string(argument) + " has " + std::to_string(source.bit_count()) +
+                                " bits but the operation uses " + std::to_string(target.bit_count()) +
+                                " bits. Compute the input at the requested precision or explicitly accept "
+                                "its stored digits with assume_exact(x).at(p).");
+}
+} // namespace detail
 
 /// \brief Combine precisions, treating exact values as neutral and rejecting unequal finite precisions.
 constexpr Precision common_precision(Precision a, Precision b)

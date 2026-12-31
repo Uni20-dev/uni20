@@ -39,7 +39,7 @@ mpreal identity_reference(mpreal const& a, mpreal const& x)
   int exponent = static_cast<int>(math::frexp(x).exponent);
   int extra = 64 + (n < 0 ? -n : 1) * std::max(0, exponent + 2);
   auto work = Precision::bits(p.bit_count() + extra);
-  auto xx = x.at(work), one = mpreal(1, work), result = one;
+  auto xx = assume_exact(x).at(work), one = mpreal(1, work), result = one;
   if (integer && n > 0)
   {
     auto term = one;
@@ -76,7 +76,7 @@ mpreal large_reference(mpreal const& a, mpreal const& x)
 {
   auto p = precision_of(a);
   auto work = Precision::bits(p.bit_count() + std::max(math::frexp(a).exponent, math::frexp(x).exponent) + 32);
-  auto aa = a.at(work), xx = x.at(work), one = mpreal(1, work), sum = one, term = one;
+  auto aa = assume_exact(a).at(work), xx = assume_exact(x).at(work), one = mpreal(1, work), sum = one, term = one;
   EXPECT_GT(x, 4 * a);
   bool converged = false;
   for (int k = 1; k <= 2048; ++k)
@@ -145,7 +145,7 @@ template <class C> void upper_gamma_accuracy()
   // This modest negative shape previously exhausted the guarded fraction
   // near float32 overflow, although the result is finite. Retain the exact
   // represented endpoint for every configured scalar, including MPFR.
-  evaluate(-C::real(7) / 2, scalar_at_precision<R>(0x1.5fd7fep-37, C::precision()));
+  evaluate(-C::real(7) / 2, scalar_at_precision<R>(assume_exact(0x1.5fd7fep-37), C::precision()));
   auto neighbors = [&](R a, R x) {
     for (int k = 0; k < 8; ++k)
     {
@@ -264,7 +264,9 @@ template <class C> void upper_gamma_accuracy()
   testing::Test::RecordProperty("upper_gamma_worst_endpoint", format_scalar(worst_x));
   auto reference_function = worst_a > 2000 && worst_x > 4 * worst_a ? large_reference : identity_reference;
   auto reference = reference_function(worst_a, worst_x);
-  auto wider = reference_function(worst_a.at(Precision::bits(1024)), worst_x.at(Precision::bits(1024))).at(p);
+  auto wider = reference_function(assume_exact(worst_a).at(Precision::bits(1024)),
+                                  assume_exact(worst_x).at(Precision::bits(1024)))
+                   .at(p);
   expect_error_at_most(reference, wider, abs(wider) * math::ldexp(one, -500));
   auto ref = math::sqrt(pi<mpreal>.at(p)) * math::erfc(one);
   auto error = abs(widen(math::upper_gamma(C::real(1) / 2, C::real(1))) - ref);
@@ -275,7 +277,7 @@ template <class C> void upper_gamma_accuracy()
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = abs(ref.at(Precision::bits(previous)).at(p) - ref);
+  auto previous_error = abs(round_trip(ref, Precision::bits(previous)) - ref);
   EXPECT_LT(error * 8, previous_error);
 }
 } // namespace

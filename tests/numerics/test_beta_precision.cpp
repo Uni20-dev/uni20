@@ -27,10 +27,11 @@ mpreal beta_reference(mpreal const& a, mpreal const& b)
     return math::beta(a, b);
   auto extra = std::max<mpfr_exp_t>({0, mpfr_get_exp(a.native_handle()), mpfr_get_exp(b.native_handle())}) + 64;
   auto wp = Precision::bits(mpfr_get_prec(a.native_handle()) + extra);
-  auto x = a.at(wp), y = b.at(wp);
+  auto x = assume_exact(a).at(wp), y = assume_exact(b).at(wp);
   auto xp = Precision::bits(p.bit_count() + std::max<mpfr_exp_t>(0, mpfr_get_exp(a.native_handle())) + 64);
   auto yp = Precision::bits(p.bit_count() + std::max<mpfr_exp_t>(0, mpfr_get_exp(b.native_handle())) + 64);
-  auto loga = math::lgamma(a.at(xp)).at(wp), logb = math::lgamma(b.at(yp)).at(wp);
+  auto loga = assume_exact(math::lgamma(assume_exact(a).at(xp))).at(wp);
+  auto logb = assume_exact(math::lgamma(assume_exact(b).at(yp))).at(wp);
   return math::exp(loga + logb - math::lgamma(x + y)).at(p);
 }
 template <class C, bool Portable> void beta_accuracy()
@@ -192,8 +193,9 @@ template <class C, bool Portable> void beta_accuracy()
   testing::Test::RecordProperty("beta_max_bound_fraction", format_scalar(maximum));
   testing::Test::RecordProperty("beta_worst_a", format_scalar(worsta));
   testing::Test::RecordProperty("beta_worst_b", format_scalar(worstb));
-  EXPECT_EQ(beta_reference(worsta, worstb),
-            beta_reference(worsta.at(Precision::bits(1024)), worstb.at(Precision::bits(1024))).at(p));
+  EXPECT_EQ(beta_reference(worsta, worstb), beta_reference(assume_exact(worsta).at(Precision::bits(1024)),
+                                                           assume_exact(worstb).at(Precision::bits(1024)))
+                                                .at(p));
   auto reference = pi<mpreal>.at(p);
   auto error = abs(widen(evaluate(C::real(1) / 2, C::real(1) / 2)) - reference);
   constexpr int bits = C::digits();
@@ -203,7 +205,7 @@ template <class C, bool Portable> void beta_accuracy()
                            : bits <= 113 ? 64
                            : bits <= 128 ? 113
                                          : 128;
-  auto previous_error = abs(reference.at(Precision::bits(previous)).at(p) - reference);
+  auto previous_error = abs(round_trip(reference, Precision::bits(previous)) - reference);
   EXPECT_LT(error * 16, previous_error);
 }
 } // namespace

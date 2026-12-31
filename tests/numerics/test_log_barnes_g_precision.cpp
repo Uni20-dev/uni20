@@ -49,7 +49,7 @@ UNI20_PRECISION_TEST(NumericalScalar, LogBarnesGReferenceAccuracy)
   this->RecordProperty("backend", "scalar_math");
   log_barnes_g_context<R> context(C::precision());
   auto const oracle = Precision::bits(1400);
-  auto const eps = mpreal(C::epsilon(), oracle);
+  auto const eps = scalar_at_precision<mpreal>(assume_exact(C::epsilon()), oracle);
   for (auto const& ref : log_barnes_g_references)
   {
     SCOPED_TRACE(ref.re);
@@ -63,16 +63,18 @@ UNI20_PRECISION_TEST(NumericalScalar, LogBarnesGReferenceAccuracy)
     auto z = C::scalar(convert(ref.re), convert(ref.im));
     auto measure = [&](auto const& result, char const* text, bool relative) {
       auto const expected = mpreal(text, oracle);
-      auto const error = math::abs(mpreal(result.value, oracle) - expected);
+      auto const error = math::abs(scalar_at_precision<mpreal>(assume_exact(result.value), oracle) - expected);
       auto scale = math::abs(expected);
       if (!relative) scale += mpreal(1, oracle);
       EXPECT_LE(error, eps * scale * 4096);
-      EXPECT_LE(error, mpreal(result.truncation_bound, oracle) + mpreal(result.roundoff_indicator, oracle));
+      EXPECT_LE(error, scalar_at_precision<mpreal>(assume_exact(result.truncation_bound), oracle) +
+                           scalar_at_precision<mpreal>(assume_exact(result.roundoff_indicator), oracle));
       C::expect_precision(result.value);
     };
     bool absolute_fits = true;
     if constexpr (!C::runtime)
-      absolute_fits = math::abs(mpreal(ref.value, oracle)) < mpreal(numeric_limits<R>::max(), oracle) / 16;
+      absolute_fits = math::abs(mpreal(ref.value, oracle)) <
+                      scalar_at_precision<mpreal>(assume_exact(numeric_limits<R>::max()), oracle) / 16;
     if (absolute_fits) measure(context.log_abs_barnes_g_right(z), ref.value, false);
     measure(context.log_abs_barnes_g_ratio_right(z, convert(ref.shift)), ref.ratio, true);
   }

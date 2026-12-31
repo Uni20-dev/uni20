@@ -1,17 +1,18 @@
 #pragma once
 
+#include "assume_exact.hpp"
 #include "detail/native_agm_math.hpp"
 #include "detail/native_airy_math.hpp"
 #include "detail/native_compound_math.hpp"
 #include "detail/native_digamma_math.hpp"
 #include "detail/native_dilog_math.hpp"
-#include "detail/native_exponential_math.hpp"
 #include "detail/native_expint_math.hpp"
+#include "detail/native_exponential_math.hpp"
 #include "detail/native_math.hpp"
 #include "detail/native_pi_math.hpp"
 #include "detail/native_reciprocal_math.hpp"
-#include "detail/native_upper_gamma_math.hpp"
 #include "detail/native_special_math.hpp"
+#include "detail/native_upper_gamma_math.hpp"
 #include "factorial.hpp"
 #include "math_constants.hpp"
 #include "numeric_limits.hpp"
@@ -191,14 +192,10 @@ using std::imag;
 ///          types use the exemplar's exact state or finite precision. This does
 ///          not invent working precision when the exemplar is exact.
 template <Scalar S, class Value>
-  requires(std::constructible_from<S, Value const&> ||
-           requires(S const& exemplar, Value const& value) { S(value, exemplar.precision()); })
+  requires requires(S const& exemplar, Value const& value) { scalar_at_precision<S>(value, precision_of(exemplar)); }
 [[nodiscard]] constexpr auto scalar_like(S const& exemplar, Value const& value) -> S
 {
-  if constexpr (requires { S(value, exemplar.precision()); })
-    return S(value, exemplar.precision());
-  else
-    return S(value);
+  return scalar_at_precision<S>(value, precision_of(exemplar));
 }
 
 // These composed algorithms use the scalar operations below. Their definitions
