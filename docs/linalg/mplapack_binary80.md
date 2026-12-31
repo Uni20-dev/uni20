@@ -99,5 +99,6 @@ SVD factors, conjugate-pair unpacking, selected-triangle reads and async output.
 
 This adapter does not make `float80` satisfy the broad raw-wrapper `BlasReal`
 or `LapackReal` concepts. Kernel probes determine support per operation and
-operand type. Tridiagonal eigensolvers, Schur operations, projected Krylov and
-GPU coverage remain separate work.
+operand type. The real dense symmetric solver also handles the small
+tridiagonal projections in real and complex Lanczos. Schur operations,
+Arnoldi, projected exponentials and GPU coverage remain separate work.

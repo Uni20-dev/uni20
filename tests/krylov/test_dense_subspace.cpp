@@ -13,12 +13,12 @@
 namespace
 {
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, SolvesSymmetricTridiagonalProjection, KrylovCases::ProjectedReal)
+UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, SolvesSymmetricTridiagonalProjection, KrylovCases::LanczosReal)
 {
   using C = TypeParam;
   using R = typename C::real_type;
-  auto result =
-      uni20::krylov::symmetric_tridiagonal_eigensystem(std::vector<R>{R{2}, R{2}}, std::vector<R>{R{1}}, true);
+  auto result = uni20::krylov::symmetric_tridiagonal_eigensystem(std::vector<R>{C::real(2), C::real(2)},
+                                                                 std::vector<R>{C::real(1)}, true, C::precision());
 
   ASSERT_EQ(result.eigenvalues.size(), 2);
   ASSERT_EQ(result.eigenvectors.rows(), 2);
@@ -26,6 +26,90 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, SolvesSymmetricTridiagonalProjecti
   expect_error_at_most(result.eigenvalues[0], R{1}, R{8} * C::epsilon());
   expect_error_at_most(result.eigenvalues[1], R{3}, R{8} * C::epsilon());
 }
+
+#if UNI20_HAS_FLOAT80 && !UNI20_HAS_MPLAPACK_FLOAT80
+static_assert(!uni20::krylov::LanczosScalar<uni20::float80>);
+static_assert(!uni20::krylov::LanczosScalar<uni20::complex<uni20::float80>>);
+#endif
+#if UNI20_HAS_MPREAL && !UNI20_HAS_MPLAPACK_MPREAL
+static_assert(!uni20::krylov::LanczosScalar<uni20::mpreal>);
+static_assert(!uni20::krylov::LanczosScalar<uni20::complex<uni20::mpreal>>);
+#endif
+
+UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, TridiagonalOrdersDisconnectedBlocksAtScale, KrylovCases::LanczosReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  constexpr auto p = C::precision();
+  auto const singleton = uni20::krylov::symmetric_tridiagonal_eigensystem<R>({C::real(-3)}, {}, true, p);
+  expect_equal(singleton.eigenvalues.at(0), C::real(-3));
+  expect_equal((singleton.eigenvectors[0, 0]), C::real(1));
+  for (R const& scale : {C::epsilon() * C::epsilon(), C::real(1) / C::epsilon()})
+  {
+    // A separated 2x2 block with negative coupling has eigenvalues 1 and 3.
+    // The isolated site lies between them in the ordered spectrum.
+    std::vector<R> d(3, C::real(2) * scale);
+    std::vector<R> e{-scale, C::real(0)};
+    auto const [w, z] = uni20::krylov::symmetric_tridiagonal_eigensystem(d, e, true, p);
+    auto const values = uni20::krylov::symmetric_tridiagonal_eigenvalues(d, e, p);
+    EXPECT_EQ(uni20::precision_of(z), p);
+    R const tolerance = C::real(16) * C::epsilon();
+    for (int j = 0; j < 3; ++j)
+    {
+      C::expect_precision(w[j]);
+      C::expect_precision(values[j]);
+      expect_error_at_most(w[j] / scale, C::real(j + 1), tolerance);
+      expect_error_at_most(values[j] / scale, C::real(j + 1), tolerance);
+      R length = C::real(0);
+      for (int i = 0; i < 3; ++i)
+      {
+        C::expect_precision(z[i, j]);
+        length += z[i, j] * z[i, j];
+        R const action = C::real(2) * z[i, j] - (i < 2 ? z[1 - i, j] : C::real(0));
+        expect_error_at_most(action, C::real(j + 1) * z[i, j], tolerance);
+      }
+      expect_error_at_most(length, C::real(1), tolerance);
+    }
+  }
+}
+
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(KrylovDenseSubspace, TridiagonalValidatesInputsBeforeOverwritingOutputs)
+{
+  using R = uni20::mpreal;
+  auto const low = uni20::Precision::bits(80);
+  auto const p = uni20::Precision::bits(160);
+  auto const high = uni20::Precision::bits(192);
+  std::vector<R> d(2, R(2, high));
+  std::vector<R> e{R(1, low)};
+  uni20::DenseMatrix<R> z(2, 2, low);
+  z[0, 0] = R(-7, low);
+  auto solve = [&](bool vectors) {
+    uni20::linalg::symmetric_tridiagonal_eigen(std::span(d), std::span(e), z, vectors, p);
+  };
+  EXPECT_THROW(solve(true), std::invalid_argument);
+  EXPECT_EQ(uni20::precision_of(z), low);
+  EXPECT_EQ((z[0, 0]), -7);
+  EXPECT_EQ(d.front().precision(), high);
+  R(1, high).swap(e[0]);
+  R(2, low).swap(d[1]);
+  EXPECT_THROW(solve(false), std::invalid_argument);
+  R(2, high).swap(d[1]);
+  solve(false);
+  EXPECT_EQ(d.front().precision(), p);
+  EXPECT_EQ(uni20::precision_of(z), low);
+  EXPECT_EQ((z[0, 0]), -7);
+  d = std::vector<R>(2, R(2, high));
+  R(1, high).swap(e[0]);
+  solve(true);
+  EXPECT_EQ(uni20::precision_of(z), p);
+  EXPECT_EQ((z[0, 0].precision()), p);
+
+  uni20::DenseMatrix<R> empty(0, 0, low);
+  uni20::linalg::symmetric_tridiagonal_eigen(std::span<R>{}, std::span<R>{}, empty, true, p);
+  EXPECT_EQ(uni20::precision_of(empty), low);
+}
+#endif
 
 UNI20_PRECISION_TEST_FOR(KrylovDenseSubspace, ReordersRealSchurBlocks, KrylovCases::ProjectedReal)
 {

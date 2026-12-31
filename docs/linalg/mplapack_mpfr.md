@@ -370,10 +370,10 @@ public frontends or weakening the existing tensor and async contracts.
    [LU refinement](lu_refinement.md) now reuses GETRF/GETRS with separate
    factor, working and residual arithmetic. Its diagnostics and updates use
    scalar host arithmetic; MPLAPACK eligibility depends on the factor scalar.
-5. **Remaining dense capabilities.** Add tridiagonal eigensolvers, Schur
-   decomposition/reordering and any further routines required by projected
-   algorithms. Their precision and scalar eligibility need explicit coverage;
-   dense QR/SVD support does not automatically enable them.
+5. **Remaining dense capabilities.** Lanczos uses the dense symmetric solver
+   on a packed real tridiagonal projection. Direct tridiagonal routines, Schur
+   decomposition/reordering and other projected routines still need separate
+   precision and scalar eligibility checks.
 6. **Projected algorithms and allocation costs.** Enable MPFR Krylov paths only
    once their required dense routines, constants, tolerances and workspaces are
    precision-generic and validated. Remove redundant host/provider packing where

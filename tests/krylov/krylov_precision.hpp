@@ -12,11 +12,14 @@ enum class KrylovCases
   All,
   Real,
   Complex,
-  DenseConjugation,
   Refined,
   Fixed,
   FixedReal,
-  FixedComplex,
+  Lanczos,
+  LanczosReal,
+  LanczosComplex,
+  FixedLanczos,
+  FixedLanczosReal,
   Projected,
   ProjectedReal,
   ProjectedComplex
@@ -29,18 +32,18 @@ template <class C> constexpr ProbeCoverage probe_coverage(KrylovCases domain)
   else
   {
     using enum KrylovCases;
-    if (C::is_complex && (domain == Real || domain == FixedReal || domain == ProjectedReal))
+    if (C::is_complex && (domain == Real || domain == FixedReal || domain == ProjectedReal || domain == LanczosReal ||
+                          domain == FixedLanczosReal))
       return {"not_applicable", "real input"};
-    if (!C::is_complex && (domain == Complex || domain == FixedComplex || domain == ProjectedComplex))
+    if (!C::is_complex && (domain == Complex || domain == ProjectedComplex || domain == LanczosComplex))
       return {"not_applicable", "complex input"};
-    // #584. The local dotc, gemv and gerc use std::conj, including for
-    // MPC. Layout copies allocate without a default precision.
-    if (domain == DenseConjugation && C::runtime && C::is_complex)
-      return {"unsupported", "local dense conjugation requires std::conj"};
     if (domain == Refined && C::digits() <= 24)
       return {"not_applicable", "outer precision must exceed the float correction precision"};
-    if (C::runtime && (domain == Fixed || domain == FixedReal || domain == FixedComplex))
+    if (C::runtime && (domain == Fixed || domain == FixedReal || domain == FixedLanczos || domain == FixedLanczosReal))
       return {"unsupported", "fixed precision required"};
+    if (!C::tridiagonal_eigen && (domain == Lanczos || domain == LanczosReal || domain == LanczosComplex ||
+                                  domain == FixedLanczos || domain == FixedLanczosReal))
+      return {"unavailable", "enable the real MPLAPACK eigensolver"};
     if (!C::projected_lapack && (domain == Projected || domain == ProjectedReal || domain == ProjectedComplex))
       return {"unsupported", "requires projected LAPACK"};
     return {};
@@ -82,12 +85,7 @@ using uni20::test::KrylovCases;
 
 template <class C> typename C::real_type quiet_nan()
 {
-#if UNI20_HAS_MPREAL
-  if constexpr (C::runtime)
-    return uni20::mpreal("nan", C::precision());
-  else
-#endif
-    return uni20::numeric_limits<typename C::real_type>::quiet_NaN();
+  return uni20::numeric_limits<typename C::real_type>::quiet_NaN(C::precision());
 }
 
 // A representable power of two whose square overflows in the tested type.

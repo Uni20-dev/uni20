@@ -65,7 +65,7 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesVectorProducts, KrylovCases:
   expect_equal(uni20::krylov::dotu(const_span(x), const_span(y)), C::scalar(32));
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesConjugatedVectorProduct, KrylovCases::DenseConjugation)
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesConjugatedVectorProduct, KrylovCases::All)
 {
   using C = TypeParam;
   using Scalar = typename C::scalar_type;
@@ -76,7 +76,7 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesConjugatedVectorProduct, Kry
   expect_equal(uni20::krylov::dotc(const_span(x), const_span(y)), C::scalar(32));
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesComplexConjugatedDotProduct, KrylovCases::FixedComplex)
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesComplexConjugatedDotProduct, KrylovCases::Complex)
 {
   using C = TypeParam;
   using Scalar = typename C::scalar_type;
@@ -142,7 +142,7 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, StoresRightMatrixRowMajor, KrylovCas
   expect_equal((span[1, 0]), C::scalar(4));
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, CopiesRowAndColumnMajorLayouts, KrylovCases::Fixed)
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, CopiesRowAndColumnMajorLayouts, KrylovCases::All)
 {
   using C = TypeParam;
   using Scalar = typename C::scalar_type;
@@ -155,18 +155,19 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, CopiesRowAndColumnMajorLayouts, Kryl
   right[1, 1] = C::scalar(5);
   right[1, 2] = C::scalar(6);
 
-  // The copy helpers allocate a result without specifying a working precision.
   uni20::DenseMatrix<Scalar> left = uni20::krylov::copy_right_to_left(right);
+  EXPECT_EQ(uni20::precision_of(left), C::precision());
   expect_vector_equal(
       std::vector<Scalar>(left.storage().data(), left.storage().data() + left.size()),
       std::vector<Scalar>{C::scalar(1), C::scalar(4), C::scalar(2), C::scalar(5), C::scalar(3), C::scalar(6)});
 
   uni20::krylov::RightMatrix<Scalar> round_trip = uni20::krylov::copy_left_to_right(left);
+  EXPECT_EQ(uni20::precision_of(round_trip), C::precision());
   expect_vector_equal(std::vector<Scalar>(round_trip.storage().data(), round_trip.storage().data() + round_trip.size()),
                       std::vector<Scalar>(right.storage().data(), right.storage().data() + right.size()));
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesMatrixVectorProducts, KrylovCases::DenseConjugation)
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesMatrixVectorProducts, KrylovCases::All)
 {
   using C = TypeParam;
   using Scalar = typename C::scalar_type;
@@ -193,8 +194,7 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesMatrixVectorProducts, Krylov
   expect_vector_equal(yt, std::vector<Scalar>{C::scalar(-1), C::scalar(-1), C::scalar(-1)});
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesComplexConjugateTransposeMatrixVectorProduct,
-                         KrylovCases::FixedComplex)
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, ComputesComplexConjugateTransposeMatrixVectorProduct, KrylovCases::Complex)
 {
   using C = TypeParam;
   using Scalar = typename C::scalar_type;
@@ -229,7 +229,7 @@ UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, AppliesRankOneUpdates, KrylovCases::
   expect_equal(matrix[1, 1], C::scalar(16));
 }
 
-UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, AppliesComplexConjugatedRankOneUpdate, KrylovCases::FixedComplex)
+UNI20_PRECISION_TEST_FOR(KrylovDenseLinalg, AppliesComplexConjugatedRankOneUpdate, KrylovCases::Complex)
 {
   using C = TypeParam;
   using Scalar = typename C::scalar_type;
