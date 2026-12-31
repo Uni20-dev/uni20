@@ -132,12 +132,14 @@ cluster, so with a cutoff of zero the global rule can split a pair in the null
 space.
 
 A step does not enforce that equality. In a longer flow rounding errors can grow
-until the values of `q` and `-q` differ by more than `tie`, and the global rule
-can then keep different counts for them. `conjugate_pairs` keeps equal counts,
-but the values can separate there too. `conjugate_asymmetry` shows it. For the
-clock model with `q = 5`, `K = 0.7`, 16 states and a cutoff of 512 epsilon in
-`fp64` on macOS arm64 it is below `1e-14` in the first four rounds, `5e-9` in the
-fifth and `0.06` in the sixth, where the global rule first keeps different
+until the values of `q` and `-q` differ by more than the tolerance of
+`clusters`, epsilon^(3/8) or about `1e-6` in `fp64`. The global rule can then
+keep different counts for them. `conjugate_pairs` keeps equal counts, but the
+values can separate there too. `conjugate_asymmetry` shows the separation of the
+values that both keep, and `kept` whether the counts differ. For the clock model
+with `q = 5`, `K = 0.7`, 16 states and a cutoff of 512 epsilon in `fp64` on
+macOS arm64 the asymmetry is below `1e-14` in the first four rounds, `5e-9` in
+the fifth and `0.06` in the sixth, where the global rule first keeps different
 counts.
 
 | Field of `cut_record<R>` | Meaning |
@@ -205,13 +207,13 @@ is none. The numbers of the flow do not depend on it. The `seconds` of a round
 include `on_step` and not `observe`.
 
 **Errors.** `flow` throws `std::invalid_argument` if `rounds` is negative,
-`log_prefactor` is not finite, the method of `schedule.rule` is not `svd`,
-opposite faces of `t` differ as spaces, a table of sector counts has a key that
-is not a charge of the symmetry, a tensor has no positive finite norm, or a cut
-keeps no state. A call refused for its arguments or for the norm of the input
-leaves `t` as it was. A throw from a round, its step observer included, leaves
-`t` normalized, as it stood after the last completed round, or as the normalized
-input.
+`log_prefactor` is not finite or has another precision than `t`, the method of
+`schedule.rule` is not `svd`, opposite faces of `t` differ as spaces, a table of
+sector counts has a key that is not a charge of the symmetry, a tensor has no
+positive finite norm, or a cut keeps no state. A call refused for its arguments
+or for the norm of the input leaves `t` as it was. A throw from a round, its
+step observer included, leaves `t` normalized, as it stood after the last
+completed round, or as the normalized input.
 
 The [ring readers](abelian_hotrg.md#readers-and-the-twist) of the HOTRG take the
 tensor after a round as it is.

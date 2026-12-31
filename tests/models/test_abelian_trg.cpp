@@ -1167,6 +1167,28 @@ TYPED_TEST(AbelianTrg, FlowRefusesBadInput)
   EXPECT_EQ(refused(zero, C::real(0), schedule, 0), "flow: each tensor must have a positive finite Frobenius norm");
 }
 
+#if UNI20_HAS_MPLAPACK_MPREAL
+TEST(AbelianTrgPrecision, FlowRefusesAPrefactorOfAnotherPrecision)
+{
+  using Low = PrecisionCase<PrecisionKind::mp128, false>;
+  using High = PrecisionCase<PrecisionKind::mp256, false>;
+  auto const& s = all_spaces<Low>().front(); // Z(3)
+  hotrg::cut_schedule const schedule = flow_schedule<Low>(6);
+  auto const run = [&](auto const& input, uni20::mpreal const& log_prefactor) {
+    auto t = input;
+    std::string const what = refusal([&] { (void)trg::flow(t, log_prefactor, schedule, 0); });
+    EXPECT_EQ(what, "flow: the vertex log prefactor and the tensor differ in precision");
+    EXPECT_TRUE(same_tensor(t, input));
+  };
+  run(uniform_site<Low>(s), High::real(1));
+  run(uniform_site<High>(s), Low::real(1));
+
+  // An exact number has no precision of its own.
+  auto t = uniform_site<High>(s);
+  EXPECT_NO_THROW((void)trg::flow(t, uni20::mpreal(0), schedule, 0));
+}
+#endif
+
 TYPED_TEST(AbelianTrg, ANegativeTraceCostsOneLogarithm)
 {
   using C = TypeParam;
