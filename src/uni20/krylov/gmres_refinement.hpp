@@ -81,8 +81,8 @@ template <Real I, Real R> struct GmresRefinementInfo
 ///          of their true residual. No automatic precision escalation occurs.
 /// \pre Spaces represent the same mathematical vector space. Transfer operations
 ///      preserve its symmetry and layout semantics; there is no dense fallback.
-/// \throws std::invalid_argument For incompatible dimensions, invalid options or a significantly
-///         negative self-product detected by the norm fallback. Callback exceptions propagate.
+/// \throws std::invalid_argument For incompatible dimensions or invalid options.
+///         Callback exceptions propagate.
 template <class WSpace, class ISpace, class RSpace, class IOp, class ROp, class P, class Transfer>
 auto gmres_refine_with_info(
     GmresRefinementContext<WSpace, ISpace, RSpace, IOp, ROp, P, Transfer>& context, typename WSpace::vector_type& x,
