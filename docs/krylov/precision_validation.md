@@ -46,7 +46,8 @@ MPFR and MPC cases use 128 and 256 bits.
 | Matrix-free vector operations and GMRES | yes | yes | yes, except the native subnormal test |
 | GMRES refinement and diagnostics | yes | yes | yes |
 | Local dense primitives | yes | yes | Layout copies lack a working precision. Conjugating operations also exclude MPC. |
-| Taylor action | yes | yes | Requires fixed precision |
+| Taylor action | yes | yes | yes |
+| Krylov range limits | Norms, spectral maps, QR and departure from normality | Same, plus projected solves with MPLAPACK | n/a (fixed precision) |
 | Projected Lanczos, DMRG Lanczos and Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
@@ -154,6 +155,7 @@ table below lists additional precision checks.
 | Dense complex nonsymmetric eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesComplexNonsymmetricEigenvalues` |
 | Dense complex Schur and reordering | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.ComputesComplexSchur*`, `ReordersComplexSchur*` |
 | Full, restarted, transformed and generalized Lanczos | yes | yes | yes | yes | `KrylovSymmetricLanczos`, `KrylovHermitianLanczos` |
+| Krylov range limits | yes | yes | yes | yes | `KrylovRange` |
 | Full and Schur-restarted Arnoldi | yes | yes | yes | yes | `KrylovNonsymmetricArnoldi` |
 | Hermitian and nonsymmetric exponential actions | yes | yes | yes | yes | `KrylovExponential` |
 | Scaled Taylor exponential action | yes | yes | yes | yes | `KrylovExponential`, `KrylovExponentialTaylorAction` |
@@ -192,9 +194,18 @@ unsupported; runtime Ritz-reality helpers do not certify those solvers.
 
 `KrylovRange` tests basis directions and Ritz values from subnormal
 starts through magnitudes close to the largest finite value. It covers
-both norm interfaces, generalized metric products and subnormal residuals.
+both norm interfaces, singular mass matrices, the Euclidean retry for
+a start with an unrepresentable metric norm, and subnormal residuals.
 The fixed-precision cases also check both shift signs, implicit QR
 similarity and the unit floor in the departure from normality.
+
+The Taylor tests in `KrylovExponential` and `KrylovExponentialTaylorAction`
+include MPFR and MPC at 128 and 256 bits. A time just above one with
+a unit operator norm requires three half-unit steps. Rounding the input
+to a narrower type would select two steps. The tests compare against
+analytic actions at the selected precision and check the diagnostic
+precision, the accumulated error budget and failure at a degree limit.
+A 256-bit MPFR solve also checks a tolerance and step limit stored at 53 bits.
 
 `GmresRotationAndSolve`, `GmresAccuracyImprovesWithPrecision`, and
 `GmresMixedRefinement` cover the new GMRES paths across all twelve configured
@@ -246,6 +257,8 @@ that provider/helper inventory.
 | Broad dense projected real helper inventory | regression | n/a | Quarantined API inventory exercised by `MplapackBinary128DenseSubspaceTest.*`. |
 | Dense projected complex eigensystem and Schur helper inventory | n/a | regression | Quarantined API inventory exercised by `MplapackBinary128DenseSubspaceTest.*`. |
 | Symmetric tridiagonal projected eigensystem | yes | n/a | `NumericalKrylov/RealFloat128.ProjectedTridiagonalResolvesGap` |
+| Krylov range limits | yes | yes | `KrylovRange/{Real,Complex}Float128` |
+| Scaled Taylor exponential action | yes | yes | `KrylovExponential/{Real,Complex}Float128`, `KrylovExponentialTaylorAction/RealFloat128` |
 | Symmetric/Hermitian Lanczos, full projection | yes | yes | `NumericalKrylov/{Real,Complex}Float128.LanczosResolvesGapAndResidual` |
 | Real and complex projected Schur kernels | yes | yes | `KrylovDenseSubspace/RealFloat128.RealSchurAndReorderResolveSmallGap`, `RealHessenbergSchurResolvesSmallGap`, `KrylovDenseSubspace/ComplexFloat128.ComplexSchurAndReorderResolveSmallGap` |
 | Real nonsymmetric Arnoldi, full projection | yes | n/a | `KrylovDenseSubspace/RealFloat128.RealArnoldiResolvesTriangularGap` |
