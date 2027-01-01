@@ -44,7 +44,7 @@ namespace uni20::linalg
 namespace detail
 {
 
-template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
+template <class Storage, KernelBackendSelector ExecutionSelector, class... NativeBackends>
 [[nodiscard]] auto make_contraction_backend_selector(ExecutionSelector execution_selector, NativeBackends... native)
 {
   auto fallback_selector = normalize_backend_selector(execution_selector);
@@ -65,8 +65,21 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
           return std::tuple_cat(entry(backends)...);
         };
         auto gemm_selector = [&](bool use_crossover) {
-          return std::apply([](auto... entries) { return backend_list{entries...}; },
-                            before_reference(LayoutRepair<BlasBackend>{.use_gemm_crossover = use_crossover}));
+          // Use the same in-place MPFR product as standalone GEMM. Keep the
+          // outer contraction fallbacks in the storage policy's original order.
+          using Default = backend_selector_default<gemm_op, Storage>;
+          if constexpr (std::same_as<Storage, HostStorage> &&
+                        requires { Default::select(gemm_op{}, execution_selector); })
+          {
+            auto selector = Default::select(gemm_op{}, execution_selector);
+#if UNI20_BACKEND_BLAS
+            std::get<LayoutRepair<BlasBackend>>(selector.entries).use_gemm_crossover = use_crossover;
+#endif
+            return selector;
+          }
+          else
+            return std::apply([](auto... entries) { return backend_list{entries...}; },
+                              before_reference(LayoutRepair<BlasBackend>{.use_gemm_crossover = use_crossover}));
         };
         auto entries = std::tuple_cat(std::tuple{DirectGemmContractionBackend{gemm_selector(true)}, native...,
                                                  LoopedGemmContractionBackend{gemm_selector(false)}},
@@ -79,8 +92,8 @@ template <KernelBackendSelector ExecutionSelector, class... NativeBackends>
 } // namespace detail
 
 /// \brief Install GEMM contraction strategies around a storage execution selector.
-/// \details Direct and looped contraction retain the supplied selector for
-///          nested GEMM and GEMM-batch dispatch. With host BLAS, both add
+/// \details Direct and looped contractions use the host GEMM default for host storage
+///          and keep other storage selectors for nested products. With host BLAS, both add
 ///          layout repair before the CPU reference. Only the direct strategy
 ///          applies the standalone GEMM size threshold.
 ///          The original entries follow as outer
@@ -115,10 +128,10 @@ struct backend_selector_default<contract_op<LhsRank, RhsRank, ContractedRank>, S
     {
 #if UNI20_BACKEND_CUTENSOR
       if constexpr (std::same_as<StoragePolicy, CudaStorage>)
-        return detail::make_contraction_backend_selector(std::move(storage_selector), CutensorBackend{});
+        return detail::make_contraction_backend_selector<StoragePolicy>(std::move(storage_selector), CutensorBackend{});
       else
 #endif
-        return detail::make_contraction_backend_selector(std::move(storage_selector));
+        return detail::make_contraction_backend_selector<StoragePolicy>(std::move(storage_selector));
     }
 };
 

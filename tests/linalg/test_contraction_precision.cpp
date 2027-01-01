@@ -1,5 +1,6 @@
 #include "../numerics/precision_cases.hpp"
 #include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/core/math.hpp>
 #include <uni20/linalg/async/contract.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
@@ -26,13 +27,15 @@ TEST(ContractionPrecisionCoverage, ConfiguredBackends)
 {
   testing::Test::RecordProperty("native",
                                 "double explicit-precision validation; native contractions covered by existing suites");
-  testing::Test::RecordProperty("mpfr_mpc_direct_looped_async_128_256", UNI20_HAS_MPLAPACK_MPREAL
-                                                                            ? "supported: MPLAPACK GEMM"
-                                                                            : "unavailable: MPLAPACK MPFR disabled");
+  testing::Test::RecordProperty("mpfr_mpc_direct_looped_async_128_256",
+                                UNI20_HAS_MPLAPACK_MPREAL
+                                    ? "supported: tiled CPU GEMM for real, MPLAPACK GEMM for complex"
+                                    : "unavailable: MPLAPACK MPFR disabled");
   testing::Test::RecordProperty("runtime_cpu_exact",
                                 UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR scalar disabled");
-  testing::Test::RecordProperty("runtime_cpu_finite_53_113_256",
-                                UNI20_HAS_MPREAL ? "supported: CPU reference" : "unavailable: MPFR disabled");
+  testing::Test::RecordProperty("runtime_cpu_finite_53_113_256", UNI20_HAS_MPREAL
+                                                                     ? "supported: tiled and reference CPU kernels"
+                                                                     : "unavailable: MPFR disabled");
 }
 
 TEST(ContractionPrecision, FixedResultRejectsIncompatiblePrecisionBeforeMutation)
@@ -423,6 +426,97 @@ TYPED_TEST(ReferenceProduct, DefaultSelectorContractsCrossedAxes)
           C::expect_precision(c[i, j, x, y]);
         }
 }
+
+TEST(ContractionPrecision, RealMatricesMatchGemmAndWholeBatchesAtOneAndFourThreads)
+{
+  using namespace uni20::linalg;
+  using C = PrecisionCase<PrecisionKind::mp256, false>;
+  auto const p = C::precision();
+  constexpr index_type n = 32;
+  constexpr gemm_batch_op batch{.count = 4, .lhs_stride = 0, .rhs_stride = 0, .output_stride = n * n};
+  DenseMatrix<mpreal> a(n, n, p), b(n, n, p), expected(n, n, p);
+  for (index_type j = 0; j < n; ++j)
+    for (index_type i = 0; i < n; ++i)
+    {
+      a[i, j] = C::real(2 * i - j + 1) / 17;
+      b[i, j] = C::real(i + 3 * j - 2) / 13;
+    }
+  auto const alpha = C::real(3) / 7;
+  auto const beta = C::real(-2) / 11;
+  for (int threads : {1, 4})
+  {
+    async::TbbScheduler scheduler(threads);
+    async::ScopedScheduler scoped(&scheduler);
+    DenseMatrix<mpreal> product(n, n, p), result(n, n, p);
+    std::vector<mpreal> entries(batch.count * batch.output_stride, C::real(5));
+    std::fill_n(product.data(), n * n, C::real(5));
+    std::fill_n(result.data(), n * n, C::real(5));
+    gemm(product, alpha, a, b, beta);
+    if (threads == 1) expected = product;
+    contract(result, alpha, a, b, matrix_axes, beta);
+    auto left = std::as_const(a).mdspan();
+    auto right = std::as_const(b).mdspan();
+    auto out = mdspan<mpreal, dextents<index_type, 2>, layout_left>(entries.data(), n, n);
+    dispatch_kernel(select_backend_for_storage<HostStorage>(batch), batch, out, alpha, left, right, beta, p);
+    for (index_type i = 0; i < n * n; ++i)
+    {
+      ASSERT_EQ(product.data()[i], expected.data()[i]);
+      ASSERT_EQ(result.data()[i], expected.data()[i]);
+      for (std::size_t j = 0; j < batch.count; ++j)
+        ASSERT_EQ(entries[j * batch.output_stride + i], expected.data()[i]);
+    }
+  }
+}
+
+TEST(ContractionPrecision, CrossedAxesConvertMarkedRealForComplexProducts)
+{
+  using Z = complex<mpreal>;
+  auto const low = Precision::bits(64), p = Precision::bits(128);
+  Tensor<mpreal, 3> a(2, 2, 2, low);
+  Tensor<Z, 3> b(2, 2, 2, p);
+  a[0, 0, 1] = mpreal(2, low);
+  a[1, 1, 0] = mpreal(3, low);
+  b[1, 0, 0] = Z("5", "2", p);
+  b[0, 1, 1] = Z("7", "-1", p);
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  DenseMatrix<Z> out(2, 2, p);
+  linalg::contract(out, 1, assume_exact(a), b, axes, 0, p);
+  EXPECT_EQ((out[0, 0]), Z("10", "4", p));
+  EXPECT_EQ((out[1, 1]), Z("21", "-3", p));
+  linalg::contract(out, 1, b, assume_exact(a), axes, 0, p);
+  EXPECT_EQ((out[0, 0]), Z("21", "-3", p));
+  EXPECT_EQ((out[1, 1]), Z("10", "4", p));
+}
+
+TEST(ContractionPrecision, CrossedAxesKeepTheOrderOfEachRealDotAcrossTiles)
+{
+  using C = PrecisionCase<PrecisionKind::mp256, false>;
+  auto const p = C::precision();
+  constexpr index_type n = 16;
+  Tensor<mpreal, 3> a(n, n, n, p), b(n, n, n, p);
+  for (index_type i = 0; i < n * n * n; ++i)
+  {
+    a.data()[i] = C::real(i % 113 - 57) / 31;
+    b.data()[i] = C::real(i % 53 - 25) / 17;
+  }
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  DenseMatrix<mpreal> expected(n, n, p);
+  linalg::contract(linalg::CpuReferenceBackend{}, expected, 1, a, b, axes, 0);
+  for (int threads : {1, 4})
+  {
+    async::TbbScheduler scheduler(threads);
+    async::ScopedScheduler scoped(&scheduler);
+    DenseMatrix<mpreal> out(uninitialized, n, n, p);
+    linalg::dispatch_diagnostics::event selected;
+    linalg::dispatch_diagnostics::scoped_sink capture([&](auto const& event) { selected = event; });
+    linalg::contract(out, 1, a, b, axes, 0);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+    EXPECT_EQ(selected.selected_backend(), linalg::CpuTilingBackend::name);
+#endif
+    for (index_type i = 0; i < n * n; ++i)
+      ASSERT_EQ(out.data()[i], expected.data()[i]);
+  }
+}
 #endif
 
 #if UNI20_HAS_MPLAPACK_MPREAL
@@ -433,15 +527,16 @@ TYPED_TEST_SUITE(MpfrContraction, Cases);
 
 struct DispatchCounts
 {
-    int blas = 0, direct = 0, looped = 0;
+    std::string_view expected;
+    int products = 0, direct = 0, looped = 0;
     linalg::dispatch_diagnostics::scoped_sink sink{[this](auto const& event) {
       ASSERT_TRUE(event.succeeded());
       auto const backend = event.selected_backend();
       ASSERT_TRUE(backend);
       if (event.operation == "gemm")
       {
-        EXPECT_EQ(*backend, "blas");
-        ++blas;
+        EXPECT_EQ(*backend, expected);
+        ++products;
       }
       else if (event.operation == "contract")
       {
@@ -462,13 +557,13 @@ TYPED_TEST(MpfrContraction, DirectGemmRetainsSubDoubleIncrementsAndIgnoresOldOut
   DenseMatrix<S> a(1, 1, p), b(1, 1, p), out(uninitialized, 1, 1, Precision::bits(32));
   a[0, 0] = input;
   b[0, 0] = C::scalar(1);
-  DispatchCounts counts;
+  DispatchCounts counts{C::is_complex ? "blas" : "cpu_tiling"};
   linalg::contract(out, S{1}, conj(a), b, matrix_axes, S{0});
   EXPECT_EQ((out[0, 0]), uni20::conj(input));
   C::expect_precision(S(out[0, 0]));
   EXPECT_EQ(out.default_precision(), p);
   EXPECT_EQ(counts.direct, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
-  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
+  EXPECT_EQ(counts.products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
 }
 
 TYPED_TEST(MpfrContraction, ExplicitPrecisionOnlyRoundsOrdinaryInputs)
@@ -481,7 +576,7 @@ TYPED_TEST(MpfrContraction, ExplicitPrecisionOnlyRoundsOrdinaryInputs)
   b[0, 0] = S{1};
   EXPECT_THROW(linalg::contract(out, S{1}, a, b, matrix_axes, S{0}), std::invalid_argument);
   EXPECT_FALSE((out[0, 0].initialized()));
-  DispatchCounts counts;
+  DispatchCounts counts{C::is_complex ? "blas" : "cpu_tiling"};
   EXPECT_THROW(linalg::contract(out, S{1}, a, b, matrix_axes, S{0}, p), std::invalid_argument);
   EXPECT_EQ(out.default_precision(), q);
   EXPECT_FALSE((out[0, 0].initialized()));
@@ -506,7 +601,7 @@ TYPED_TEST(MpfrContraction, ExplicitPrecisionOnlyRoundsOrdinaryInputs)
   EXPECT_EQ((low[0, 0].precision()), q);
   EXPECT_EQ(a.default_precision(), p);
   EXPECT_NE((a[0, 0]), S{1});
-  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
+  EXPECT_EQ(counts.products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 
 TYPED_TEST(MpfrContraction, LoopedGemmForwardsPrecisionAndBetaToEverySlice)
@@ -529,7 +624,7 @@ TYPED_TEST(MpfrContraction, LoopedGemmForwardsPrecisionAndBetaToEverySlice)
   for (auto& value : out.storage())
     value = C::scalar(5);
   constexpr std::array<std::pair<std::size_t, std::size_t>, 1> axes{{{2, 0}}};
-  DispatchCounts counts;
+  DispatchCounts counts{"blas"};
   auto normalized = linalg::make_contraction_axes<3, 2>(axes);
   linalg::contract(linalg::LoopedGemmContractionBackend{linalg::BlasBackend{}}, out, S{2}, a, b, normalized, S{3}, p);
   for (index_type i = 0; i < 2; ++i)
@@ -541,7 +636,17 @@ TYPED_TEST(MpfrContraction, LoopedGemmForwardsPrecisionAndBetaToEverySlice)
         C::expect_precision(S(out[i, j, n]));
       }
   EXPECT_EQ(counts.looped, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
-  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
+  EXPECT_EQ(counts.products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
+
+  counts.expected = C::is_complex ? "blas" : "cpu_tiling";
+  RowMajorTensor<S, 3> automatic(2, 2, 2, p);
+  for (auto& value : automatic.storage())
+    value = C::scalar(5);
+  linalg::contract(automatic, S{2}, a, b, normalized, S{3}, p);
+  EXPECT_EQ(counts.looped, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
+  EXPECT_EQ(counts.products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 4 : 0);
+  for (index_type i = 0; i < 8; ++i)
+    EXPECT_EQ(automatic.data()[i], out.data()[i]);
 }
 
 TYPED_TEST(MpfrContraction, AsyncUsesPrecisionAfterAwaitingInputs)
@@ -559,7 +664,7 @@ TYPED_TEST(MpfrContraction, AsyncUsesPrecisionAfterAwaitingInputs)
   async::Async<Matrix> a, b, out(std::move(ov));
   auto producer_a = a.write();
   auto producer_b = b.write();
-  DispatchCounts counts;
+  DispatchCounts counts{C::is_complex ? "blas" : "cpu_tiling"};
   linalg::contract(out, 1, a, b, matrix_axes, 0);
   // The input defaults do not exist when contract is scheduled.
   scheduler.schedule(
@@ -570,12 +675,12 @@ TYPED_TEST(MpfrContraction, AsyncUsesPrecisionAfterAwaitingInputs)
   auto const& result = out.get_wait(scheduler);
   EXPECT_EQ((result[0, 0]), expected);
   EXPECT_EQ(result.default_precision(), p);
-  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
+  EXPECT_EQ(counts.products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
   linalg::contract(out, 1, a, b, matrix_axes, 0, Precision::bits(32));
   auto const& rounded = out.get_wait(scheduler);
   EXPECT_EQ((rounded[0, 0]), scalar_at_precision<S>(expected, Precision::bits(32)));
   EXPECT_EQ(rounded.default_precision(), Precision::bits(32));
-  EXPECT_EQ(counts.blas, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
+  EXPECT_EQ(counts.products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 #endif
 } // namespace

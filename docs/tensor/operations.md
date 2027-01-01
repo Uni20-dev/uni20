@@ -827,45 +827,21 @@ ordinary application code should prefer operation-specific overwrite, update,
 or value-returning APIs where those exist because their output policy is
 explicit.
 
-For fixed-precision scalars, `assign_product` and `gemm` use distinct dispatch
-operations:
+On the host, `assign_product`, `add_product` and `gemm` use the same
+`gemm_op` selector, including layout repair. Only `assign_product` prepares
+the output before dispatch. It checks the product shape and input precision
+and copies the coefficient before calling `prepare_output`. It then passes the
+fixed output descriptor to GEMM with zero `beta`. A backend decline can leave
+the output resized. Later candidates see the prepared descriptor.
 
-```cpp
-auto lhs_span = mdspec_of(std::as_const(lhs));
-auto rhs_span = mdspec_of(std::as_const(rhs));
-dispatch_kernel(
-    selector, assign_product_op{}, output, alpha, lhs_span, rhs_span);
+`gemm_op` never rebinds its output, even when `beta` is zero. The public
+`gemm` and `add_product` operations require an existing output of the correct
+shape. All three frontends choose their backend list while tensor storage
+policy is available.
 
-auto output_span = mdspec_of(output);
-dispatch_kernel(
-    selector, gemm_op{}, output_span, alpha, lhs_span, rhs_span, beta);
-```
-
-`assign_product_op` is a replaceable-output overwrite. The previous output value
-is irrelevant, so an output type that supports replacement may change its shape
-or storage. `gemm_op` is a fixed-output update: its output must already exist and
-its storage is never rebound. This remains true when `beta` is numerically zero.
-Dispatch does not inspect `beta` to infer overwrite permission because a backend
-may represent scalar parameters with opaque or device-resident handles.
-
-Backends may lower both operation tags to the same provider GEMM implementation.
-The `assign_product_op` adapter supplies zero in the representation required by
-that backend; `gemm_op` forwards the caller's `beta`. Shape and storage
-preparation occur in the `assign_product_op` backend adapter, where the backend
-has enough information to state its storage requirements. The synchronous form
-receives a concrete Tensor output. The async form receives an independent
-output's potentially unconstructed `shared_storage<Tensor>`, or a local copy
-of a mutable alias's fixed bound view while its writer retains the parent epoch.
-
-The frontends select their backend lists while tensor policy is still
-available, then normalize fixed operands exactly once before dispatch.
-`gemm_op` backend customizations therefore accept
-`MutableMdspecLike` and `MdspecLike` refinements, not tensor views.
-`assign_product_op` receives normalized readable inputs but retains its
-tensor-level output because that output may not exist until the selected
-backend supplies placement and storage requirements.
-
-Host backends require only the product shape. The cuBLAS backend also requires
+CUDA `assign_product` dispatches `assign_product_op` with normalized readable
+inputs and a replaceable output. The selected backend determines placement
+before obtaining the writable descriptor. The cuBLAS backend requires
 the output to use the operands' CUDA device, after first rejecting operands that
 reside on different devices. This requirement is a `cuda::Device`, not a stream
 pool or `DeviceResources`; `CudaStorage` resolves the device through the
@@ -875,15 +851,7 @@ existing storage resources, and a device mismatch replaces the allocation.
 Operands that reside on different CUDA devices produce
 `KernelAttempt::incompatible_devices` before output preparation.
 
-For `assign_product_op`, the BLAS backend resolves the readable input mdspans
-and probes the prospective output metadata before calling `prepare_output`.
-`unsupported_instance`, `unsupported_layout`, and `unsupported_transform`
-therefore leave a wrong-shaped concrete output unchanged and leave deferred
-output storage unconstructed. After the probe succeeds, BLAS prepares the real
-output and is committed to execution.
-
-The cuBLAS `assign_product_op` adapter uses the provisional-preparation
-contract instead: it may prepare the actual CUDA output and then decline an
+The cuBLAS `assign_product_op` adapter may prepare the CUDA output and then decline an
 unsupported layout or transform. A later CUDA backend receives that prepared
 output and may reuse or replace it. Within one cuBLAS attempt, the readable
 input descriptors have already been normalized by the frontend and the writable
@@ -891,9 +859,8 @@ output is normalized once after preparation. The adapter then invokes the
 private cuBLAS mdspan implementation directly rather than redispatching those
 operands as `gemm_op`.
 
-The runtime-precision host path first resolves precision and prepares the
-`assign_product` output in the frontend, then dispatches `gemm_op` with zero
-`beta` and the resolved precision. Its backend converts the numerical inputs.
+For runtime-precision host products the frontend also passes the resolved
+precision to GEMM. The backend converts the numerical inputs.
 An owning output takes the operation precision before the backend writes. A
 structural view cannot change the precision of its tensor, so a view output of a
 tensor at another precision is rejected. See the
@@ -942,9 +909,10 @@ to leaf backends.
 
 ### Overwrite and Update Outputs
 
-For async `assign_product`, backend dispatch receives the output's
-`shared_storage<Tensor>`. The selected backend may construct an unconstructed
-output or prepare an existing one through `prepare_output`.
+For async `assign_product`, the host coroutine prepares an independent
+output in `shared_storage<Tensor>` after awaiting the operands. On CUDA the
+selected backend prepares that storage. Both paths retain a mutable alias's
+writer and use a local copy of the bound view for an alias output.
 
 For async `add_product`, output is both input and output. It uses one
 `WriteBuffer`, must already be constructed, and cannot resize. Taking separate

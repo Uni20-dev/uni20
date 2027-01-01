@@ -113,10 +113,9 @@ precision; `--temperature=1` denotes criticality without a stored double `Tc`.
 ```
 
 The contraction layouts lower to GEMM for every configured scalar. Both direct
-and looped GEMM use the requested working precision. For MPFR, the middle
-contraction of the isometry update selects the tiled CPU kernel (`cpu_tiling`)
-for its matrix products. The other contractions use MPLAPACK, as do the SVD
-and eigensystem solvers. The dispatch tests require GEMM and check which
+and looped GEMM use the requested working precision. For MPFR, all
+these contractions use the tiled CPU GEMM kernel (`cpu_tiling`). MPLAPACK
+provides the SVD and eigensystem solvers. The dispatch tests check which
 kernel ran each product.
 
 The isometry update processes up to eight values of the retained left

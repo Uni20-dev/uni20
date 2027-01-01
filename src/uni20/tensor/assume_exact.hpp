@@ -82,6 +82,20 @@ template <class T, class Span> auto stored_view(T const& input, Span span)
                                                                             input.backend_selector()};
 }
 
+// An async block descriptor also carries the marker. Only its read epoch
+// can resolve the tensor behind the descriptor.
+template <TensorView T> auto stored_descriptor(T const& input)
+{
+  auto span = mdspec_of(input);
+  if constexpr (AssumedExactTensor<T>)
+    return stored_view(input, span);
+  else
+  {
+    using A = unary_transform_accessor<stored_digits, decltype(span)>;
+    return stored_view(input, with_operand_accessor(span, A(stored_digits{}, span)));
+  }
+}
+
 template <class T> inline constexpr bool borrowed_conjugate = false;
 template <class T> inline constexpr bool borrowed_conjugate<ConjugatedTensorView<T>> = true;
 template <class T> inline constexpr bool borrowed_conjugate<ConstTensorView<T>> = true;
@@ -135,14 +149,7 @@ template <TensorView T>
            (ImmediateTensorView<T> || !has_runtime_precision_v<tensor_element_t<T>>)
 [[nodiscard]] auto assume_exact(T&& input)
 {
-  auto span = mdspec_of(std::as_const(input));
-  if constexpr (detail::AssumedExactTensor<T>)
-    return detail::stored_view(input, span);
-  else
-  {
-    using A = detail::unary_transform_accessor<detail::stored_digits, decltype(span)>;
-    return detail::stored_view(input, detail::with_operand_accessor(span, A(detail::stored_digits{}, span)));
-  }
+  return detail::stored_descriptor(input);
 }
 
 /// \brief Conjugate a temporary marked descriptor without borrowing the descriptor itself.

@@ -868,10 +868,9 @@ The Tensor front-end checkpoints now:
 - lower fixed operands through `mdspec()` before dispatch; the generic
   CPU path does not require stridedness, while BLAS lowering does.
 - use the same operation tag and backend-list walk as explicit mdspan calls.
-- distinguish fixed `gemm_op`/`gemv` and `add_product` updates from
-  replaceable-output `assign_product_op` overwrites. `gemm_op` remains fixed
-  even when `beta` is numerically zero; overwrite permission is carried by the
-  operation type rather than inferred from a scalar value.
+- prepare host `assign_product` outputs before dispatching `gemm_op` with
+  zero `beta`. The descriptor stays fixed throughout dispatch. CUDA uses
+  `assign_product_op` so the backend can choose output placement.
 - provide lazy read-only `conj(tensor)` views and explicit eager `copy` and
   `make_tensor` operations. `make_tensor(conj(input))` allocates first and then
   dispatches `copy_op`.
@@ -881,12 +880,6 @@ the writable mdspan. They may still return a clean decline after preparation;
 the next backend receives the prepared output and may reuse or replace it.
 Fixed-output GEMM and GEMV only validate their existing outputs and remain
 unchanged on decline.
-
-The current BLAS `assign_product_op` adapter provides a stronger guarantee by
-resolving its input mdspans and probing BLAS with prospective output
-mapping/accessor metadata. The probe uses no usable data handle and performs no
-provider call. This avoids provisional host-output preparation, but that extra
-preflight is an implementation choice rather than a dispatch requirement.
 
 This is where CUDA, MPI/block tensor placement, async scheduling, and temporary
 allocation policy enter. They should not be forced into the first LAPACK mdspan

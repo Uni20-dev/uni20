@@ -73,10 +73,10 @@ cat "$out/auto-counts.txt"
 
 | Operation | `--backend=cpu` | `--backend=auto` | Calls per run |
 | --- | --- | --- | ---: |
-| `assign_product` | `cpu_reference` | `blas` | 8 |
+| `gemm` | `cpu_reference` | `blas` | 8 |
 | `transform` | `cpu_reference` | `cpu_reference` | 8 |
 
-Both runs dispatched the same number of products. Automatic selection sent all eight to BLAS. The eight transforms come from `make_rhs`, which fills each right-hand matrix before the execution timer starts. This is why the process-wide profile includes a kernel that contributes nothing to the `run_all` interval. The evidence points to the product backend as the source of the improvement. The DAG below lets us test a separate hypothesis about scheduler parallelism.
+Host `assign_product` dispatches `gemm` with zero beta. Both runs dispatched the same number of products. Automatic selection sent all eight to BLAS. The eight transforms come from `make_rhs`, which fills each right-hand matrix before the execution timer starts. This is why the process-wide profile includes a kernel that contributes nothing to the `run_all` interval. The evidence points to the product backend as the source of the improvement. The DAG below lets us test a separate hypothesis about scheduler parallelism.
 
 ## Find a caller and inspect its stack
 
@@ -96,7 +96,7 @@ rows() {
 }
 rows dispatches "$out/caller.json" | jq -r '[.operation, .backend, .calls, .caller] | @tsv'
 
-sid=$(rows dispatches "$out/stack.json" | jq -cs 'map(select(.operation == "assign_product"))[0].stack_id')
+sid=$(rows dispatches "$out/stack.json" | jq -cs 'map(select(.operation == "gemm"))[0].stack_id')
 rows stacks "$out/stack.json" | jq -r --argjson id "$sid" \
   'select(.stack_id == $id) | [.frame, .function, .file, .line] | @tsv'
 ```
@@ -115,7 +115,7 @@ cmake --build "$root/dag" --parallel 3 --target "$batch"
 UNI20_DISPATCH_PROFILE=counts UNI20_DISPATCH_PROFILE_OUTPUT="named-json:$out/dag.json" \
   "$root/dag/examples/$batch" "${args[@]}" --backend=auto > "$out/dag.txt"
 
-did=$(rows dispatches "$out/dag.json" | jq -c 'select(.operation == "assign_product") | .dispatch_id')
+did=$(rows dispatches "$out/dag.json" | jq -c 'select(.operation == "gemm") | .dispatch_id')
 rows tasks "$out/dag.json" | jq -c --argjson id "$did" 'select(.dispatch_id == $id)'
 tid=$(rows tasks "$out/dag.json" | jq -cs --argjson id "$did" 'map(select(.dispatch_id == $id))[0].task_id')
 rows task_values "$out/dag.json" | jq -r --argjson id "$tid" 'select(.task_id == $id) | [.role, .node_id] | @tsv'

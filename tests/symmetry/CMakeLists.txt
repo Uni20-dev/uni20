@@ -12,6 +12,7 @@ add_test_module(block_tensor_conversion
 
 add_test_module(block_tensor_precision
   SOURCES test_block_tensor_precision.cpp
+          test_block_tensor_async_precision.cpp
   LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb
 )
 
