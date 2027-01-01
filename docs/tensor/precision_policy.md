@@ -143,10 +143,15 @@ An output whose old value is used is an operand too. This is the case for
 
 ## Tolerances
 
-GMRES, LU and least squares use tolerances only for comparisons. A tolerance
-may have fewer bits than the operation. Tanh-sinh quadrature requires its
-tolerances at the working precision. A number that enters the result, such as
-the matrix norm in a condition estimate, follows the usual input rule.
+Comparison tolerances in GMRES, LU, least squares and DMRG may have any
+precision. This also applies to the [SVD truncation thresholds](operations.md#svd-truncation-and-degenerate-clusters)
+and the relative tolerance for spectral clusters. The library uses the
+stored value rounded to the working precision. For example, a 256-bit DMRG
+sweep accepts a 53-bit maximum discarded weight.
+
+Tanh-sinh quadrature requires its tolerances at the working precision.
+A number that enters the result, such as the matrix norm in a condition
+estimate, follows the usual input rule.
 
 ## What the rule does not do
 

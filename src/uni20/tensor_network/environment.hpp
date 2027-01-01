@@ -12,6 +12,7 @@
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
 #include <uni20/symmetry/block_tensor_mapped_view.hpp>
+#include <uni20/symmetry/block_tensor_precision.hpp>
 #include <uni20/symmetry/block_tensor_space_traits.hpp>
 #include <uni20/tensor/conjugate.hpp>
 #include <uni20/tensor/copy.hpp>
@@ -82,7 +83,7 @@ template <class Result> void initialize_identity_environment(Result& result)
   for (std::size_t ordinal = 0; ordinal < result.stored_block_count(); ++ordinal)
   {
     auto block = result.block_by_ordinal(ordinal);
-    ColumnMajorTensor<value_type, 2> identity(uninitialized, block.extent(0), block.extent(1));
+    ColumnMajorTensor<value_type, 2> identity(uninitialized, block.extent(0), block.extent(1), precision_of(result));
     auto identity_span = identity.mdspan();
     for (index_type column = 0; column < identity.extent(1); ++column)
     {
@@ -451,17 +452,18 @@ void validate_environment_update(Environment const& environment, BraSite const& 
 /// \brief Construct an identity MPO environment at one scalar auxiliary state.
 /// \details One identity matrix block is stored for every bond sector. The
 ///          environment key order is `(bra bond, auxiliary, ket bond)`.
+/// \throws std::invalid_argument If symmetries differ, the index is invalid,
+///         or the selected auxiliary state is not the identity charge.
 /// \tparam Value Scalar element type.
 /// \tparam Storage Sparse local storage selected for the result.
 /// \param bond Exact bra and ket bond space.
 /// \param auxiliary MPO boundary auxiliary space.
 /// \param auxiliary_index Identity-charge auxiliary state to activate.
-/// \throws std::invalid_argument If symmetries differ, the index is invalid,
-///         or the selected auxiliary state is not the identity charge.
+/// \param p Working precision of the boundary entries, required for runtime scalars.
 template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorage<>>
   requires Scalar<Value> && detail::EnvironmentStorageFor<Storage, Value>
 [[nodiscard]] auto make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliary,
-                                                 std::size_t auxiliary_index)
+                                                 std::size_t auxiliary_index, Precision p = native_precision<Value>())
     -> MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>
 {
   if (bond.symmetry() != auxiliary.symmetry())
@@ -473,31 +475,40 @@ template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorag
 
   using result_type = MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>;
   auto keys = detail::make_identity_environment_keys<result_type>(bond, auxiliary_index);
-  result_type result(uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys));
+  require_precision<Value>(p);
+  auto result = [&] {
+    if constexpr (has_runtime_precision_v<Value>)
+      return result_type(uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys),
+                         p);
+    else
+      return result_type(uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond},
+                         std::move(keys));
+  }();
   detail::initialize_identity_environment(result);
   return result;
 }
 
 /// \brief Construct an identity MPO environment in an explicit leaf allocation context.
+/// \throws std::invalid_argument If symmetries differ, the index is invalid,
+///         or the selected auxiliary state is not the identity charge.
 /// \tparam Context Leaf allocation context accepted by the selected storage.
 /// \param bond Exact bra and ket bond space.
 /// \param auxiliary MPO boundary auxiliary space.
 /// \param auxiliary_index Identity-charge auxiliary state to activate.
 /// \param context Allocation context retained by the result storage.
 /// \return Identity environment allocated through \p context.
-/// \throws std::invalid_argument If symmetries differ, the index is invalid,
-///         or the selected auxiliary state is not the identity charge.
 template <typename Value, SparseBlockStorage Storage = SeparateSparseBlockStorage<>, class Context>
   requires Scalar<Value> && detail::EnvironmentStorageFor<Storage, Value> &&
-               requires(BlockSpace const& bond, LocalSpace const& auxiliary,
-                        std::vector<
-                            typename MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>::key_type>
-                            keys,
-                        Context& context) {
-                 MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>(
-                     uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys),
-                     context);
-               }
+           (!std::same_as<std::remove_cvref_t<Context>, Precision>) &&
+           requires(
+               BlockSpace const& bond, LocalSpace const& auxiliary,
+               std::vector<typename MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>::key_type>
+                   keys,
+               Context& context) {
+             MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>(
+                 uninitialized, bond.symmetry(), Codomain{bond, dual(auxiliary)}, Domain{bond}, std::move(keys),
+                 context);
+           }
 [[nodiscard]] auto make_identity_mpo_environment(BlockSpace const& bond, LocalSpace const& auxiliary,
                                                  std::size_t auxiliary_index, Context& context)
     -> MpoEnvironment<Value, BlockSpace, Dual<LocalSpace>, BlockSpace, Storage>

@@ -52,6 +52,12 @@ MPFR and MPC cases use 128 and 256 bits.
 | Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
+The separate `uni20_models_tests` suite checks four-site U(1) sweeps with
+`float80`, complex `float80` when its SVD is available, and both MPFR and
+MPC at 128 and 256 bits. The 256-bit three-site test limits the bond dimension to
+one and checks the discarded weight against `(1 - 1/sqrt(5))/2` in both
+directions. These tests require the corresponding MPLAPACK kernels.
+
 ## Native Solver Coverage
 
 This table records the ordinary default-build coverage for `s`, `d`, `c`, and

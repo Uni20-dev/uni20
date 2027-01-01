@@ -109,14 +109,8 @@ template <PlanarBlockTensor Tensor> class BlockTensorVectorOps {
       {
         return vector.allocate_like(uninitialized);
       }
-      else if constexpr (CompleteBlockStorage<typename tensor_type::storage_policy>)
-      {
-        return tensor_type(uninitialized, symmetry_, codomain_, domain_);
-      }
       else
-      {
-        return tensor_type(uninitialized, symmetry_, codomain_, domain_, stored_keys_);
-      }
+        return this->allocate_workspace(vector);
     }
 
     /// \brief Allocate owning workspace from retained view metadata and its leaf context.
@@ -125,20 +119,7 @@ template <PlanarBlockTensor Tensor> class BlockTensorVectorOps {
     [[nodiscard]] auto allocate_like([[maybe_unused]] View const& view) const -> tensor_type
     {
       DEBUG_PRECONDITION(this->is_member(view));
-      if constexpr (CompleteBlockStorage<typename tensor_type::storage_policy>)
-      {
-        if constexpr (requires { view.allocation_context(); })
-          return tensor_type(uninitialized, symmetry_, codomain_, domain_, view.allocation_context());
-        else
-          return tensor_type(uninitialized, symmetry_, codomain_, domain_);
-      }
-      else
-      {
-        if constexpr (requires { view.allocation_context(); })
-          return tensor_type(uninitialized, symmetry_, codomain_, domain_, stored_keys_, view.allocation_context());
-        else
-          return tensor_type(uninitialized, symmetry_, codomain_, domain_, stored_keys_);
-      }
+      return this->allocate_workspace(view);
     }
 
     /// \brief Copy one vector into another without changing either structure.
@@ -196,6 +177,25 @@ template <PlanarBlockTensor Tensor> class BlockTensorVectorOps {
     }
 
   private:
+    // Separate storage and borrowed views rebuild the workspace from the
+    // frozen structure. Keep the same precision binding as packed allocate_like.
+    template <class Prototype> auto allocate_workspace(Prototype const& prototype) const -> tensor_type
+    {
+      auto allocate = [&](auto const&... keys) {
+        if constexpr (has_runtime_precision_v<scalar_type> && requires { prototype.default_precision_if_set(); })
+          if (auto p = prototype.default_precision_if_set())
+            return tensor_type(uninitialized, symmetry_, codomain_, domain_, keys..., *p);
+        if constexpr (requires { prototype.allocation_context(); })
+          return tensor_type(uninitialized, symmetry_, codomain_, domain_, keys..., prototype.allocation_context());
+        else
+          return tensor_type(uninitialized, symmetry_, codomain_, domain_, keys...);
+      };
+      if constexpr (CompleteBlockStorage<typename tensor_type::storage_policy>)
+        return allocate();
+      else
+        return allocate(stored_keys_);
+    }
+
     [[nodiscard]] static auto block_tensor_dimension(tensor_type const& tensor) -> std::size_t
     {
       std::size_t dimension = 0;

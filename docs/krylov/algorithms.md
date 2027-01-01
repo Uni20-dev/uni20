@@ -226,9 +226,8 @@ The DMRG solver therefore:
 
 The local solver uses the same scalar domain as symmetric Lanczos.
 For runtime scalars call `dmrg_lanczos_ground_state<S>(ops, initial, options, p)`.
-The separate two-site sweep still requires `LapackRealOrComplex` and
-a compatible block SVD. Its MPS/MPO environment and split machinery have
-additional storage and precision requirements.
+The [two-site sweep](../tensor_network/two_site_dmrg_sweeps.md) takes
+`p` from the center and also needs a sector SVD for its scalar and storage.
 
 This is a fixed-work DMRG policy, not a cheaper general eigensolver. Adaptive
 DMRG work schedules may be added later, but they must respond to sweep and

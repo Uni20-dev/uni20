@@ -46,6 +46,21 @@ template <Real R> struct ClusterPolicy
 
 namespace detail
 {
+// Use the stored threshold at the spectrum's precision. A supplied spectrum
+// can start with exact values or be entirely exact, with no precision to adopt.
+template <Real R, class ValueAt> [[nodiscard]] R spectral_threshold(R const& value, std::size_t size, ValueAt& value_at)
+{
+  if constexpr (has_runtime_precision_v<R>)
+  {
+    for (std::size_t i = 0; i < size; ++i)
+    {
+      auto const p = precision_of(value_at(i));
+      if (!p.is_exact()) return assume_exact(value).at(p);
+    }
+  }
+  return value;
+}
+
 template <Real R> void validate_cluster_policy(ClusterPolicy<R> const& policy)
 {
   auto const& tolerance = policy.relative_tolerance;
@@ -116,7 +131,7 @@ template <Real R, class ValueAt>
   bool const exact = uni20::is_exact(leading);
   R const epsilon = exact ? R{} : numeric_limits<R>::epsilon(leading);
   R const noise = epsilon * 32;
-  R const tolerance = policy.relative_tolerance ? *policy.relative_tolerance
+  R const tolerance = policy.relative_tolerance ? spectral_threshold(*policy.relative_tolerance, size, value_at)
                       : exact                   ? R{}
                                                 : default_cluster_tolerance(epsilon);
   auto tied = [&](std::size_t upper, std::size_t lower) {

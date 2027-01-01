@@ -125,6 +125,25 @@ MPS or MPO is rejected. Couplings are real even when the requested storage
 scalar is complex, preserving the Hermitian model contract required by the
 current symmetric Lanczos DMRG path.
 
+## Working precision
+
+Both builders accept a final `Precision p`. Fixed scalars use their native
+precision by default. For `mpreal` and `complex<mpreal>`, pass a finite
+precision to both builders. With the default up-first state, unit exchange
+and zero field, the call is
+
+```cpp
+auto const p = Precision::bits(256);
+auto mps = models::make_neel_product_mps<mpreal>(4, local, p);
+auto const mpo = models::make_spin_half_heisenberg_mpo<mpreal>(4, local, p);
+```
+
+For other initial states or couplings, put `p` after `first` or after
+`exchange, longitudinal_field`. The two real coefficients follow the
+[operand precision rules](../tensor/precision_policy.md). Exact values and
+values with more bits are rounded to `p` before forming the spin coefficients.
+Finite inputs with fewer bits raise `std::invalid_argument`.
+
 ## Storage And Labels
 
 The Heisenberg MPO uses packed sparse host storage. The Néel MPS uses it
