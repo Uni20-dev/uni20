@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
+#include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_transfer.hpp>
 #include <uni20/symmetry/u1.hpp>
 #include <uni20/tensor/copy.hpp>
@@ -47,7 +48,7 @@ class CudaBlockPrecision : public ::testing::Test {
 
 void expect_equal(auto const& device, auto const& reference)
 {
-  auto actual = to_host(device);
+  auto const actual = to_host(device);
   EXPECT_EQ(actual.symmetry(), reference.symmetry());
   EXPECT_EQ(actual.codomain(), reference.codomain());
   EXPECT_EQ(actual.domain(), reference.domain());
@@ -57,7 +58,8 @@ void expect_equal(auto const& device, auto const& reference)
     auto a = actual.block(key);
     auto b = reference.block(key);
     ASSERT_EQ(a.extents(), b.extents());
-    test::for_each_block_index(a, [&](auto... i) { EXPECT_EQ((a[i...]), (b[i...])); });
+    using S = block_tensor_value_t<decltype(actual)>;
+    test::for_each_block_index(a, [&](auto... i) { EXPECT_EQ(S(a[i...]), S(b[i...])); });
   }
 }
 
@@ -101,11 +103,13 @@ TEST_F(CudaBlockPrecision, PackedConversionAndProductsMatchHost)
   EXPECT_EQ(&double_out.allocation_context(), &resources);
   auto expected = contract(assume_exact(x), y);
   expect_equal(double_out, expected);
+  fill(double_out.block(first), 17.);
   contract(double_out, assume_exact(a), b);
   expect_equal(double_out, expected);
   auto float_out = contract(a, at_precision<float>(b));
   auto rounded = contract(x, at_precision<float>(y));
   expect_equal(float_out, rounded);
+  fill(float_out.block(first), 17.f);
   contract(float_out, a, b);
   expect_equal(float_out, rounded);
   EXPECT_THROW(contract(b, assume_exact(a), b), std::invalid_argument);
@@ -128,7 +132,10 @@ TEST_F(CudaBlockPrecision, AlignedPayloadOffsetsChangeWithElementSize)
   auto rounded = at_precision<float>(input);
   ASSERT_NE(input.storage().offsets()[1], rounded.storage().offsets()[1]);
   auto host = to_host(input);
-  expect_equal(rounded, at_precision<float>(host));
+  auto expected = at_precision<float>(host);
+  expect_equal(rounded, expected);
+  // A whole-buffer reduction also reads the gaps between the payloads.
+  EXPECT_EQ(inner_product_host(rounded, rounded), inner_product_host(expected, expected));
   EXPECT_EQ(&rounded.allocation_context(), &resources);
   EXPECT_TRUE(rounded.storage().has_padding());
 }
