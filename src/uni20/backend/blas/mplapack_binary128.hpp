@@ -19,6 +19,8 @@
 #if UNI20_HAS_MPLAPACK_FLOAT128 && defined(MPLAPACK_BINARY128_MODE) &&                                                 \
     (MPLAPACK_BINARY128_MODE != MPLAPACK_BINARY128_MODE_LDBL)
 // In GNU C++ mode MPBLAS can introduce the imaginary unit macro via <complex.h>.
+// Remove this guard once the oldest supported MPLAPACK no longer includes
+// <complex.h> in its public headers (nakatamaho/mplapack#165).
 #pragma push_macro("I")
 #undef I
 #include <mpblas_binary128.h>
