@@ -105,10 +105,14 @@ before output preparation. Exact and wider coefficients convert at the
 backend boundary.
 
 `contract(output, alpha, a, b, axes, beta[, p])` follows these rules too.
-Direct, looped and [packed](tensor_contraction.md#packed-gemm) contractions
-forward the selected precision to each MPFR GEMM. Packed inputs keep their
-stored precisions until provider conversion. For all three strategies,
-the async overload resolves defaults within the readable input epochs. See
+Direct and looped contractions use the default host GEMM order for their
+matrix products. Finite real arrays use the in-place product, including
+within regular batches and block contractions. If several contracted axes
+cannot collapse to one, the CPU can evaluate complete dots at the original
+strides. An explicit `DirectGemmContractionBackend{BlasBackend{}}` requests
+the provider for a direct matrix product. [Packed](tensor_contraction.md#packed-gemm)
+inputs keep their stored precisions until provider conversion. The async
+overload resolves defaults within the readable input epochs. See
 [pairwise contraction](tensor_contraction.md) for layout support and the
 CPU reference path.
 Exact mode uses ordinary scalar arithmetic without scanning or reclassifying

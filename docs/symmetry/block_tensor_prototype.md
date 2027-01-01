@@ -981,8 +981,9 @@ output axis order. It schedules `assign_product` for the first
 contribution to an output block and `add_product` for later contributions.
 Different output blocks have independent epoch queues; contributions to one
 output block serialize on that block's writer timeline. The selected output
-storage supplies the backend list, and submission requires an active async
-scheduler. Other dense orders, coordinate-only contracted legs, mapped input
+storage supplies the backend list. Runtime-precision blocks use its leaf
+GEMM selector, including the in-place product for ordinary finite real
+`mpreal` blocks. Submission requires an active async scheduler. Other dense orders, coordinate-only contracted legs, mapped input
 views, nontrivial output permutations, packed async storage, device-only blocks,
 and custom accessors remain outside this first async overload.
 

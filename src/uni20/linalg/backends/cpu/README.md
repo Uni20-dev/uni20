@@ -6,7 +6,10 @@ vendor accelerator backend.
 ## Contents
 
 - `contract.hpp`: host lease acquisition and dispatch for arbitrary-rank
-  pairwise contraction.
+  pairwise contraction. For real MPFR arrays with crossed contracted axes,
+  it partitions whole dot products over the original strides.
+- `mpfr_product.hpp` implements the in-place real GEMM and GEMV kernels
+  used by [matrix and block products](../../../../../docs/linalg/tensor_contraction.md).
 - `tiled_permutation.hpp`: tiled host copy, scale, and weighted update over signed strides.
   Bytewise copies below 256 KiB run on the caller. At or above that size,
   copies with multiple batches use [isolated scheduler batches](../../../../../docs/linalg/mdspan_dispatch.md#tiled-host-permutations).

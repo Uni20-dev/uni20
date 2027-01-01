@@ -90,7 +90,33 @@ class ContractionLoop {
 
     void run() { this->loop_output(0); }
 
+    // Decode only the free indices. Each tile owns whole dot products and
+    // follows the same contracted-axis order as the serial loop.
+    void run_slice(std::size_t first, std::size_t count)
+    {
+      for (std::size_t i = first; i < first + count; ++i)
+      {
+        auto ordinal = i;
+        for (std::size_t axis = 0; axis < output_rank; ++axis)
+        {
+          auto const extent = static_cast<std::size_t>(output_.extent(axis));
+          this->set_index(axis, static_cast<index_type>(ordinal % extent));
+          ordinal /= extent;
+        }
+        this->evaluate_output_element();
+      }
+    }
+
   private:
+    void set_index(std::size_t axis, index_type index)
+    {
+      output_indices_[axis] = index;
+      if (axis < axes_type::lhs_surviving_rank)
+        lhs_indices_[axes_.lhs_surviving[axis]] = index;
+      else
+        rhs_indices_[axes_.rhs_surviving[axis - axes_type::lhs_surviving_rank]] = index;
+    }
+
     void loop_output(std::size_t axis)
     {
       if (axis == output_rank)
@@ -102,11 +128,7 @@ class ContractionLoop {
       auto const extent = static_cast<uni20::index_type>(output_.extent(axis));
       for (uni20::index_type index = 0; index < extent; ++index)
       {
-        output_indices_[axis] = index;
-        if (axis < axes_type::lhs_surviving_rank)
-          lhs_indices_[axes_.lhs_surviving[axis]] = index;
-        else
-          rhs_indices_[axes_.rhs_surviving[axis - axes_type::lhs_surviving_rank]] = index;
+        this->set_index(axis, index);
         this->loop_output(axis + 1);
       }
     }

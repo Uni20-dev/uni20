@@ -68,8 +68,10 @@ template <class C> void crossed()
       else
         contract(dst, alpha, conj(a), b, axes, beta, p);
     }
-    EXPECT_EQ(products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
-    EXPECT_EQ(packs, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
+    // An explicit packed selector still requests the provider for real MPFR.
+    bool const use_provider = scale != 0 || !(C::runtime && !C::is_complex);
+    EXPECT_EQ(products, UNI20_ENABLE_DISPATCH_DIAGNOSTICS && use_provider ? 1 : 0);
+    EXPECT_EQ(packs, UNI20_ENABLE_DISPATCH_DIAGNOSTICS && use_provider ? 1 : 0);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 2; ++j)
         for (int x = 0; x < 2; ++x)
