@@ -119,6 +119,26 @@ using Cases = testing::Types<test::PrecisionCase<test::PrecisionKind::mp128, fal
                              test::PrecisionCase<test::PrecisionKind::mp128, true>>;
 TYPED_TEST_SUITE(RuntimeGemv, Cases);
 
+TYPED_TEST(RuntimeGemv, UnitBetaAddsInfiniteOutputsDirectlyInGemmAndGemv)
+{
+  using C = TypeParam;
+  auto const p = C::precision();
+  auto const inf = numeric_limits<mpreal>::infinity(p);
+  auto a = C::matrix(2, 1), b = C::matrix(1, 1), c = C::matrix(2, 1);
+  Vector<typename C::scalar_type> x(1, p), y(2, p);
+  a[0, 0] = a[1, 0] = C::scalar(2);
+  b[0, 0] = x[0] = C::scalar(1);
+  c[0, 0] = y[0] = C::scalar(inf, C::real(5));
+  c[1, 0] = y[1] = C::scalar(C::real(5), inf);
+
+  gemm(c, 1, a, b, 1, p);
+  gemv(y, 1, a, x, 1, p);
+  EXPECT_EQ((c[0, 0]), C::scalar(inf, C::real(5)));
+  EXPECT_EQ((c[1, 0]), C::scalar(C::real(7), inf));
+  EXPECT_EQ(y[0], C::scalar(inf, C::real(5)));
+  EXPECT_EQ(y[1], C::scalar(C::real(7), inf));
+}
+
 TYPED_TEST(RuntimeGemv, ValidateBeforePreparingOutput)
 {
   using S = TypeParam::scalar_type;

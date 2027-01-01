@@ -49,9 +49,10 @@ void mpfr_product(C c, S const& alpha, A a, B b, S const& beta, Precision p)
   auto const scale = k == 0 ? S(p) : alpha.at(p);
   auto const old = beta.at(p);
   bool const read_output = old != S{};
+  bool const unit_beta = read_output && old == S{1};
   if (scale == S{})
   {
-    if (old == S{1}) return;
+    if (unit_beta) return;
     for (std::size_t j = 0; j < n; ++j)
       for (std::size_t i = 0; i < m; ++i)
       {
@@ -88,7 +89,8 @@ void mpfr_product(C c, S const& alpha, A a, B b, S const& beta, Precision p)
           if (read_output)
           {
             auto previous = arithmetic.read(out);
-            previous *= old;
+            // Multiplying by (1, 0) can turn the finite component of an infinite value into NaN.
+            if (!unit_beta) previous *= old;
             sums[r] += previous;
           }
           out = std::move(sums[r]);
