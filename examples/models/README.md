@@ -392,7 +392,7 @@ main diagonal, B sites along the other. Build the executable with
 ```bash
 ./build/examples/ising_trg_example                 # T = Tc, bond 16, 16 steps
 ./build/examples/ising_trg_example --bond=24 --steps=16 --temperature=1.2
-./build/examples/ising_trg_example --svd=dc-svd --bond=32 --steps=16
+./build/examples/ising_trg_example --svd=rsvd --bond=32 --steps=20 --oversampling=8 --power-iterations=2
 ./build/examples/ising_trg_example --precision=fp128 --bond=8 --steps=8
 ./build/examples/ising_trg_example --check
 ./build/examples/ising_trg_example --format=csv --export=named-json:flow.json
@@ -427,8 +427,8 @@ The files follow the layout of the XY example:
 | `ising_trg_example.cpp` | the flow and its tables |
 | `ising_trg_checks.cpp` | the table behind `--check` |
 
-A cut targets `--bond` singular values from one descending list. Both
-drivers keep the whole boundary cluster. At low temperature even
+A cut targets `--bond` singular values from one descending list. All three
+methods keep the whole boundary cluster in that list. At low temperature even
 `--bond=1` can keep the Ising doublet. Each cut reports the discarded fraction of the
 sum of squared singular values and the gap at the adjusted cut,
 `(smallest kept - largest discarded) / smallest kept`.
@@ -465,14 +465,24 @@ every configured arithmetic type, including MPFR at 128 and 256 bits. See
 bookkeeping, the null-space cutoff of an untruncated flow, precision coverage
 and validation.
 
-The two SVDs of a step, each of a `D^2 x D^2` matrix, cost `D^6` like the last
-of the three contractions, whose other two cost `D^5`. The `timing` table of a
-run shows how its time divides between the SVDs, the contractions and the axis
-regroupings. `--svd=dc-svd` selects LAPACK divide and conquer for `fp32`,
-`fp64` and `fp128`. On a Xeon Gold 6238 with OpenBLAS 0.3.20 and 8 threads, a
-16-step flow at `T = Tc` in fp64 spends 98 % of its time in the SVDs with the
-default driver (about 1.0 s in all at bond 16 and 5.5 s at bond 24) and 93 to
-94 % with `dc-svd` (about 0.27 s and 2.1 s).
+The default cut on the host is LAPACK divide and conquer (`--svd=dc-svd`)
+for `fp32`, `fp64` and `fp128`. The `fp80`, `mpreal` and CUDA paths use
+`--svd=svd` (`gesvd`), which is available at every supported precision.
+Both exact methods cost order `D^6` for each of the two `D^2 x D^2` cuts.
+
+`--svd=rsvd` uses a Gaussian sketch. The defaults match HOTRG
+(`--seed=1`, `--oversampling=8`, `--power-iterations=3`). The sketch
+includes one value beyond the target bond for the gap, plus the extra
+columns. The cut keeps the boundary cluster in this approximate spectrum.
+If the cluster reaches the end of a partial sketch, increase
+`--oversampling` or choose an exact cut. The reported discarded fraction
+subtracts the retained fraction of the input's squared Frobenius norm
+from one and can lose digits when it is small.
+
+With fixed sketch settings, randomized cuts cost order `D^5`. The first
+two contractions also cost order `D^5` and the last still costs order
+`D^6`. The `timing` table reports the SVDs, contractions and axis
+regroupings separately.
 
 ### What the TRG example does not do
 
@@ -501,13 +511,13 @@ it on the host and, for a device, uploads it once. Every operation of a step
 then runs where its tensor lives, because the regroupings and the contractions
 dispatch on the tensor's storage.
 
-The cut is one template for both places: `linalg::truncated_svd` keeps the
-truncated factors where the tensor lives, and `linalg::scale_columns` puts the
+Both `linalg::truncated_svd` and `linalg::randomized_truncated_svd` keep the
+factors where the tensor lives. `linalg::scale_columns` puts the
 square roots of the kept singular values on the columns of `U` and on the rows
 of `V^T`. Three things differ on a device:
 
-- the retained singular values are read on the host for the
-  record and for their square roots, which are uploaded as one vector;
+- the host selects the rank from the exact or projected spectrum and
+  uploads the square roots of the retained values as one vector;
 - the largest modulus is taken as the square root of the largest entry of the
   squared tensor;
 - `--svd=dc-svd` is a LAPACK driver and is refused with `--execution=cuda`.

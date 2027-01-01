@@ -335,6 +335,8 @@ if(UNI20_BUILD_CLI)
   endif()
   add_test(NAME IsingTrgFlowExample COMMAND ising_trg_example --bond=8 --steps=12)
   add_test(NAME IsingTrgDcSvdFlow COMMAND ising_trg_example --svd=dc-svd --bond=8 --steps=12)
+  add_test(NAME IsingTrgSvdFlow COMMAND ising_trg_example --svd=svd --bond=8 --steps=12)
+  add_test(NAME IsingTrgRandomizedFlow COMMAND ising_trg_example --svd=rsvd --bond=8 --steps=12)
   add_test(NAME IsingTrgLowTemperature
            COMMAND ising_trg_example --temperature=0.004 --bond=1 --steps=2 --onsager-points=16)
   add_test(NAME IsingTrgVeryLowTemperature
@@ -366,10 +368,11 @@ if(UNI20_BUILD_CLI)
   if(UNI20_BACKEND_CUDA AND UNI20_BACKEND_CUBLAS AND UNI20_BACKEND_CUSOLVER)
     add_test(NAME IsingTrgCudaCheck COMMAND ising_trg_example --execution=cuda --check)
     add_test(NAME IsingTrgCudaFlow COMMAND ising_trg_example --execution=cuda --bond=8 --steps=12)
+    add_test(NAME IsingTrgCudaRandomizedFlow COMMAND ising_trg_example --execution=cuda --svd=rsvd --bond=8 --steps=12)
     add_test(NAME IsingTrgCudaFloat32
              COMMAND ising_trg_example --execution=cuda --precision=fp32 --bond=4 --steps=4 --onsager-points=16)
     # The example exits with 77 when a CUDA device is not available, which CTest reports as skipped.
-    set_tests_properties(IsingTrgCudaCheck IsingTrgCudaFlow IsingTrgCudaFloat32
+    set_tests_properties(IsingTrgCudaCheck IsingTrgCudaFlow IsingTrgCudaRandomizedFlow IsingTrgCudaFloat32
                          PROPERTIES LABELS gpu SKIP_RETURN_CODE 77)
     # The divide-and-conquer driver has only a host implementation.
     add_test(NAME IsingTrgRejectCudaDc COMMAND ising_trg_example --execution=cuda --svd=dc-svd --bond=4 --steps=1)

@@ -4,6 +4,7 @@
 #include <uni20/common/output_session.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -16,7 +17,10 @@ struct options
     std::size_t bond = 16;
     int steps = 16;
     std::string temperature = "1";
-    std::string svd = "svd";
+    std::string svd;
+    std::uint64_t seed = 1;
+    std::ptrdiff_t oversampling = 8;
+    std::ptrdiff_t power_iterations = 3;
     std::string precision = "fp64";
     std::optional<int> bits = {};
     int onsager_points = 400000;

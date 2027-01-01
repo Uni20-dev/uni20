@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # Options no scalar type or flow can take are refused before a result file exists.
     for refused in (("--bond=4", "--steps=1", "--precision=fp64", "--bits=128"), ("--bond=4", "--steps=-1"),
                     ("--bond=0", "--steps=1"), ("--bond=4", "--steps=1", "--svd=jacobi"),
+                    ("--svd=rsvd", "--oversampling=-1"), ("--svd=rsvd", "--power-iterations=-1"),
+                    ("--svd=rsvd", "--seed=-1"),
                     ("--bond=4", "--steps=1", "--onsager-points=0"),
                     ("--bond=4", "--steps=1", "--onsager-points=3000000000"), ("--check", "--precision=fp32")):
         run(*refused, "--output", str(record), success=False)
@@ -72,6 +74,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert abs(float(flow[1]["x1"]) - float(flow[1]["exact_x1"])) < 1e-12
 
     data = tables(json.loads(record.read_text()))
+    assert data["flow"]["metadata"]["svd"] == "dc-svd"
+    assert "seed" not in data["flow"]["metadata"]
     assert set(data) == {"flow", "cuts", "timing"}
     stored = rows(data["flow"])
     assert [col["id"] for col in data["flow"]["columns"]] == FLOW_COLUMNS
@@ -88,6 +92,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert float(cuts[0]["discarded"]) < 1e-13 and float(cuts[1]["discarded"]) < 1e-13
     assert [row["phase"] for row in rows(data["timing"])] == [
         "total", "contractions", "axis regroupings", "svd of the cuts"]
+
+    def randomized(seed):
+        result = tables(json.loads(run(*args, "--format=named-json", "--svd=rsvd", f"--seed={seed}",
+                                       "--oversampling=2", "--power-iterations=1")))
+        metadata = result["flow"]["metadata"]
+        assert metadata["svd"] == "rsvd" and int(metadata["seed"]) == seed
+        assert int(metadata["oversampling"]) == 2 and int(metadata["power_iterations"]) == 1
+        values = [float(row["lnz_per_site"]) for row in rows(result["flow"])]
+        assert abs(values[0] - two_sites) < 1e-13 and abs(values[1] - four_sites) < 1e-13
+        return values
+
+    assert randomized(17) == randomized(17)
 
     # An existing result file is replaced only on request.
     run(*args, "--quiet", "--output", str(record), "--format=named-json", success=False)

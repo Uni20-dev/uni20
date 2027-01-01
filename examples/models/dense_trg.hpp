@@ -23,11 +23,11 @@
 // The step is written once for the two places of dense_tensors.hpp: host tensors of any real scalar
 // type with an SVD provider, and, in a build with the CUDA, cuBLAS and cuSOLVER backends, CUDA
 // tensors of float or double (`host_place`, `device_place`).  A step runs where its tensor lives:
-// the regroupings, the truncated SVD of a cut (`linalg::truncated_svd`), the square roots taken
+// the regroupings, the exact or randomized SVD of a cut, the square roots taken
 // into its two factors (`linalg::scale_columns`) and the contractions all dispatch on the
 // tensor's storage.  What differs on a device:
 //
-//   * the retained singular values are read on the host, for the record and for
+//   * the singular values needed for a cut are read on the host, for the record and for
 //     their square roots, which go back as one vector; the two factors never leave the device;
 //   * the largest modulus is the square root of the largest entry of the squared tensor;
 //   * the divide-and-conquer driver is LAPACK's and takes host tensors only;
@@ -44,17 +44,19 @@
 #include <uni20/core/assume_exact.hpp>
 #include <uni20/linalg/ops/contract.hpp>
 #include <uni20/linalg/ops/nonsymmetric_eigen.hpp>
+#include <uni20/linalg/ops/randomized_svd.hpp>
 #include <uni20/linalg/ops/scale_columns.hpp>
 #include <uni20/linalg/ops/svd.hpp>
 #include <uni20/linalg/ops/truncated_svd.hpp>
+#include <uni20/random/identity.hpp>
 #include <uni20/tensor/copy.hpp>
+#include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/reshape.hpp>
 
 #if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
 #include <uni20/backend/cublas/execution.hpp>
 #include <uni20/backend/cusolver/execution.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
-#include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/transform.hpp>
 #endif
 
@@ -64,9 +66,11 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -96,8 +100,20 @@ using tensors::device_place;
 /// \brief Which driver takes the SVD of a cut.
 enum class split_method
 {
-  svd,   ///< `linalg::truncated_svd`, default driver: LAPACK gesvd on the host, cuSOLVER gesvd on a device.
-  dc_svd ///< Host LAPACK divide and conquer (gesdd) with the same truncation policy.
+  automatic, ///< Divide and conquer on supported host types, otherwise svd.
+  svd,       ///< `linalg::truncated_svd`, default driver: LAPACK gesvd on the host, cuSOLVER gesvd on a device.
+  dc_svd,    ///< Host LAPACK divide and conquer (gesdd) with the same truncation policy.
+  rsvd       ///< Gaussian range finder, with the boundary cluster selected from the projected spectrum.
+};
+
+/// \brief Settings shared by the two diagonal cuts of a TRG step.
+struct cut_options
+{
+    split_method method = split_method::automatic;
+    double relative_cutoff = 0.0;
+    std::uint64_t seed = 1;
+    idx oversampling = 8;
+    idx power_iterations = 3;
 };
 
 /// \brief A bond dimension no cut reaches.
@@ -176,7 +192,7 @@ namespace detail
 /// \brief Target D states and include a whole cluster crossing the cut.
 template <uni20::Real R>
 [[nodiscard]] uni20::linalg::SvdTruncationPolicy<R> cut_policy(std::size_t D, double relative_cutoff,
-                                                               uni20::Precision p)
+                                                               uni20::Precision p, R const* norm = nullptr)
 {
   require(D > 0, "a positive bond dimension is required");
   require(relative_cutoff >= 0.0 && relative_cutoff < 1.0, "the relative cutoff lies in [0, 1)");
@@ -184,7 +200,11 @@ template <uni20::Real R>
   if (relative_cutoff > 0.0)
   {
     R const fraction = uni20::scalar_at_precision<R>(uni20::assume_exact(relative_cutoff), p);
-    policy.normalized_squared_singular_value_cutoff = fraction * fraction;
+    // The projected spectrum does not include the full norm of the input.
+    if (norm)
+      policy.singular_value_cutoff = fraction * *norm;
+    else
+      policy.normalized_squared_singular_value_cutoff = fraction * fraction;
   }
   return policy;
 }
@@ -246,6 +266,60 @@ template <uni20::Real R, class Left, class Right, class Info>
   return result;
 }
 
+// Return the whole projected spectrum, including a guard value for the gap
+// and all extra Gaussian columns. Only the selected factors enter the step.
+template <class Tensor4>
+auto randomized_split(Tensor4 const& t, diagonal along, std::size_t D, cut_options const& cut, std::uint64_t round)
+{
+  using R = typename Tensor4::value_type;
+  auto const p = uni20::precision_of(t);
+  auto const grouped = along == diagonal::main ? tensors::detail::permuted<0, 1, 2, 3>(t, p)
+                                               : tensors::detail::permuted<0, 2, 1, 3>(t, p);
+  idx const a = grouped.extent(0), b = grouped.extent(1), c = grouped.extent(2), d = grouped.extent(3);
+  auto const matrix = uni20::reshape_view(grouped, a * b, c * d);
+  idx const limit = std::min(a * b, c * d);
+  require(limit > 0, "a randomized cut needs a nonempty tensor");
+  tensors::detail::lap const timer(spent().cut);
+  R const norm = uni20::norm_host(matrix);
+  require(uni20::isfinite(norm) && norm > 0, "a randomized cut needs a finite, nonzero Frobenius norm");
+  auto const policy = cut_policy<R>(D, cut.relative_cutoff, p, &norm);
+  idx const target = static_cast<idx>(std::min(D, static_cast<std::size_t>(limit)));
+  auto const width = uni20::linalg::detail::randomized::sketch_width(a * b, c * d,
+                                                                     {.rank = target < limit ? target + 1 : target,
+                                                                      .oversampling = cut.oversampling,
+                                                                      .power_iterations = cut.power_iterations});
+  auto const identity = random::child(random::child(random::root(cut.seed), round), static_cast<std::uint64_t>(along));
+  auto result = uni20::linalg::randomized_truncated_svd(
+      matrix, {.rank = width, .oversampling = 0, .power_iterations = cut.power_iterations}, identity);
+  auto values = on_host<R>(result.singular_values);
+  auto info = uni20::linalg::select_svd_truncation<R>(values, policy);
+  idx const k = static_cast<idx>(info.retained_rank);
+  require(k < width || width == limit,
+          "the boundary cluster reaches the end of the sketch. Increase --oversampling or use --svd=svd");
+  values.resize(info.retained_rank);
+  // Scale before squaring. Subtraction loses relative accuracy for a tiny discarded weight.
+  uni20::linalg::detail::CompensatedNonnegativeSum<R> retained;
+  for (auto const& value : values)
+  {
+    R const ratio = value / norm;
+    retained.add(ratio * ratio);
+  }
+  auto const zero = uni20::scalar_at_precision<R>(0, p);
+  info.discarded_weight = k == limit ? zero : std::max(zero, R(1 - retained.value()));
+
+  // The leading columns of U are contiguous. V^T needs a strided prefix copy.
+  auto& u = result.left_singular_vectors;
+  using U = std::remove_cvref_t<decltype(u)>;
+  static_assert(std::same_as<typename U::layout_type, uni20::ColumnMajor>);
+  u.replace_mapping(typename U::mapping_type{typename U::extents_type{a * b, k}});
+  auto vh = place_of(t).template make<R>(p, k, c * d);
+  uni20::linalg::detail::copy_prefix(vh, result.right_singular_vectors_adjoint);
+  wait_for(u);
+  wait_for(vh);
+  return pieces(uni20::reshape(std::move(u), a, b, k), uni20::reshape(std::move(vh), k, c, d), std::move(values), info,
+                p);
+}
+
 } // namespace detail
 
 /// \brief Cut a site tensor in two along a diagonal, keeping the boundary cluster at rank D.
@@ -253,36 +327,37 @@ template <uni20::Real R, class Left, class Right, class Info>
 ///          same place. A positive `relative_cutoff` sets the initial threshold as a fraction
 ///          of the Frobenius norm before resolving ties.
 /// \throws std::invalid_argument for D = 0, a cutoff outside [0, 1), a zero tensor, and the
-///         dc-svd driver on a device or in a scalar type without it.
+///         dc-svd driver on a device or in a scalar type without it. A randomized cut also
+///         refuses an unresolved cluster at the edge of a partial sketch.
 template <class Tensor4>
-[[nodiscard]] inline auto split(Tensor4 const& t, diagonal along, std::size_t D,
-                                split_method method = split_method::svd, double relative_cutoff = 0.0)
-    -> split_result<typename Tensor4::value_type, place_type<Tensor4>>
+[[nodiscard]] inline auto
+split(Tensor4 const& t, diagonal along, std::size_t D, cut_options cut = {},
+      std::uint64_t round = 0) -> split_result<typename Tensor4::value_type, place_type<Tensor4>>
 {
   using R = typename Tensor4::value_type;
   using Place = place_type<Tensor4>;
   auto const p = uni20::precision_of(t);
-  auto const policy = detail::cut_policy<R>(D, relative_cutoff, p);
+  if (cut.method == split_method::rsvd) return detail::randomized_split(t, along, D, cut, round);
+
+  auto const policy = detail::cut_policy<R>(D, cut.relative_cutoff, p);
 
   uni20::linalg::SvdOptions options;
-  if (method == split_method::dc_svd)
+  constexpr bool supports_dc = std::same_as<Place, host_place> && tensors::divide_and_conquer_supported<R>;
+  if (cut.method == split_method::dc_svd || (cut.method == split_method::automatic && supports_dc))
   {
-    if constexpr (std::same_as<Place, host_place> && tensors::divide_and_conquer_supported<R>)
+    if constexpr (supports_dc)
       options.driver = uni20::linalg::SvdDriver::DivideAndConquer;
     else
       throw std::invalid_argument(std::same_as<Place, host_place>
                                       ? "dense_trg: the dc-svd cut needs a LAPACK scalar; use svd"
                                       : "dense_trg: the dc-svd cut runs only on host tensors");
   }
-  auto decomposition = [&] {
-    tensors::detail::lap const timer(spent().cut);
-    bool const main = along == diagonal::main;
-    auto result =
-        uni20::linalg::truncated_svd(t, std::array{0, main ? 1 : 2}, std::array{main ? 2 : 1, 3}, policy, options);
-    wait_for(result.left_singular_vectors);
-    wait_for(result.right_singular_vectors_adjoint);
-    return result;
-  }();
+  tensors::detail::lap const timer(spent().cut);
+  bool const main = along == diagonal::main;
+  auto decomposition =
+      uni20::linalg::truncated_svd(t, std::array{0, main ? 1 : 2}, std::array{main ? 2 : 1, 3}, policy, options);
+  wait_for(decomposition.left_singular_vectors);
+  wait_for(decomposition.right_singular_vectors_adjoint);
   return detail::pieces(std::move(decomposition.left_singular_vectors),
                         std::move(decomposition.right_singular_vectors_adjoint),
                         detail::on_host<R>(decomposition.singular_values), decomposition.truncation, p);
@@ -429,9 +504,9 @@ template <uni20::Real R> [[nodiscard]] inline R largest_modulus(uni20::CudaTenso
 ///         B.d - A.u, B.r - A.l differ in dimension, if the two tensors differ in precision, if
 ///         the coarse tensor is zero, and for whatever `split` refuses.
 template <class Tensor4>
-[[nodiscard]] inline auto step(Tensor4 const& a, Tensor4 const& b, std::size_t D,
-                               split_method method = split_method::svd, double relative_cutoff = 0.0)
-    -> step_result<typename Tensor4::value_type, place_type<Tensor4>>
+[[nodiscard]] inline auto
+step(Tensor4 const& a, Tensor4 const& b, std::size_t D, cut_options cut = {},
+     std::uint64_t round = 0) -> step_result<typename Tensor4::value_type, place_type<Tensor4>>
 {
   using R = typename Tensor4::value_type;
   detail::require(a.extent(2) == b.extent(1), "step: A.r and B.l differ in dimension");
@@ -439,8 +514,8 @@ template <class Tensor4>
   detail::require(b.extent(3) == a.extent(0), "step: B.d and A.u differ in dimension");
   detail::require(b.extent(2) == a.extent(1), "step: B.r and A.l differ in dimension");
   detail::require(uni20::precision_of(a) == uni20::precision_of(b), "step: the two tensors differ in precision");
-  auto main = split(a, diagonal::main, D, method, relative_cutoff);
-  auto anti = split(b, diagonal::anti, D, method, relative_cutoff);
+  auto main = split(a, diagonal::main, D, cut, round);
+  auto anti = split(b, diagonal::anti, D, cut, round);
   auto coarse = glue(main.upper, main.lower, anti.upper, anti.lower);
   R const discarded = std::max(main.discarded, anti.discarded), gap = std::min(main.gap, anti.gap);
   step_result<R, place_type<Tensor4>> result{
@@ -451,15 +526,14 @@ template <class Tensor4>
   return result;
 }
 
-/// \brief One TRG step of a uniform lattice: `step(t, t, D, method, relative_cutoff)`.
+/// \brief One TRG step of a uniform lattice: `step(t, t, D, cut, round)`.
 /// \throws std::invalid_argument if the opposite faces of `t` differ in dimension (`t` needs equal
 ///         opposite faces), and as the step of two tensors does.
 template <class Tensor4>
-[[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, split_method method = split_method::svd,
-                               double relative_cutoff = 0.0)
+[[nodiscard]] inline auto step(Tensor4 const& t, std::size_t D, cut_options cut = {}, std::uint64_t round = 0)
 {
   detail::require(t.extent(0) == t.extent(3) && t.extent(1) == t.extent(2), "step: opposite faces differ in dimension");
-  return step(t, t, D, method, relative_cutoff);
+  return step(t, t, D, cut, round);
 }
 
 /// \brief The tensor after two steps with its legs relabelled so that it is upright: T[u, l, r, d] = t[r, u, d, l].
@@ -499,7 +573,7 @@ template <uni20::Real R> struct flow_record
 ///          and the tensor given to the observer, are on the host.
 template <class Place = host_place, uni20::Real R, class Observer = std::nullptr_t>
 [[nodiscard]] flow_record<R> flow(scaled_tensor<R> unit, std::size_t D, int steps, Observer observe = nullptr,
-                                  split_method method = split_method::svd, double relative_cutoff = 0.0)
+                                  cut_options cut = {})
 {
   detail::require(steps >= 0 && D > 0, "nonnegative steps and positive bond dimension required");
   auto const p = uni20::precision_of(unit.tensor);
@@ -524,7 +598,7 @@ template <class Place = host_place, uni20::Real R, class Observer = std::nullptr
     {
       auto const start = std::chrono::steady_clock::now();
       seconds_spent const before = spent();
-      auto next = step(T, D, method, relative_cutoff);
+      auto next = step(T, D, cut, static_cast<std::uint64_t>(count));
       T = std::move(next.T);
       record.log2_sites.push_back(count + 1);
       record.bond_y.push_back(T.extent(0));

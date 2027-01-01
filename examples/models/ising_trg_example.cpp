@@ -45,7 +45,9 @@ template <Real R, class Place = trg::host_place> int run_flow(options const& o, 
   if (!isfinite(ratio) || ratio <= 0) throw std::invalid_argument("--temperature must be finite and positive");
   R const K = clock_model::critical_coupling<R>(2, precision) / ratio;
   R const exact = trg::onsager_lnz(K, o.onsager_points);
-  auto const method = o.svd == "dc-svd" ? trg::split_method::dc_svd : trg::split_method::svd;
+  auto const method = o.svd == "rsvd"     ? trg::split_method::rsvd
+                      : o.svd == "dc-svd" ? trg::split_method::dc_svd
+                                          : trg::split_method::svd;
 
   // Above the fixture's precision, exact decimal reference values are displayed with at most 100
   // significant digits, never extra binary-rounding digits.  The cut, the error against Onsager
@@ -89,7 +91,7 @@ template <Real R, class Place = trg::host_place> int run_flow(options const& o, 
                     R((r.lnz[i] - exact) / exact), level(1), reference_level(1), level(2), reference_level(2),
                     spectrum.imaginary);
       },
-      method);
+      {.method = method, .seed = o.seed, .oversampling = o.oversampling, .power_iterations = o.power_iterations});
   flow.finish({{"unit_lnz", format_scalar(record.unit_lnz)}, {"onsager_lnz", format_scalar(exact)}});
 
   // What each cut kept and discarded, and the scale each step removed.
