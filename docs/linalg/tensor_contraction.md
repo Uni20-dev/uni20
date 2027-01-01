@@ -347,7 +347,8 @@ MPFR/MPC input copies preserve each element's own precision, including exact
 rationals and mixtures of stored precisions. The provider converts the values
 for GEMM at the operation precision. When scattering a temporary result with
 nonzero beta, the update converts beta and the old output to that same
-precision before multiplying. Exact operations bypass this strategy.
+precision. If the converted beta is one, the scatter adds the converted
+old output directly. Exact operations bypass this strategy.
 
 Packing normally requires at least **256 scalar multiply-accumulates** and
 **four per temporary element**. These bounds come from measurements on

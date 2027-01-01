@@ -104,6 +104,24 @@ TEST(PackedContractionPrecision, Binary128)
 }
 #endif
 #if UNI20_HAS_MPLAPACK_MPREAL
+TEST(PackedContractionPrecision, UnitBetaScattersWithoutScalingTheOldOutput)
+{
+  using C = ScalarPrecisionContext<mpreal, true, 128>;
+  using S = C::scalar_type;
+  auto const p = C::precision();
+  auto const inf = numeric_limits<mpreal>::infinity(p);
+  Shape shape(2, 2, 2, 2);
+  Tensor<S, 4> a(shape, p), b(shape, p), out(shape, p);
+  auto dst = permute<0, 2, 1, 3>(out);
+  a[0, 1, 0, 1] = C::scalar(2);
+  b[1, 0, 0, 0] = C::scalar(1);
+  dst[0, 1, 0, 0] = C::scalar(C::real(5), inf);
+  constexpr std::array<Pair, 2> axes{{{2, 1}, {3, 0}}};
+  contract(PackedGemmContractionBackend{BlasBackend{}}, dst, 1, a, b, axes, 1, p);
+  EXPECT_EQ((dst[0, 1, 0, 0]), C::scalar(C::real(7), inf));
+  C::expect_precision(dst[0, 1, 0, 0]);
+}
+
 TEST(PackedContractionPrecision, Runtime)
 {
   crossed<ScalarPrecisionContext<mpreal, false, 53>>();
