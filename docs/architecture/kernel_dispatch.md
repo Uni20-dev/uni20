@@ -669,9 +669,10 @@ symmetry-typed operation must not silently fall through to a dense implementatio
 
 ### Host matrix layout repair
 
-For finite real `mpreal` products with ordinary host accessors,
-`CpuTilingBackend` reads the inputs directly and accumulates at the operation
-precision. This includes marked inputs and [one-column GEMV](../linalg/mdspan_dispatch.md#single-products-and-scheduled-batches).
+For `mpreal` and `complex<mpreal>` products at finite precision with ordinary
+host accessors, `CpuTilingBackend` reads the inputs directly and accumulates
+at the operation precision. This includes marked inputs and
+[one-column GEMV](../linalg/mdspan_dispatch.md#single-products-and-scheduled-batches).
 An explicit `BlasBackend` selector requests the packed MPLAPACK GEMM.
 
 Fixed-output native host GEMM tries direct BLAS (including a qualified strided BLIS

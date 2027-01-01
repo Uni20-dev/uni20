@@ -119,6 +119,26 @@ using Cases = testing::Types<test::PrecisionCase<test::PrecisionKind::mp128, fal
                              test::PrecisionCase<test::PrecisionKind::mp128, true>>;
 TYPED_TEST_SUITE(RuntimeGemv, Cases);
 
+TYPED_TEST(RuntimeGemv, UnitBetaAddsInfiniteOutputsDirectlyInGemmAndGemv)
+{
+  using C = TypeParam;
+  auto const p = C::precision();
+  auto const inf = numeric_limits<mpreal>::infinity(p);
+  auto a = C::matrix(2, 1), b = C::matrix(1, 1), c = C::matrix(2, 1);
+  Vector<typename C::scalar_type> x(1, p), y(2, p);
+  a[0, 0] = a[1, 0] = C::scalar(2);
+  b[0, 0] = x[0] = C::scalar(1);
+  c[0, 0] = y[0] = C::scalar(inf, C::real(5));
+  c[1, 0] = y[1] = C::scalar(C::real(5), inf);
+
+  gemm(c, 1, a, b, 1, p);
+  gemv(y, 1, a, x, 1, p);
+  EXPECT_EQ((c[0, 0]), C::scalar(inf, C::real(5)));
+  EXPECT_EQ((c[1, 0]), C::scalar(C::real(7), inf));
+  EXPECT_EQ(y[0], C::scalar(inf, C::real(5)));
+  EXPECT_EQ(y[1], C::scalar(C::real(7), inf));
+}
+
 TYPED_TEST(RuntimeGemv, ValidateBeforePreparingOutput)
 {
   using S = TypeParam::scalar_type;
@@ -188,8 +208,56 @@ TEST(GemvPrecision, UndeclaredMatrixChecksEveryEntryAndMarkedReadsBorrowStorage)
   auto access = acquire_host_read_access_sync(operand);
   auto values = cpu::detail::product_operand<mpreal>(access.mdspan());
   EXPECT_EQ((&values[0, 1]), (&a[0, 1]));
+  auto mixed = cpu::detail::product_operand<complex<mpreal>>(access.mdspan());
+  EXPECT_EQ(precision_of(mixed[0, 1]), high);
   gemv(y, 1, marked, x, 0, high);
   EXPECT_EQ(y[0], 8);
+}
+
+TEST(GemvPrecision, ComplexProductBorrowsMarkedDigitsOnlyForTheInPlaceKernel)
+{
+  using Z = complex<mpreal>;
+  DenseMatrix<Z> a(1, 2, low);
+  Vector<Z> x(2, low), y(1, high);
+  a[0, 0] = Z("2", "3", low);
+  a[0, 1] = Z("1", "-2", low);
+  x[0] = Z("5", "2", low);
+  x[1] = Z("7", "-1", low);
+  auto marked = assume_exact(a);
+  auto operand = uni20::detail::operand_at_precision(marked, high);
+  auto access = acquire_host_read_access_sync(operand);
+  auto values = cpu::detail::product_operand<Z>(access.mdspan());
+  EXPECT_EQ((&values[0, 1]), (&a[0, 1]));
+  EXPECT_EQ(precision_of(values[0, 1]), low);
+
+  auto check = [&](auto... selector) {
+    gemv(selector..., y, 1, marked, assume_exact(x), 0, high);
+    EXPECT_EQ(y[0], Z("9", "4", high));
+    EXPECT_EQ(y[0].precision(), high);
+  };
+  check();
+  check(CpuTilingBackend{});
+  check(CpuReferenceBackend{});
+  gemv(y, 1, conj(marked), assume_exact(x), 0, high);
+  EXPECT_EQ(y[0], Z("25", "2", high));
+  EXPECT_EQ(y[0].precision(), high);
+}
+
+TEST(GemvPrecision, ComplexDotsKeepPositiveRealZeroInGemmAndGemv)
+{
+  using Z = complex<mpreal>;
+  DenseMatrix<Z> a(1, 2, low), b(2, 1, low), c(1, 1, low);
+  Vector<Z> x(2, low), y(1, low);
+  a[0, 0] = Z("0", "1", low);
+  a[0, 1] = Z("-1", "0", low);
+  b[0, 0] = x[0] = Z("2", "0", low);
+  // The last term is (-1) * 0. The sign of the real zero selects a side of the atan cut.
+  gemm(c, 1, a, b, 0, low);
+  gemv(y, 1, a, x, 0, low);
+  EXPECT_EQ((c[0, 0]), Z("0", "2", low));
+  EXPECT_EQ(y[0], Z("0", "2", low));
+  EXPECT_FALSE(signbit(c[0, 0].real()));
+  EXPECT_FALSE(signbit(y[0].real()));
 }
 
 TEST(GemvPrecision, ExactRationalsRemainExact)

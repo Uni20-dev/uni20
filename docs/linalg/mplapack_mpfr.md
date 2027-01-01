@@ -106,12 +106,13 @@ backend boundary.
 
 `contract(output, alpha, a, b, axes, beta[, p])` follows these rules too.
 Direct and looped contractions use the default host GEMM order for their
-matrix products. Finite real arrays use the in-place product, including
-within regular batches and block contractions. If several contracted axes
-cannot collapse to one, the CPU can evaluate complete dots at the original
-strides. An explicit `DirectGemmContractionBackend{BlasBackend{}}` requests
-the provider for a direct matrix product. [Packed](tensor_contraction.md#packed-gemm)
-inputs keep their stored precisions until provider conversion. The async
+matrix products. At finite precision, ordinary real and complex arrays use
+the in-place product, including in regular batches and block contractions.
+If several contracted axes cannot collapse to one, the CPU can evaluate
+complete dot products at the original strides. An explicit
+`DirectGemmContractionBackend{BlasBackend{}}` requests the provider for
+a direct matrix product. [Packed inputs](tensor_contraction.md#packed-gemm)
+keep their stored precisions until provider conversion. The async
 overload resolves defaults within the readable input epochs. See
 [pairwise contraction](tensor_contraction.md) for layout support and the
 CPU reference path.
@@ -128,14 +129,28 @@ With zero `beta`, old output elements may be unset; with zero `alpha` or zero
 inner dimension, input elements are not numerically read. Shape requirements
 still apply. Output storage must not overlap either input.
 
-Use `gemm(BlasBackend{}, ...)` to request MPLAPACK explicitly. The
-default host selector first tries a [direct tiled loop](mdspan_dispatch.md#single-products-and-scheduled-batches)
-for ordinary real `mpreal` arrays, including marked inputs. It can change
-the last bits by fusing multiplication and addition. Complex GEMM still
-uses MPLAPACK by default when available. Synchronous and async `assign_product`
-use the same GEMM selector for runtime-precision scalars, with either a unit
-or an explicit coefficient. An explicit `BlasBackend{}` requests MPLAPACK.
-Runtime-precision GEMV uses the CPU kernels for both real and complex inputs.
+For GEMM and GEMV at finite precision, the default host selector first tries
+a [direct tiled loop](mdspan_dispatch.md#single-products-and-scheduled-batches)
+on ordinary arrays of `mpreal` or `complex<mpreal>`. It reads matching
+operands in place, including stored digits marked with `assume_exact`.
+Mixed types, conjugated inputs and other transformed views keep their
+element conversions on the provider or reference path.
+
+The real loop fuses multiplication and addition, which can change the last
+bits. On random complex matrices at 256 bits, the four fused component
+updates per term increased the root-mean-square error by up to about half
+a bit compared with a separate MPC multiply and add.
+
+The in-place complex kernel uses the component formula for multiplication
+without C Annex G infinity recovery. For example, `(inf, inf) * (1, 0)`
+can give `(NaN, NaN)` because both components include `inf * 0`.
+Select `CpuReferenceBackend{}` to retain MPC's handling of infinite factors,
+which gives `(inf, inf)` here. See also the
+[CUDA complex arithmetic policy](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics).
+
+Synchronous and async `assign_product` use the same GEMM selector for
+runtime-precision scalars, with either a unit or an explicit coefficient.
+Use `gemm(BlasBackend{}, ...)` to request MPLAPACK explicitly.
 
 When both inputs are wider than the operation, rounding the same entries
 for many output columns can cost more than packing them. Round once with

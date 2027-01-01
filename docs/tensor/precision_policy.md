@@ -161,8 +161,8 @@ all inputs are marked, pass a finite precision or supply it through the
 output with nonzero `beta`.
 
 For a vector residual at twice the working precision, start with a copy
-of the stored right-hand side. The real MPFR kernel reads the matrix and
-iterate in place. Complex GEMV converts one element at a time.
+of the stored right-hand side. For ordinary `mpreal` and `complex<mpreal>`
+arrays the CPU kernel reads the matrix and iterate in place.
 
 ```cpp
 auto p = Precision::bits(256);
@@ -170,11 +170,11 @@ auto r = at_precision(assume_exact(b), p);
 linalg::gemv(r, -1, assume_exact(A), assume_exact(x), 1, p);
 ```
 
-The direct real kernel rounds a wider operand before multiplication. It
-uses a fused multiply-add for each term, so the last bits can differ from
-a product rounded separately before addition. At twice the input precision
-the individual products of finite binary inputs fit exactly within the
-exponent range. The sum may still need rounding.
+The direct kernel rounds a wider operand before multiplication. It fuses
+each real component product with the running sum, so the last bits can
+differ from a product rounded separately before addition. At twice the
+input precision the individual real products of finite binary inputs fit
+exactly within the exponent range. The sum may still need rounding.
 
 ## Tolerances
 

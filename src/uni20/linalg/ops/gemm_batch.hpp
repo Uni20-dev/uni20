@@ -121,14 +121,14 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
   if (output.extent(0) == 0 || output.extent(1) == 0) return KernelAttempt::success;
   bool const empty_inputs = lhs.extent(1) == 0;
 #if UNI20_HAS_MPREAL
-  if constexpr (std::same_as<Backend, CpuTilingBackend> && std::same_as<S, mpreal> && sizeof...(P) == 1 &&
+  if constexpr (std::same_as<Backend, CpuTilingBackend> && cpu::detail::MpfrScalar<S> && sizeof...(P) == 1 &&
                 RankedStridedMdspanLike<C, 2> && RankedStridedMdspanLike<A, 2> && RankedStridedMdspanLike<B, 2> &&
                 detail::backend_type_acceptance<CpuTilingBackend, gemm_op, C&, S, A&, B&, S, P...>() !=
                     KernelTypeAcceptance::no)
   {
     if ((precision.is_exact() || ...) || !output.mapping().is_unique()) return KernelAttempt::unsupported_instance;
     auto direct = [&](auto& c, auto& a, auto& b) {
-      detail::real_product<false>(c, alpha, cpu::detail::product_operand<S>(a), cpu::detail::product_operand<S>(b),
+      detail::mpfr_product<false>(c, alpha, cpu::detail::product_operand<S>(a), cpu::detail::product_operand<S>(b),
                                   beta, precision...);
     };
     if (detail::gemm_batch::try_whole_products(op, output, lhs, rhs, true, direct)) return KernelAttempt::success;

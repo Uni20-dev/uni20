@@ -65,7 +65,7 @@ template <class Storage, KernelBackendSelector ExecutionSelector, class... Nativ
           return std::tuple_cat(entry(backends)...);
         };
         auto gemm_selector = [&](bool use_crossover) {
-          // Use the same in-place MPFR product as standalone GEMM. Keep the
+          // Use the same in-place MPFR/MPC product as standalone GEMM. Keep the
           // outer contraction fallbacks in the storage policy's original order.
           using Default = backend_selector_default<gemm_op, Storage>;
           if constexpr (std::same_as<Storage, HostStorage> &&

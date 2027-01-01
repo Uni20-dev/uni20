@@ -44,16 +44,8 @@ KernelAttempt execute(Operation const& operation, Output& output, S const& alpha
   auto output_access = acquire_host_write_access_sync(output);
   auto lhs_access = acquire_host_read_access_sync(lhs);
   auto rhs_access = acquire_host_read_access_sync(rhs);
-  // A diagonal contraction reads individual factors with arithmetic.read.
-  // Only add_product can consume the underlying marked digits directly.
-  auto operand = [](auto span) {
-    if constexpr (DiagonalMdspecLike<host_read_mdspan_t<Lhs>> || DiagonalMdspecLike<host_read_mdspan_t<Rhs>>)
-      return span;
-    else
-      return cpu::detail::product_operand<S>(span);
-  };
-  auto left = operand(lhs_access.mdspan());
-  auto right = operand(rhs_access.mdspan());
+  auto left = lhs_access.mdspan();
+  auto right = rhs_access.mdspan();
   cpu::contract(output_access.mdspan(), alpha, left, right, beta, operation.axes, std::move(arithmetic));
   return KernelAttempt::success;
 }
@@ -121,21 +113,25 @@ KernelAttempt try_kernel(CpuReferenceBackend, contract_op<LhsRank, RhsRank, Cont
 
 #if UNI20_HAS_MPREAL
 /// \brief Use the original strides when several contracted axes cannot form a GEMM.
-template <std::size_t L, std::size_t R, std::size_t K,
+template <std::size_t L, std::size_t R, std::size_t K, cpu::detail::MpfrScalar S,
           MutableRankedStridedMdspanLike<ContractionAxes<L, R, K>::output_rank> C, RankedStridedMdspanLike<L> A,
           RankedStridedMdspanLike<R> B>
-  requires(K > 1) && DefaultAccessorMdspanLike<C> && DefaultAccessorMdspanLike<A> && DefaultAccessorMdspanLike<B> &&
-          std::same_as<typename C::value_type, mpreal> && std::same_as<typename A::value_type, mpreal> &&
-          std::same_as<typename B::value_type, mpreal>
-consteval auto kernel_accepts_types(CpuTilingBackend, contract_op<L, R, K> const&, C&, mpreal const&, A&, B&,
-                                    mpreal const&, Precision)
+  requires(K > 1) && DefaultAccessorMdspanLike<C> && std::same_as<typename C::value_type, S> &&
+          std::same_as<typename A::value_type, S> && std::same_as<typename B::value_type, S>
+consteval auto kernel_accepts_types(CpuTilingBackend, contract_op<L, R, K> const&, C&, S const&, A&, B&, S const&,
+                                    Precision)
 {
-  return kernel_types_maybe;
+  using Left = decltype(cpu::detail::product_operand<S>(std::declval<A>()));
+  using Right = decltype(cpu::detail::product_operand<S>(std::declval<B>()));
+  if constexpr (DefaultAccessorMdspanLike<Left> && DefaultAccessorMdspanLike<Right>)
+    return kernel_types_maybe;
+  else
+    return kernel_types_no;
 }
 
-template <std::size_t L, std::size_t R, std::size_t K, class C, class A, class B>
-KernelAttempt try_kernel(CpuTilingBackend, contract_op<L, R, K> const& op, C& c, mpreal const& alpha, A& a, B& b,
-                         mpreal const& beta, Precision p)
+template <std::size_t L, std::size_t R, std::size_t K, class C, class S, class A, class B>
+KernelAttempt try_kernel(CpuTilingBackend, contract_op<L, R, K> const& op, C& c, S const& alpha, A& a, B& b,
+                         S const& beta, Precision p)
 {
   if (p.is_exact() || !c.mapping().is_unique()) return KernelAttempt::unsupported_instance;
   std::size_t elements = 1;
@@ -145,10 +141,12 @@ KernelAttempt try_kernel(CpuTilingBackend, contract_op<L, R, K> const& op, C& c,
   std::size_t k = 1;
   for (auto axis : op.axes.lhs_contracted)
     k *= a.extent(axis);
-  auto const scale = k == 0 ? mpreal(p) : alpha.at(p);
+  auto const scale = k == 0 ? S(p) : alpha.at(p);
   auto const old = beta.at(p);
+  auto left = cpu::detail::product_operand<S>(a);
+  auto right = cpu::detail::product_operand<S>(b);
   auto tile = [&](std::size_t first, std::size_t, std::size_t count, std::size_t) {
-    cpu::detail::ContractionLoop loop(c, scale, a, b, old, op.axes, cpu::detail::ProductArithmetic<mpreal>{p});
+    cpu::detail::ContractionLoop loop(c, scale, left, right, old, op.axes, cpu::detail::ProductArithmetic<S, true>{p});
     if (count == elements)
       loop.run();
     else

@@ -417,13 +417,14 @@ struct NarrowRangeScheduler : RecordingScheduler
     }
 };
 
-TEST(ExtendedGemmTiles, DefaultRealBatchSchedulesWholeEntriesAtCallerRange)
+TEST(ExtendedGemmTiles, DefaultMpfrBatchSchedulesWholeEntriesAtCallerRange)
 {
   NarrowRangeScheduler scheduler;
   auto selector = select_backend_for_storage<HostStorage>(gemm_batch_op{});
   using Case = test::PrecisionContext<mpreal, false, 173>;
   check_batch<Case>(scheduler, selector);
   check_batch<Case>(scheduler, selector, 32);
+  check_batch<test::PrecisionContext<mpreal, true, 173>>(scheduler, selector);
 }
 #endif
 

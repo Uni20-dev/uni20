@@ -29,9 +29,7 @@ TEST(BlockTensorPrecisionCoverage, ConfiguredCases)
   testing::Test::RecordProperty("runtime_metadata_and_exact",
                                 UNI20_HAS_MPREAL ? "supported" : "unavailable: MPFR disabled");
   testing::Test::RecordProperty("finite_real_complex_128_256",
-                                UNI20_HAS_MPLAPACK_MPREAL
-                                    ? "supported: tiled CPU GEMM for real, MPLAPACK GEMM for complex"
-                                    : "unavailable: MPLAPACK MPFR disabled");
+                                UNI20_HAS_MPREAL ? "supported: tiled CPU GEMM" : "unavailable: MPFR disabled");
   testing::Test::RecordProperty("finite_crossed_and_diagonal", UNI20_HAS_MPREAL
                                                                    ? "supported: tiled and reference CPU kernels"
                                                                    : "unavailable: MPFR disabled");
@@ -568,15 +566,13 @@ TEST(BlockTensorPrecision, ReductionsHaveThePrecisionOfTheirInputs)
   check.template operator()<mpreal>();
   check.template operator()<complex<mpreal>>();
 }
-#endif
 
-#if UNI20_HAS_MPLAPACK_MPREAL
 using Cases = testing::Types<PrecisionCase<PrecisionKind::mp128, false>, PrecisionCase<PrecisionKind::mp128, true>,
                              PrecisionCase<PrecisionKind::mp256, false>, PrecisionCase<PrecisionKind::mp256, true>>;
 template <class C> class MpfrBlockContraction : public PrecisionTest<C> {};
 TYPED_TEST_SUITE(MpfrBlockContraction, Cases);
 
-template <class C> struct ProductCount
+struct ProductCount
 {
     int calls = 0;
     linalg::dispatch_diagnostics::scoped_sink sink{[this](auto const& event) {
@@ -584,7 +580,7 @@ template <class C> struct ProductCount
       {
         ASSERT_TRUE(event.succeeded());
         ASSERT_TRUE(event.selected_backend());
-        EXPECT_EQ(*event.selected_backend(), C::is_complex ? "blas" : "cpu_tiling");
+        EXPECT_EQ(*event.selected_backend(), "cpu_tiling");
         ++calls;
       }
     }};
@@ -613,7 +609,7 @@ TYPED_TEST(MpfrBlockContraction, SparseWorklistAccumulatesAtOnePrecision)
     a.block(k010)[0, 0] = C::scalar(2);
     b.block(k000)[0, 0] = C::scalar(1);
     b.block(k100)[0, 0] = C::scalar(1);
-    ProductCount<C> count;
+    ProductCount count;
     auto result = contract_adjacent<2>(a, b);
     EXPECT_EQ(result.stored_block_count(), 1);
     EXPECT_EQ((result.block(g.k00)[0, 0]), expected);
@@ -678,7 +674,7 @@ TYPED_TEST(MpfrBlockContraction, AsyncBlocksCaptureLogicalPrecisionAndAwaitValue
   async::DebugScheduler scheduler;
   async::ScopedScheduler scoped(&scheduler);
   auto first_write = a.async_block(g.k00).write();
-  ProductCount<C> count;
+  ProductCount count;
   auto out = contract<1, 0>(a, b);
   scheduler.schedule(publish(std::move(first_write), std::move(first)));
   auto const& value = out.async_block(g.k00).get_wait(scheduler);

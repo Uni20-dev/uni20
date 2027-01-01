@@ -2,14 +2,14 @@
 
 /**
  * \file product_arithmetic.hpp
- * \brief Scalar reads and accumulation shared by CPU reference products.
+ * \brief Scalar reads and accumulation shared by CPU dot products.
  */
 
 #include <uni20/core/runtime_precision.hpp>
 
 #if UNI20_HAS_MPREAL
 #include <uni20/core/assume_exact.hpp>
-#include <uni20/core/mpreal.hpp>
+#include <uni20/core/mpcomplex.hpp>
 #endif
 
 #include <concepts>
@@ -20,9 +20,10 @@ namespace uni20::linalg::cpu::detail
 {
 
 // Fixed types use the original scalar expressions, including accessor conversions.
-template <class S> struct ProductArithmetic
+template <class S, bool InPlace = false> struct ProductArithmetic
 {
     static S zero() { return S{}; }
+    static void finish_dot(S&) {}
     static S read(auto&& value) { return static_cast<S>(std::forward<decltype(value)>(value)); }
 
     static void add_product(S& sum, auto&& a, auto&& b)
@@ -31,14 +32,26 @@ template <class S> struct ProductArithmetic
     }
 };
 
-template <class S>
+template <class S, bool InPlace>
   requires has_runtime_precision_v<S>
-class ProductArithmetic<S> {
+class ProductArithmetic<S, InPlace> {
+    static constexpr bool fused = InPlace || !is_complex_v<S>;
+#if UNI20_HAS_MPREAL
+    using Access = std::conditional_t<is_complex_v<S>, uni20::detail::mpcomplex_access, uni20::detail::mpreal_access>;
+#endif
+
   public:
     ProductArithmetic() = default;
     explicit ProductArithmetic(Precision p) : p_(p), term_(p), right_(p) {}
 
     S zero() const { return S(p_); }
+
+    static void finish_dot(S& sum)
+    {
+#if UNI20_HAS_MPREAL
+      if constexpr (InPlace && is_complex_v<S>) Access::finish_dot(sum);
+#endif
+    }
 
     S read(auto&& value) const
     {
@@ -52,9 +65,9 @@ class ProductArithmetic<S> {
     // A row panel can reuse the same right-hand entry for several dots.
     // The reference expires when the next right-hand entry is rounded.
     S const& right_factor(S const& value)
-      requires std::same_as<S, mpreal>
+      requires fused
     {
-      return value.is_exact() ? value : uni20::detail::mpreal_access::product_factor(value, right_);
+      return value.is_exact() ? value : Access::product_factor(value, right_);
     }
 #endif
 
@@ -72,11 +85,10 @@ class ProductArithmetic<S> {
                     std::same_as<std::remove_cvref_t<decltype(b)>, S>)
       {
 #if UNI20_HAS_MPREAL
-        if constexpr (std::same_as<S, mpreal>)
+        if constexpr (fused)
         {
           if (!a.is_exact() && !b.is_exact())
           {
-            using Access = uni20::detail::mpreal_access;
             return Access::add_product(sum, Access::product_factor(a, term_), Access::product_factor(b, right_));
           }
           // Retain the separate product and sum for rational inputs.
@@ -97,8 +109,7 @@ class ProductArithmetic<S> {
       }
       else
       {
-        // Materialize only proxies. A marked real on the other side may
-        // still have fewer bits than p.
+        // Materialize proxies before applying the scalar precision rules.
         if constexpr (!std::same_as<std::remove_cvref_t<decltype(a)>, S>)
           return this->add_product(sum, static_cast<S>(std::forward<decltype(a)>(a)), std::forward<decltype(b)>(b));
         else
@@ -115,7 +126,7 @@ class ProductArithmetic<S> {
         NoScratch() = default;
         explicit NoScratch(Precision) {}
     };
-    [[no_unique_address]] std::conditional_t<is_complex_v<S>, NoScratch, S> right_{};
+    [[no_unique_address]] std::conditional_t<fused, S, NoScratch> right_{};
 };
 
 } // namespace uni20::linalg::cpu::detail

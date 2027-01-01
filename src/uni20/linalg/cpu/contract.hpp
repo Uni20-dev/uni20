@@ -76,14 +76,14 @@ constexpr decltype(auto) element_at(Span& span, std::array<uni20::index_type, Ra
 }
 
 template <class OutputMdspan, class Scalar, class LhsMdspan, class RhsMdspan, std::size_t LhsRank, std::size_t RhsRank,
-          std::size_t ContractedRank>
+          std::size_t ContractedRank, class Arithmetic = ProductArithmetic<Scalar>>
 class ContractionLoop {
   public:
     using axes_type = ContractionAxes<LhsRank, RhsRank, ContractedRank>;
     static constexpr std::size_t output_rank = axes_type::output_rank;
 
     ContractionLoop(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, RhsMdspan& rhs, Scalar beta,
-                    axes_type const& axes, ProductArithmetic<Scalar> arithmetic)
+                    axes_type const& axes, Arithmetic arithmetic)
         : output_(output), alpha_(alpha), lhs_(lhs), rhs_(rhs), beta_(beta), axes_(axes),
           arithmetic_(std::move(arithmetic))
     {}
@@ -137,6 +137,7 @@ class ContractionLoop {
     {
       auto product = arithmetic_.zero();
       if (alpha_ != Scalar{}) this->accumulate_contracted(0, product);
+      arithmetic_.finish_dot(product);
 
       auto&& output_value = element_at(output_, output_indices_, std::make_index_sequence<output_rank>{});
       if (beta_ == Scalar{})
@@ -171,7 +172,7 @@ class ContractionLoop {
     RhsMdspan& rhs_;
     Scalar beta_;
     axes_type const& axes_;
-    [[no_unique_address]] ProductArithmetic<Scalar> arithmetic_;
+    [[no_unique_address]] Arithmetic arithmetic_;
     std::array<uni20::index_type, output_rank> output_indices_{};
     std::array<uni20::index_type, LhsRank> lhs_indices_{};
     std::array<uni20::index_type, RhsRank> rhs_indices_{};

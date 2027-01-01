@@ -84,13 +84,13 @@ calls infer precisions after awaiting input epochs.
 
 Direct and looped strategies forward runtime precision to each nested GEMM,
 including every loop slice's beta update. With `UNI20_BACKEND_BLAS=ON`,
-[packed GEMM](#packed-gemm) does the same. On the host, ordinary finite
-`mpreal` matrices use the same in-place product as [GEMM](mplapack_mpfr.md),
-including inputs marked with `assume_exact`. This also applies to regular
-batches and to individual products of block contractions. Each accumulator
-uses the operation precision. A fused multiply-add can change the last bits
-compared with MPLAPACK. Explicit BLAS strategies still request the provider,
-as does the default for supported finite `complex<mpreal>` layouts.
+[packed GEMM](#packed-gemm) does the same. At finite precision, ordinary
+host matrices of `mpreal` or `complex<mpreal>` use the same in-place product
+as [GEMM](mplapack_mpfr.md), including inputs marked with `assume_exact`.
+This also applies to regular batches and individual products of block
+contractions. Each accumulator uses the operation precision. Fused operations
+can change the last bits compared with MPLAPACK. Explicit BLAS strategies
+still request the provider.
 
 The CPU reference backend supports finite and exact
 products independently of MPLAPACK, including crossed axes and compressed
@@ -318,7 +318,8 @@ Packed cuBLAS accepts `double` and `complex<double>`. It also accepts
 cuTENSOR is enabled.
 
 When crossed contracted axes prevent a single K axis, `CpuTilingBackend`
-reads ordinary finite real `mpreal` arrays at their original strides.
+reads ordinary `mpreal` and `complex<mpreal>` arrays at their original strides
+for finite-precision products.
 It partitions the output at the [extended GEMM threshold](mdspan_dispatch.md#single-products-and-scheduled-batches).
 Each worker evaluates complete dot products in reference order with the
 caller's MPFR exponent range. This path needs no permutation buffers.
@@ -326,7 +327,7 @@ Custom accessors retain their existing provider or reference paths.
 
 With `UNI20_BACKEND_BLAS=OFF`, configured binary80 and MPFR/MPC GEMM
 adapters remain available to the direct and looped strategies. The CPU
-reference handles layouts left over after the in-place real product.
+reference handles layouts left over after the in-place product.
 
 The planner tries the free-axis orders of the destination and the corresponding
 input, and the paired contracted-axis orders of both inputs. It chooses the
