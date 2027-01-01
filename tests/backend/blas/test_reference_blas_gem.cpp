@@ -4,7 +4,10 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <complex>
+#include <limits>
+#include <thread>
 #include <vector>
 
 using namespace uni20;
@@ -249,4 +252,52 @@ TEST(BLAS_Wrapper, HermitianRankUpdatesRespectTriangleAndRealDiagonal)
   for (int j = 0; j < 2; ++j)
     for (int i = 0; i <= j; ++i)
       EXPECT_EQ(c[i + j * 2], alpha * a[i] * std::conj(b[j]) + std::conj(alpha) * b[i] * std::conj(a[j]));
+}
+
+TEST(BLAS_Wrapper, ConcurrentTransposedGemmWritesOnlyItsOutput)
+{
+  // OpenBLAS 0.3.32 shares an index table between threads for the last m % 4
+  // rows. It needs different leading dimensions to show.
+  constexpr uni20::blas_int columns = 20;
+  constexpr uni20::blas_int inner = 8;
+  std::vector<float> const a(inner * 15, 1.0f), b(columns * inner, 1.0f);
+  std::atomic<int> wrong = 0;
+  std::vector<std::thread> threads;
+  for (int id = 0; id < 8; ++id)
+    threads.emplace_back([&, id] {
+      for (int call = 0; call < 20000; ++call)
+      {
+        uni20::blas_int const rows = 1 + call % 15;
+        uni20::blas_int const stride = 16 + (call + id) % 7;
+        std::vector<float> c(stride * columns, -1.0f);
+        uni20::blas::gemm('T', 'T', rows, columns, inner, 1.0f, a.data(), inner, b.data(), columns, 0.0f, c.data(),
+                          stride);
+        bool correct = true;
+        for (uni20::blas_int i = 0; i < stride * columns; ++i)
+          correct = correct && c[i] == (i % stride < rows ? 8.0f : -1.0f);
+        if (!correct) ++wrong;
+      }
+    });
+  for (auto& thread : threads)
+    thread.join();
+  EXPECT_EQ(wrong, 0);
+}
+
+TEST(BLAS_Wrapper, TransposedGemmAppliesBetaToEveryRow)
+{
+  std::vector<float> const a{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}; // 2 x 5, op(a) is 5 x 2
+  std::vector<float> const b{1, 2, 3, 4};                    // 2 x 2
+  auto const nan = std::numeric_limits<float>::quiet_NaN();
+
+  std::vector<float> c(10, nan);
+  uni20::blas::gemm('T', 'T', 5, 2, 2, 1.0f, a.data(), 2, b.data(), 2, 0.0f, c.data(), 5);
+  EXPECT_EQ(c, (std::vector<float>{7, 15, 23, 31, 39, 10, 22, 34, 46, 58}));
+
+  c.assign(10, 1.0f);
+  uni20::blas::gemm('T', 'C', 5, 2, 2, 2.0f, a.data(), 2, b.data(), 2, 3.0f, c.data(), 5);
+  EXPECT_EQ(c, (std::vector<float>{17, 33, 49, 65, 81, 23, 47, 71, 95, 119}));
+
+  c.assign(10, 2.0f);
+  uni20::blas::gemm('T', 'T', 5, 2, 0, 1.0f, a.data(), 2, b.data(), 2, 3.0f, c.data(), 5);
+  EXPECT_EQ(c, std::vector<float>(10, 6.0f));
 }

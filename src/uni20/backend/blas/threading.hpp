@@ -24,6 +24,14 @@ namespace detail
 #if UNI20_BACKEND_BLIS || UNI20_BACKEND_OPENBLAS
 void initialize_blas_threads();
 #endif
+#if UNI20_BACKEND_OPENBLAS
+/// \brief Return whether concurrent small SGEMM calls with both operands transposed can corrupt memory.
+/// \details OpenBLAS 0.3.32 made an index table in its AVX-512 kernel static, so threads with
+///          different output strides overwrite each other's table.
+///          https://github.com/OpenMathLib/OpenBLAS/pull/5683
+/// \todo Add the upper version bound when a release contains the fix. Version 0.3.34 is still affected.
+bool sgemm_tt_has_race();
+#endif
 #if UNI20_BACKEND_MKL
 int set_mkl_local_threads(int threads);
 #endif
