@@ -8,6 +8,7 @@
 #include <uni20/backend/cuda/buffer.hpp>
 #include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/common/presentation.hpp>
+#include <uni20/core/numeric_limits.hpp>
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/backends/cublas/gemm.hpp>
@@ -397,7 +398,9 @@ template <uni20::cublas::GroupedGemmScalar S> void check_grouped_gemm(int device
   ASSERT_EQ(batch.size(), 3U);
 
   std::array<S, 11> input{1, 3, 2, 4, 2, 6, 4, 8, 2, 3, 5};
-  std::array<S, 10> output{1, 1, 1, 1, 1, 1, 1, 1, 4, 6};
+  // beta = 0 must overwrite the first two matrices without using old values.
+  auto const nan = uni20::numeric_limits<S>::quiet_NaN();
+  std::array<S, 10> output{nan, nan, nan, nan, nan, nan, nan, nan, 4, 6};
   uni20::cuda::StreamAllocation<S> x(stream, input.size(), pools);
   uni20::cuda::StreamAllocation<S> y(stream, output.size(), pools);
   auto const ptr = x.data();

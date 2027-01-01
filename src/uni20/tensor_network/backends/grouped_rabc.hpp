@@ -188,8 +188,9 @@ template <cublas::GroupedGemmScalar S> class GroupedRabc<S> {
       cuda::check(cudaMemcpyAsync(table.data(), pointers_.data(), pointers_.size() * sizeof(S*), cudaMemcpyHostToDevice,
                                   stream.native_handle()),
                   "upload grouped GEMM pointers", stream.device());
-      // The host table can be rebound as soon as this call returns. Only
-      // its upload must finish here. The products remain stream ordered.
+      // Wait for the pointer upload before the next call can rebind the
+      // host table. This also waits for the producers queued by the guards.
+      // The GEMMs below can still run after this call returns.
       stream.synchronize();
       std::size_t offset = 0;
       for (auto const& wave : waves_)

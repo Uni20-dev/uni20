@@ -4,6 +4,7 @@
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/storage/cuda_storage.hpp>
 #include <uni20/symmetry/block_tensor.hpp>
+#include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
@@ -211,7 +212,7 @@ TEST_F(CudaRabcContractionTest, PreparedWavesRebindPackedBlocksAndPreserveAccumu
   auto r1 = make_matrix_blocks<cuda_storage>(symmetry, space);
   auto prepared = uni20::tensor_network::prepare_rabc_contract(r0, plan, da, b0, dc);
   EXPECT_EQ(prepared.intermediate_count(), keys.size());
-  for (int pass = 0; pass < 3; ++pass)
+  for (int pass = 0; pass < 4; ++pass)
   {
     auto& db = pass == 1 ? b1 : b0;
     auto& result = pass == 1 ? r1 : r0;
@@ -226,12 +227,18 @@ TEST_F(CudaRabcContractionTest, PreparedWavesRebindPackedBlocksAndPreserveAccumu
     std::vector<uni20::linalg::dispatch_diagnostics::event> events;
     {
       uni20::linalg::dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
-      prepared(result, da, db, dc);
+      // A is real diagonal. Its adjoint has identical values but transposed
+      // strides. This declines after binding B, C and the intermediate writes.
+      // Reuse those same buffers for the next grouped application.
+      if (pass == 2)
+        prepared(result, uni20::adjoint(da), db, dc);
+      else
+        prepared(result, da, db, dc);
     }
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS && UNI20_CUBLAS_HAS_DGEMM_GROUPED_BATCHED
     if (runtime.device_resources(0).device().capabilities().memory_pools_supported)
     {
-      EXPECT_TRUE(selected_backend(events, "contract").empty());
+      EXPECT_EQ(selected_backend(events, "contract").empty(), pass != 2);
     }
 #endif
     copy_blocks(actual, result);
@@ -258,7 +265,7 @@ TEST_F(CudaRabcContractionTest, PreparedWavesRebindPackedBlocksAndPreserveAccumu
   for (uni20::index_type col = 0; col < last.extent(1); ++col)
     for (uni20::index_type row = 0; row < last.extent(0); ++row)
       EXPECT_DOUBLE_EQ((last[row, col]), 0.0);
-  EXPECT_DOUBLE_EQ((actual.block_by_ordinal(0)[0, 0]), 3.0);
+  EXPECT_DOUBLE_EQ((actual.block_by_ordinal(0)[0, 0]), 4.0);
 }
 
 TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsOnCuda)

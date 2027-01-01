@@ -152,3 +152,13 @@ The registered spin-half Heisenberg DMRG example exposes these policies as
 `--measurements=off`, `--measurements=coarse`, and
 `--measurements=detailed`. The switch selects separate template instantiations
 before entering the DMRG run.
+
+A detailed DMRG collector can define `synchronize_phase()`. DMRG then calls
+it before starting each measured bond phase or Krylov operation and again
+inside the timer after the operation returns. The ordinary detailed collector
+above has no such hook. The [Heisenberg example](../../examples/models/)
+supplies one on CUDA to wait for its device streams. This measures host wall
+time through completion and reduces overlap. Use it to attribute work to
+phases, including H inside the local eigensolver. Use the whole steady sweep
+with measurements off or coarse for throughput. Those modes add no phase
+waits, so queued work can finish during a later phase.
