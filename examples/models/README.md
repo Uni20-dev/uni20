@@ -217,9 +217,8 @@ Temperature is parsed as `T/Tc` and the critical coupling is computed at the
 selected precision.
 
 `uni20_models_tests` covers all configured arithmetic types, including MPFR at
-128 and 256 bits. At the requested MPFR precision, the middle contraction of
-the isometry update uses the tiled CPU GEMM kernel (`cpu_tiling`). The other
-contractions and the decompositions use MPLAPACK.
+128 and 256 bits. At the requested MPFR precision the contractions use the
+tiled CPU GEMM kernel (`cpu_tiling`) and the decompositions use MPLAPACK.
 The Onsager quadrature sample count remains a
 separate accuracy control. See [the HOTRG numerical contract](../../docs/tensor_network/dense_hotrg.md)
 for supported providers, reference regeneration, and precision coverage.

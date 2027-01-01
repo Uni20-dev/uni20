@@ -8,6 +8,7 @@
 
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/cpu/product_operand.hpp>
+#include <uni20/linalg/blas/gemm_tiles.hpp>
 #include <uni20/linalg/cpu/contract.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -118,4 +119,46 @@ KernelAttempt try_kernel(CpuReferenceBackend, contract_op<LhsRank, RhsRank, Cont
                                                cpu::detail::ProductArithmetic<S>{p});
 }
 
+#if UNI20_HAS_MPREAL
+/// \brief Use the original strides when several contracted axes cannot form a GEMM.
+template <std::size_t L, std::size_t R, std::size_t K,
+          MutableRankedStridedMdspanLike<ContractionAxes<L, R, K>::output_rank> C, RankedStridedMdspanLike<L> A,
+          RankedStridedMdspanLike<R> B>
+  requires(K > 1) && DefaultAccessorMdspanLike<C> && DefaultAccessorMdspanLike<A> && DefaultAccessorMdspanLike<B> &&
+          std::same_as<typename C::value_type, mpreal> && std::same_as<typename A::value_type, mpreal> &&
+          std::same_as<typename B::value_type, mpreal>
+consteval auto kernel_accepts_types(CpuTilingBackend, contract_op<L, R, K> const&, C&, mpreal const&, A&, B&,
+                                    mpreal const&, Precision)
+{
+  return kernel_types_maybe;
+}
+
+template <std::size_t L, std::size_t R, std::size_t K, class C, class A, class B>
+KernelAttempt try_kernel(CpuTilingBackend, contract_op<L, R, K> const& op, C& c, mpreal const& alpha, A& a, B& b,
+                         mpreal const& beta, Precision p)
+{
+  if (p.is_exact() || !c.mapping().is_unique()) return KernelAttempt::unsupported_instance;
+  std::size_t elements = 1;
+  for (std::size_t axis = 0; axis < C::rank(); ++axis)
+    elements *= c.extent(axis);
+  if (elements == 0) return KernelAttempt::success;
+  std::size_t k = 1;
+  for (auto axis : op.axes.lhs_contracted)
+    k *= a.extent(axis);
+  auto const scale = k == 0 ? mpreal(p) : alpha.at(p);
+  auto const old = beta.at(p);
+  auto tile = [&](std::size_t first, std::size_t, std::size_t count, std::size_t) {
+    cpu::detail::ContractionLoop loop(c, scale, a, b, old, op.axes, cpu::detail::ProductArithmetic<mpreal>{p});
+    if (count == elements)
+      loop.run();
+    else
+      loop.run_slice(first, count);
+  };
+  if (blas::detail::extended_gemm_runner(elements, 1, k))
+    blas::detail::execute_mpfr_product(elements, 1, tile);
+  else
+    tile(0, 0, elements, 1);
+  return KernelAttempt::success;
+}
+#endif
 } // namespace uni20::linalg

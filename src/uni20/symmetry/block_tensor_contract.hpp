@@ -663,6 +663,29 @@ void zero_unbound_pairwise_output_blocks(OutputTensor& output, Bindings const& b
   }
 }
 
+template <class Output, class Left, class Right, class Bindings>
+void schedule_pairwise_products(Output& output, Left const& left, Right const& right, Bindings const& bindings,
+                                Precision p)
+{
+  using Storage = typename Output::storage_policy;
+  auto const selector = [] {
+    if constexpr (has_runtime_precision_v<typename Output::value_type>)
+      return linalg::select_backend_for_storage<typename Storage::leaf_storage_policy>(linalg::gemm_op{});
+    else
+      return Storage::backend_selector();
+  }();
+  for (auto const& binding : bindings)
+  {
+    auto& block = output.async_block_by_ordinal(binding.result_ordinal);
+    auto const& a = left.async_block_by_ordinal(binding.left_ordinal);
+    auto const& b = right.async_block_by_ordinal(binding.right_ordinal);
+    if (binding.initializes_result)
+      linalg::assign_product(selector, block, a, b, p);
+    else
+      linalg::add_product(selector, block, a, b, p);
+  }
+}
+
 } // namespace detail
 
 /// \brief Contract an adjacent group of BlockTensor boundary factors.
@@ -854,20 +877,7 @@ auto contract(LeftTensor const& left, RightTensor const& right, std::optional<Pr
       left.symmetry(), std::move(result_codomain), std::move(result_domain), result_keys);
   detail::declare_block_output_precision(result, p);
 
-  for (auto const& binding : bindings)
-  {
-    auto& output_block = result.async_block_by_ordinal(binding.result_ordinal);
-    auto const& left_block = left.async_block_by_ordinal(binding.left_ordinal);
-    auto const& right_block = right.async_block_by_ordinal(binding.right_ordinal);
-    if (binding.initializes_result)
-    {
-      linalg::assign_product(selected_output_storage::backend_selector(), output_block, left_block, right_block, p);
-    }
-    else
-    {
-      linalg::add_product(selected_output_storage::backend_selector(), output_block, left_block, right_block, p);
-    }
-  }
+  detail::schedule_pairwise_products(result, left, right, bindings, p);
   return result;
 }
 
@@ -900,21 +910,7 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
 
   detail::bind_stored_pairwise_output(output, bindings);
   detail::zero_unbound_pairwise_output_blocks(output, bindings, p);
-  using storage_policy = typename std::remove_cvref_t<OutputTensor>::storage_policy;
-  for (auto const& binding : bindings)
-  {
-    auto& output_block = output.async_block_by_ordinal(binding.result_ordinal);
-    auto const& left_block = left.async_block_by_ordinal(binding.left_ordinal);
-    auto const& right_block = right.async_block_by_ordinal(binding.right_ordinal);
-    if (binding.initializes_result)
-    {
-      linalg::assign_product(storage_policy::backend_selector(), output_block, left_block, right_block, p);
-    }
-    else
-    {
-      linalg::add_product(storage_policy::backend_selector(), output_block, left_block, right_block, p);
-    }
-  }
+  detail::schedule_pairwise_products(output, left, right, bindings, p);
 }
 
 // Keep the remedies on the declaration line printed by C++23 compilers.
