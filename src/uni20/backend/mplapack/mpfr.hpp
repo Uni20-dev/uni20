@@ -17,19 +17,6 @@
 
 namespace uni20::mplapack
 {
-/// \brief Use the caller's MPFR exponent bounds while packing and executing one whole batch entry.
-/// \warning This guard belongs to one thread and cannot span a scheduler wait.
-class ScopedExponentRange {
-  public:
-    ScopedExponentRange(mpfr_exp_t emin, mpfr_exp_t emax) noexcept;
-    ~ScopedExponentRange();
-    ScopedExponentRange(ScopedExponentRange const&) = delete;
-    ScopedExponentRange& operator=(ScopedExponentRange const&) = delete;
-
-  private:
-    mpfr_exp_t emin_, emax_;
-};
-
 /// \brief Multiply packed column-major Uni20 real arrays at explicit precision.
 /// \details Provider objects and ambient precision are confined to the implementation.
 ///          Array sizes must match the dimensions. An optional synchronous runner

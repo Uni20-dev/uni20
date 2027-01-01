@@ -39,6 +39,12 @@ void validate_matrix_product_aliasing(OutputTensor& output, LhsTensor const& lhs
            "matrix product output must not alias an input tensor");
 }
 
+// Runtime products prepare the output here and dispatch GEMM. Fixed types
+// delegate output preparation to the assign_product kernel.
+template <class Output>
+using assign_product_dispatch_op =
+    std::conditional_t<has_runtime_precision_v<tensor_element_t<Output>>, gemm_op, assign_product_op>;
+
 // A pending async output and a synchronous destination need the same checks
 // before allocation. Resolve all inputs, including a coefficient that could
 // refer to the old output, before calling prepare_output.
@@ -92,7 +98,8 @@ template <MutableRankedTensorView<2> Output, RankedTensorView<2> A, RankedTensor
   requires detail::CompatibleMatrixProductTensors<Output, A, B> && ProductScalar<Alpha, tensor_element_t<Output>>
 void assign_product(Output&& output, A const& a, B const& b, Alpha const& alpha, std::optional<Precision> p = {})
 {
-  assign_product(select_backend(assign_product_op{}, output, a, b), std::forward<Output>(output), a, b, alpha, p);
+  auto selector = select_backend(detail::assign_product_dispatch_op<Output>{}, output, a, b);
+  assign_product(std::move(selector), std::forward<Output>(output), a, b, alpha, p);
 }
 
 /// \brief Apply assign_product with an exact unit coefficient and optional precision.
@@ -109,8 +116,7 @@ template <MutableRankedTensorView<2> Output, RankedTensorView<2> A, RankedTensor
   requires detail::CompatibleMatrixProductTensors<Output, A, B>
 void assign_product(Output&& output, A const& a, B const& b, std::optional<Precision> p = {})
 {
-  assign_product(select_backend(assign_product_op{}, output, a, b), std::forward<Output>(output), a, b,
-                 tensor_element_t<Output>{1}, p);
+  assign_product(std::forward<Output>(output), a, b, tensor_element_t<Output>{1}, p);
 }
 
 /// \brief Accumulate alpha * a * b into an existing fixed-shape output.

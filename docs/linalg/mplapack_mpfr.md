@@ -65,7 +65,7 @@ finite working precision. GEMM at
 the instance without reading or modifying elements, and normal dispatch falls
 through. Exact participating elements and coefficients then give an exact
 rational product. The CPU reference kernels support both exact and finite
-`gemm`, `assign_product` and `contract` with the scalar family alone, even
+`gemm`, `gemv`, `assign_product` and `contract` with the scalar family alone, even
 when `UNI20_BACKEND_MPLAPACK=OFF`.
 
 An all-exact solve requires an explicit finite override. A GEMM output with
@@ -124,9 +124,21 @@ With zero `beta`, old output elements may be unset; with zero `alpha` or zero
 inner dimension, input elements are not numerically read. Shape requirements
 still apply. Output storage must not overlap either input.
 
-Products accept `BlasBackend{}` as their first argument; square solves and
-reusable LU accept `LapackBackend{}`. The host storage selector chooses these
-families automatically. The scalar-specific kernels select MPLAPACK and keep
+Use `gemm(BlasBackend{}, ...)` to request MPLAPACK explicitly. The
+default host selector first tries a [direct tiled loop](mdspan_dispatch.md#single-products-and-scheduled-batches)
+for ordinary real `mpreal` arrays, including marked inputs. It can change
+the last bits by fusing multiplication and addition. Complex GEMM still
+uses MPLAPACK by default when available. Synchronous and async `assign_product`
+use the same GEMM selector for runtime-precision scalars, with either a unit
+or an explicit coefficient. An explicit `BlasBackend{}` requests MPLAPACK.
+Runtime-precision GEMV uses the CPU kernels for both real and complex inputs.
+
+When both inputs are wider than the operation, rounding the same entries
+for many output columns can cost more than packing them. Round once with
+`at_precision` before repeated products, or select `BlasBackend{}` to pack
+for an individual GEMM.
+
+Square solves and reusable LU accept `LapackBackend{}`. The scalar-specific kernels select MPLAPACK and keep
 its object representation and thread-local defaults at the provider boundary.
 There is no separate MPFR backend selector. `UNI20_BACKEND_BLAS=OFF` disables
 native BLAS kernels but does not disable explicitly configured MPLAPACK MPFR
@@ -192,7 +204,7 @@ Provider objects have their own representation and destination-preserving
 assignment policy. The adapter constructs actual provider arrays, copies through
 MPFR/MPC APIs, and returns owning Uni20 values. It never reinterprets Uni20 arrays
 as provider arrays and never converts through native floating point.
-GEMM borrows each compact column-major matrix with a default accessor
+MPLAPACK GEMM borrows each compact column-major matrix with a default accessor
 independently. It rounds exact or approximate inputs directly into provider
 objects at the operation precision. The adapter writes the result back
 through ordinary element assignment after the product finishes. A failure

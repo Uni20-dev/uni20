@@ -1109,7 +1109,15 @@ permits it. For example, a 64 × 64 result uses a 2 × 2 grid at two or four
 participants, 2 × 3 at three and 2 × 4 at eight. Remainders are distributed
 as for native BLAS.
 
-Binary128 uses direct BLAS descriptors. For binary80 and MPFR/MPC, GEMM
+For ordinary real `mpreal` arrays, `CpuTilingBackend` uses this grid for
+GEMM and for GEMV with one output column. Each tile holds at most 32
+running sums at a time. It reads the inputs directly, including stored
+digits marked with `assume_exact`, and uses the caller's MPFR exponent
+bounds. A wider input is rounded to the operation precision before each
+fused multiply-add. The inner index advances in the same order for every
+thread count. Exact operations use the reference path.
+
+Binary128 uses direct BLAS descriptors. For binary80 and MPFR/MPC, MPLAPACK GEMM
 checks A, B and C independently. A compact column-major host matrix with
 the default accessor lends its elements to the synchronous MPLAPACK
 adapter. Other views, including padded and conjugated matrices, use a
@@ -1142,14 +1150,18 @@ uses of `async::execute_batch`.
 
 Uniform batches of the extended types use the **32,768** threshold on
 `count * M * N * K`. Binary128 follows the direct batch rules, with no
-vendor grouped or strided call. The portable binary80 and MPFR/MPC adapters
-can schedule whole products for immediate host spans with default accessors
+vendor grouped or strided call. The default real MPFR kernel schedules
+whole products at this threshold even without BLAS or MPLAPACK. Each task
+reads its operands directly, uses the caller's MPFR exponent bounds and
+runs one product without submitting inner tiles. The portable binary80
+and packed MPFR/MPC adapters can also schedule whole products for
+immediate host spans with default accessors
 or conjugated inputs over default accessors. If there are fewer products
 than participants and each product reaches the threshold, the caller
 visits them in order and tiles each one. This keeps packing and the
 thread-local MPFR environment of a whole batch entry within one worker.
 Deferred access and other accessors keep their ordered loop. With one
-participant or no scheduler the packed adapters retain the serial loop.
+participant or no scheduler the caller runs the products in order.
 
 For a [looped host contraction](tensor_contraction.md) with multiple
 participants, the planner can prove independence across several regular

@@ -199,14 +199,6 @@ struct DecompositionAdapter
 
 } // namespace
 
-ScopedExponentRange::ScopedExponentRange(mpfr_exp_t emin, mpfr_exp_t emax) noexcept
-    : emin_(mpfr_get_emin()), emax_(mpfr_get_emax())
-{
-  gmpfrxx_mkII::detail::set_mpfr_default_exponent_range(emin, emax);
-}
-
-ScopedExponentRange::~ScopedExponentRange() { gmpfrxx_mkII::detail::set_mpfr_default_exponent_range(emin_, emax_); }
-
 void gemm(std::size_t m, std::size_t n, std::size_t k, mpreal const& alpha, std::span<mpreal const> a,
           std::span<mpreal const> b, mpreal const& beta, std::span<mpreal> c, Precision p, GemmTileRunner run)
 {

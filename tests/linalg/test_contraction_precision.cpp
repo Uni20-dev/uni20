@@ -5,6 +5,7 @@
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/ops/matrix_product.hpp>
+#include <uni20/mdspan/diagonal_accessor.hpp>
 #include <uni20/tensor/async.hpp>
 #include <uni20/tensor/reshape.hpp>
 
@@ -58,6 +59,67 @@ TEST(ContractionPrecision, MixedFixedInputsUseOutputArithmetic)
 }
 
 #if UNI20_HAS_MPREAL
+TEST(ContractionPrecision, ComplexProductConvertsMarkedRealOnEitherSide)
+{
+  using Z = complex<mpreal>;
+  auto const low = Precision::bits(64), p = Precision::bits(128);
+  DenseMatrix<Z> factor(1, 1, p);
+  factor[0, 0] = Z("5", "2", p);
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  for (bool mixed : {false, true})
+  {
+    SCOPED_TRACE(mixed);
+    // With mixed precision the first output can be written before the narrow entry is read.
+    DenseMatrix<mpreal> column(uninitialized, 2, 1), row(uninitialized, 1, 2);
+    column[0, 0] = row[0, 0] = mpreal(2, mixed ? p : low);
+    column[1, 0] = row[0, 1] = mpreal(3, low);
+    DenseMatrix<Z> left(2, 1, p), right(1, 2, p);
+    auto check = [&](auto const& l, auto const& r) {
+      EXPECT_EQ((l[0, 0]), Z("10", "4", p));
+      EXPECT_EQ((l[1, 0]), Z("15", "6", p));
+      EXPECT_EQ((r[0, 0]), Z("10", "4", p));
+      EXPECT_EQ((r[0, 1]), Z("15", "6", p));
+    };
+    linalg::contract(left, 1, assume_exact(column), factor, matrix_axes, 0);
+    linalg::contract(right, 1, factor, assume_exact(row), matrix_axes, 0);
+    check(left, right);
+
+    async::Async<DenseMatrix<mpreal>> a(column), b(row);
+    async::Async<DenseMatrix<Z>> z(factor), l(DenseMatrix<Z>(2, 1, p)), r(DenseMatrix<Z>(1, 2, p));
+    linalg::contract(l, 1, assume_exact(a), z, matrix_axes, 0);
+    linalg::contract(r, 1, z, assume_exact(b), matrix_axes, 0);
+    check(l.get_wait(scheduler), r.get_wait(scheduler));
+  }
+}
+
+TEST(ContractionPrecision, DiagonalWithMarkedDenseUsesStoredDigitsOnEitherSide)
+{
+  auto const low = Precision::bits(128), p = Precision::bits(256);
+  Tensor<mpreal, 1> entries(2, p);
+  entries[0] = mpreal(2, p);
+  entries[1] = mpreal(3, p);
+  auto span = make_diagonal_mdspan(dextents<index_type, 2>{2, 2}, std::as_const(entries).mdspan());
+  MdspecTensorView<decltype(span), decltype(span), HostStorage> diagonal{
+      span, span, uni20::detail::descriptor_precision_source(entries)};
+  DenseMatrix<mpreal> a(2, 2, low), out(2, 2, p);
+  a[0, 1] = mpreal(5, low);
+  a[1, 0] = mpreal(7, low);
+  auto check = [&](auto... selector) {
+    linalg::contract(selector..., out, 1, diagonal, assume_exact(a), matrix_axes, 0, p);
+    EXPECT_EQ((out[0, 1]), 10);
+    EXPECT_EQ((out[1, 0]), 21);
+    linalg::contract(selector..., out, 1, assume_exact(a), diagonal, matrix_axes, 0, p);
+    EXPECT_EQ((out[0, 1]), 15);
+    EXPECT_EQ((out[1, 0]), 14);
+    linalg::contract(selector..., out, 1, assume_exact(diagonal), assume_exact(a), matrix_axes, 0, p);
+    EXPECT_EQ((out[0, 1]), 10);
+    EXPECT_EQ((out[1, 0]), 21);
+  };
+  check();
+  check(linalg::CpuReferenceBackend{});
+}
+
 template <class S> class ProductCoefficients : public testing::Test {};
 using RuntimeCoefficients = testing::Types<mpreal, complex<mpreal>>;
 TYPED_TEST_SUITE(ProductCoefficients, RuntimeCoefficients);
