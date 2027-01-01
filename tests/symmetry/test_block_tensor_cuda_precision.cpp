@@ -1,5 +1,6 @@
 #include "block_tensor_test_indices.hpp"
 #include <gtest/gtest.h>
+#include <uni20/mdspan/layout_signed_stride.hpp>
 #include <uni20/symmetry/block_tensor_adjoint.hpp>
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
@@ -84,6 +85,31 @@ TEST_F(CudaBlockPrecision, DenseConversionUsesTheDescriptorAndOriginalResources)
   EXPECT_THROW((void)at_precision<cfloat>(device, native_precision<cdouble>()), std::invalid_argument);
 }
 
+TEST_F(CudaBlockPrecision, ConversionReadsReversedDeviceViews)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(ordinal), .stream_count = 2});
+  Tensor<double, 1> host(9);
+  for (index_type i = 0; i < 9; ++i)
+    host[i] = i + 0x1p-25;
+  auto const backing = to_device(host, resources);
+  auto view = [&]<std::size_t N>(std::array<index_type, N> shape, std::array<index_type, N> strides) {
+    auto base = mdspec_of(backing);
+    using Base = decltype(base);
+    using E = dextents<index_type, N>;
+    using Spec = mdspec<typename Base::element_type, E, layout_signed_stride, typename Base::accessor_type,
+                        typename Base::data_descriptor_type>;
+    Spec spec{base.data_descriptor().offset_by(1), typename Spec::mapping_type{E(shape), strides}, base.accessor()};
+    return MdspecTensorView<Spec, Spec, CudaStorage>{spec, spec};
+  };
+  auto vector = to_host(at_precision<float>(view(std::array<index_type, 1>{4}, {-1})));
+  for (index_type i = 0; i < 4; ++i)
+    EXPECT_EQ(vector[i], static_cast<float>(host[4 - i]));
+  auto matrix = to_host(at_precision<float>(view(std::array<index_type, 2>{2, 3}, {-4, 1})));
+  for (index_type i = 0; i < 2; ++i)
+    for (index_type j = 0; j < 3; ++j)
+      EXPECT_EQ((matrix[i, j]), static_cast<float>(host[5 - 4 * i + j]));
+}
+
 TEST_F(CudaBlockPrecision, PackedConversionAndProductsMatchHost)
 {
   uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(ordinal), .stream_count = 2});
@@ -99,7 +125,11 @@ TEST_F(CudaBlockPrecision, PackedConversionAndProductsMatchHost)
   static_assert(!MutableBlockTensorView<decltype(marked)>);
   auto wide = at_precision<double>(marked);
   EXPECT_EQ(&wide.allocation_context(), &resources);
-  expect_equal(wide, at_precision<double>(assume_exact(x)));
+  auto reference = at_precision<double>(assume_exact(x));
+  expect_equal(wide, reference);
+  expect_equal(at_precision<double>(adjoint(assume_exact(a))), adjoint(reference));
+  expect_equal(at_precision<double>(assume_exact(adjoint(a))), adjoint(reference));
+  expect_equal(contract(adjoint(assume_exact(a)), wide), contract(adjoint(reference), reference));
   expect_equal(at_precision<float>(b), at_precision<float>(y));
   auto double_out = contract(marked, b);
   EXPECT_EQ(&double_out.allocation_context(), &resources);
@@ -155,6 +185,10 @@ TEST_F(CudaBlockPrecision, LinearOperationsReadMarkedInputsAtTheirOwnPrecision)
   EXPECT_EQ(inner_product_host(marked, a), inner_product_host(x, x));
   EXPECT_EQ(inner_product(b, marked)[], inner_product(y, x)[]);
   EXPECT_EQ(norm_host(marked), norm_host(a));
+  auto transposed = adjoint(marked);
+  expect_equal(add(transposed, b), add(adjoint(x), y));
+  EXPECT_EQ(inner_product_host(transposed, a), inner_product_host(adjoint(x), x));
+  EXPECT_EQ(norm_host(transposed), norm_host(adjoint(a)));
 }
 
 TEST_F(CudaBlockPrecision, AlignedPayloadOffsetsChangeWithElementSize)
@@ -192,6 +226,10 @@ TEST_F(CudaBlockPrecision, AdjointAndComplexProductsKeepDiagonalStorage)
   auto reference = at_precision<cdouble>(assume_exact(x));
   expect_equal(wide, reference);
   expect_equal(dagger, adjoint(reference));
+  auto marked_dagger = at_precision<cdouble>(adjoint(assume_exact(a)));
+  static_assert(DiagonalBlockTensorView<decltype(marked_dagger)>);
+  EXPECT_EQ(marked_dagger.storage().buffer().size(), 3u);
+  expect_equal(marked_dagger, adjoint(reference));
   expect_equal(contract(marked, dagger), contract(reference, adjoint(reference)));
   Matrix<double> y(sym, Codomain{leg}, Domain{leg}, {first});
   y.block(first)[0, 1] = 1. + 0x1p-40;

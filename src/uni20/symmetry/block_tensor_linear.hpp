@@ -130,13 +130,23 @@ template <class S, bool Marked> struct round_linear_value
     }
 };
 
+// A mapped view such as adjoint(assume_exact(a)) holds the marker on each
+// block. Keep the mapping and conjugation when exposing its device accessor.
+template <TensorView Block> decltype(auto) linear_block_source(Block const& block)
+{
+  if constexpr (AssumedExactTensor<Block> && !ImmediateTensorView<Block>)
+    return stored_view(block, operand_mdspec(block));
+  else
+    return (block);
+}
+
 // Keep each block's mapping and read logical entries at the operation precision.
 // In particular a diagonal is still a diagonal and no block is materialized.
 template <class S, TensorView Block> decltype(auto) linear_operand(Block const& block, std::optional<Precision> p)
 {
   using From = tensor_element_t<Block>;
   if constexpr (!ImmediateTensorView<Block> || (std::same_as<From, S> && !has_runtime_precision_v<S>))
-    return (block);
+    return linear_block_source(block);
   else
   {
     constexpr bool marked = AssumedExactTensor<Block>;
@@ -1136,11 +1146,11 @@ template <PlanarBlockTensor Tensor>
   std::vector<real_type> partials(tensor.stored_block_count());
   if constexpr (!AsyncBlockTensorView<Tensor>)
   {
-    detail::execute_linear_block_batch(detail::block_execution_policy_t<Tensor>{}, tensor.stored_block_count(),
-                                       [&](std::size_t ordinal) {
-                                         auto block = tensor.block_by_ordinal(ordinal);
-                                         partials[ordinal] = detail::norm_block_host(block);
-                                       });
+    detail::execute_linear_block_batch(
+        detail::block_execution_policy_t<Tensor>{}, tensor.stored_block_count(), [&](std::size_t ordinal) {
+          auto block = tensor.block_by_ordinal(ordinal);
+          partials[ordinal] = detail::norm_block_host(detail::linear_block_source(block));
+        });
   }
   else
   {

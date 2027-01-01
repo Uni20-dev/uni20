@@ -138,7 +138,11 @@ auto permute_key(BlockKey<CoordinateCount> const& source, std::array<std::size_t
 template <auto Permutation, class Span> auto permute_block_spec(Span span)
 {
   if constexpr (reads_stored_digits<typename Span::accessor_type>)
-    return transform_view(stored_digits{}, permute_block_spec<Permutation>(without_stored_digits(span)));
+  {
+    auto permuted = permute_block_spec<Permutation>(without_stored_digits(span));
+    using A = unary_transform_accessor<stored_digits, decltype(permuted)>;
+    return with_operand_accessor(permuted, A(stored_digits{}, permuted));
+  }
   else if constexpr (PermutableMdspec<Span>)
     return permute_mdspec<Permutation>(std::move(span));
   else if constexpr (mdspan_needs_conjugation_v<Span>)

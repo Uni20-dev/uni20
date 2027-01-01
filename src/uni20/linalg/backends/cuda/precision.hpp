@@ -44,7 +44,7 @@ void convert_precision(Output const& output, Input const& input)
   uni20::detail::validate_cuda_descriptor_range(input);
   auto const iteration = make_multi_iteration_plan(std::tuple{output.mapping(), input.mapping()});
   LoweredElementwiseCopyPlan plan;
-  if (!try_lower_strided_elementwise_plan<elementwise_copy_maximum_rank>(iteration, plan))
+  if (!try_lower_strided_elementwise_plan<elementwise_copy_maximum_rank, true>(iteration, plan))
     throw std::invalid_argument("at_precision: unsupported CUDA strides");
   auto const out = output.data_descriptor();
   auto const in = input.data_descriptor();
