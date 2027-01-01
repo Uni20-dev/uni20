@@ -1,18 +1,11 @@
 # Dense BLAS/LAPACK Wrapper Coverage
 
-This document inventories dense BLAS/LAPACK components that were developed for
-projected Krylov problems and broader dense linear-algebra experiments. It is
-a provider/wrapper coverage survey, not the Krylov algorithm contract.
-
-Most broad utility rows below are retained in
-[`dense_subspace_unused.hpp`](../../src/uni20/krylov/dense_subspace_unused.hpp).
-That header is quarantined from the default Krylov API and is not used by the
-maintained projected-problem path. Dedicated ordinary-precision and optional
-MPLAPACK binary128 regression sources still compile and exercise the inventory;
-this coverage does not make those helpers a supported linalg API. Rows
-explicitly described as dispatched are supported linalg operations and lower
-through the [dense linalg layer](../../src/uni20/linalg/); the maintained Krylov
-path uses the subset required by its algorithms.
+The [dense linalg layer](../../src/uni20/linalg/) dispatches the matrix
+operations used by tensor algorithms and projected Krylov problems. This
+inventory distinguishes those operations from the lower-level calls in
+[the LAPACK adapter](../../src/uni20/backend/lapack/lapack.hpp).
+[Krylov algorithms](../krylov/algorithms.md) describes which projected
+solvers each method requires.
 
 The raw host BLAS interface provides `axpy` for single- and double-precision
 real and complex vectors. It uses the configured BLAS integer ABI and a
@@ -34,10 +27,6 @@ layout and provider crossovers. The CUDA adapter uses
 Both can loop over ordinary GEMM for the remaining instances. The portable batch
 can schedule binary80 and finite MPFR/MPC products and forwards the
 operation precision. See the [batch descriptor contract](mdspan_dispatch.md#uniform-gemm-batches).
-
-Keep this inventory synchronized with provider declarations and with any
-helpers promoted from the quarantined survey into operation-tag linalg
-backends.
 
 The optional [MPFR/MPC provider](mplapack_mpfr.md) uses explicit-precision
 provider arrays. It supplies real/complex GEMM through `BlasBackend`, and square
@@ -275,111 +264,56 @@ the project [Scalar Policy](../tensor/scalar_policy.md):
 | component | `s` | `d` | `c` | `z` | role |
 | --- | --- | --- | --- | --- | --- |
 | Dense vector and matrix primitives | yes | yes | yes | yes | Local BLAS-like operations over Krylov subspace data. |
-| Dense matrix norms | yes | yes | yes | yes | Active `matrix_norm_op` dispatch covers general maximum-entry, induced one/infinity, and Frobenius norms. LAPACK `lange` handles direct real layouts and complex Frobenius norms; the accessor-respecting CPU backend preserves mathematical complex-magnitude semantics for the remaining complex forms. CUDA reference supports all four norms on affine device views, with either a device scalar or an explicitly requested host result. Quarantined projected helpers additionally survey `lansy`/`lanhe` and `lantr`. |
+| Dense matrix norms | yes | yes | yes | yes | Active `matrix_norm_op` dispatch covers general maximum-entry, induced one/infinity, and Frobenius norms. LAPACK `lange` handles direct real layouts and complex Frobenius norms; the accessor-respecting CPU backend preserves mathematical complex-magnitude semantics for the remaining complex forms. CUDA reference supports all four norms on affine device views, with either a device scalar or an explicitly requested host result. |
 | Dense general linear solve | yes | yes | yes | yes | Active destructive `linear_solve_op` dispatch uses LAPACK `getrf`/`getrs` for compatible column-major workspaces and accessor-respecting pivoted Gaussian elimination as the native CPU fallback; runtime MPFR/MPC uses the shared CPU LU factor/solve implementation without MPLAPACK. `solve` preserves inputs; `solve_inplace` is strict and destructive; `solve_inplace_with_info` reports recoverable numerical failures. See [square solves](linear_solve.md). |
-| Dense real refined linear solve | yes | yes | n/a | n/a | Dense projected utility solve through LAPACK `getrf`/`getrs` followed by `gerfs`, returning forward/backward error estimates. |
-| Dense real expert linear solve | yes | yes | n/a | n/a | Dense projected utility solve through LAPACK `gesvx`, returning condition estimates, forward/backward error bounds, equilibration, and condition diagnostics. |
-| Dense real equilibration | yes | yes | n/a | n/a | Dense projected row/column scaling diagnostics through LAPACK `geequ`. |
 | Dense LU factorization and solve | yes | yes | yes | yes | Active `lu_factor_op`/`lu_solve_op` dispatch exposes owning reusable LU through LAPACK `getrf`/`getrs`, with a CPU reference fallback for native and MPFR/MPC scalars. Runtime CPU factorization and solves convert values to finite working precision and require no MPLAPACK. `slogdet` reduces these factors without forming the determinant product; see [LU](lu.md). |
-| Dense real general-band factorization and solve | yes | yes | n/a | n/a | Dense projected reusable general-band LU solve through LAPACK `gbtrf`/`gbtrs`. |
-| Dense real general-band refined solve | yes | yes | n/a | n/a | Dense projected general-band solve through LAPACK `gbtrf`/`gbtrs` followed by `gbrfs`, returning forward/backward error estimates. |
-| Dense real general-band expert solve | yes | yes | n/a | n/a | Dense projected general-band expert solve with condition and forward/backward error diagnostics through LAPACK `gbsvx`. |
-| Dense real general-band equilibration | yes | yes | n/a | n/a | Dense projected general-band row/column scaling diagnostics through LAPACK `gbequ`/`gbequb`. |
-| Dense real general-band reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected general-band one-norm reciprocal condition estimate through LAPACK `gbtrf`/`gbcon`. |
-| Dense real general tridiagonal solve, condition, and refinement | yes | yes | n/a | n/a | Dense projected reusable general tridiagonal LU solve plus diagnostics through LAPACK `gtsv`/`gttrf`/`gttrs`/`gtcon`/`gtrfs`/`gtsvx`. |
-| Dense general reciprocal condition estimate | yes | yes | yes | yes | Active `lu_rcond_op` provides one-/infinity-norm estimates from reusable factors through `gecon`; the older dense projected helper exposes one-norm only. |
-| Dense real triangular solve | yes | yes | n/a | n/a | Dense projected triangular solve through LAPACK `trtrs`. |
-| Dense real triangular refined solve | yes | yes | n/a | n/a | Dense projected triangular solve through LAPACK `trtrs` followed by `trrfs`, returning forward/backward error estimates. |
-| Dense real triangular inverse | yes | yes | n/a | n/a | Dense projected triangular inverse through LAPACK `trtri`. |
-| Dense real triangular reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected triangular one-norm reciprocal condition estimate through LAPACK `trcon`. |
-| Dense real Sylvester equation solve | yes | yes | n/a | n/a | Dense projected Sylvester equation solve through LAPACK `trsyl`, returning LAPACK's scale factor and perturbation diagnostic. |
-| Dense general inverse | yes | yes | yes | yes | Dense projected utility inverse through LAPACK `getrf`/`getri`. |
-| Dense real least-squares solve | yes | yes | n/a | n/a | Dense projected least-squares/minimum-norm solve through LAPACK `gels`. |
-| Dense SVD least-squares solve | yes | yes | yes | yes | Active `svd_least_squares_op` calls `gelss` with working-precision epsilon as the default relative cutoff, reporting rank and optional singular values. The quarantined real projected helper retains its separate `100 * epsilon()` policy. |
-| Dense real divide-and-conquer SVD least-squares solve | yes | yes | n/a | n/a | Dense projected least-squares solve with singular values and rank through LAPACK `gelsd`; default rank threshold is `100 * uni20::numeric_limits<Scalar>::epsilon()`. |
-| Dense real rank-revealing least-squares solve | yes | yes | n/a | n/a | Dense projected least-squares solve with column pivoting through LAPACK `gelsy`; default rank threshold is `100 * uni20::numeric_limits<Scalar>::epsilon()`. |
-| Dense real symmetric positive definite solve | yes | yes | n/a | n/a | Dense projected SPD solve through LAPACK `potrf`/`potrs`. |
-| Dense real symmetric positive definite factorization and solve | yes | yes | n/a | n/a | Dense projected reusable SPD Cholesky solve through LAPACK `potrf`/`potrs`. |
-| Dense real symmetric positive definite band solve, condition, and refinement | yes | yes | n/a | n/a | Dense projected reusable SPD band Cholesky solve plus diagnostics through LAPACK `pbsv`/`pbtrf`/`pbtrs`/`pbcon`/`pbrfs`/`pbsvx`. |
-| Dense real symmetric positive definite tridiagonal solve, condition, and refinement | yes | yes | n/a | n/a | Dense projected reusable SPD tridiagonal solve plus diagnostics through LAPACK `ptsv`/`pttrf`/`pttrs`/`ptcon`/`ptrfs`/`ptsvx`. |
-| Dense real symmetric positive definite refined solve | yes | yes | n/a | n/a | Dense projected SPD solve through LAPACK `potrf`/`potrs` followed by `porfs`, returning forward/backward error estimates. |
-| Dense real symmetric positive definite expert solve | yes | yes | n/a | n/a | Dense projected SPD expert solve with condition and forward/backward error diagnostics through LAPACK `posvx`. |
-| Dense real symmetric positive definite equilibration | yes | yes | n/a | n/a | Dense projected SPD symmetric scaling diagnostics through LAPACK `poequ`. |
-| Dense real symmetric positive definite reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected SPD one-norm reciprocal condition estimate through LAPACK `potrf`/`pocon`. |
-| Dense real symmetric positive definite factorized reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected SPD one-norm reciprocal condition estimate from reusable Cholesky factors through LAPACK `pocon`. |
-| Dense real symmetric positive definite inverse | yes | yes | n/a | n/a | Dense projected SPD inverse through LAPACK `potrf`/`potri`. |
-| Dense real pivoted Cholesky factorization | yes | yes | n/a | n/a | Dense projected positive-semidefinite rank-revealing Cholesky factorization through LAPACK `pstrf`. |
-| Dense real symmetric indefinite solve | yes | yes | n/a | n/a | Dense projected symmetric indefinite solve through LAPACK `sytrf`/`sytrs`. |
-| Dense real symmetric indefinite factorization and solve | yes | yes | n/a | n/a | Dense projected reusable Bunch-Kaufman solve through LAPACK `sytrf`/`sytrs`. |
-| Dense real symmetric indefinite refined solve | yes | yes | n/a | n/a | Dense projected symmetric indefinite solve through LAPACK `sytrf`/`sytrs` followed by `syrfs`, returning forward/backward error estimates. |
-| Dense real symmetric indefinite inverse | yes | yes | n/a | n/a | Dense projected symmetric indefinite inverse through LAPACK `sytrf`/`sytri`. |
-| Dense real symmetric indefinite expert solve | yes | yes | n/a | n/a | Dense projected symmetric indefinite expert solve with condition and forward/backward error diagnostics through LAPACK `sysvx`. |
-| Dense real symmetric indefinite reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected symmetric indefinite one-norm reciprocal condition estimate through LAPACK `sytrf`/`sycon`. |
-| Dense real symmetric indefinite factorized reciprocal condition estimate | yes | yes | n/a | n/a | Dense projected symmetric indefinite one-norm reciprocal condition estimate from reusable Bunch-Kaufman factors through LAPACK `sycon`. |
-| Compact QR factor application | yes | yes | yes | yes | LAPACK `ormqr` and `unmqr` apply the implicit Q to the leading left vectors of tall sectors. Real projected helpers use `ormqr`. |
+| Dense general reciprocal condition estimate | yes | yes | yes | yes | Active `lu_rcond_op` provides one-/infinity-norm estimates from reusable factors through `gecon`. |
+| Dense SVD least-squares solve | yes | yes | yes | yes | Active `svd_least_squares_op` calls `gelss` with working-precision epsilon as the default relative cutoff, reporting rank and optional singular values. |
+| Compact QR factor application | yes | yes | yes | yes | LAPACK `ormqr` and `unmqr` apply the implicit Q to the leading left vectors of tall sectors. |
 | Thin Q of a tall or square matrix | yes | yes | yes | yes | `orthonormal_basis_op` forms Q in the workspace with `geqrf` and `orgqr`/`ungqr`. |
 | Dense real/complex QR factorization | yes | yes | yes | yes | Active `qr_op` dispatch computes reduced QR through LAPACK `geqrf` and `orgqr`/`ungqr`. `qr_factorization` exposes destructive workspace semantics; `qr` preserves its input and returns owning column-major factors. |
-| Compact LQ factor application | yes | yes | yes | yes | LAPACK `ormlq` and `unmlq` apply the implicit Q to the leading rows of Vh for wide sectors. Real projected helpers use `ormlq`. |
+| Compact LQ factor application | yes | yes | yes | yes | LAPACK `ormlq` and `unmlq` apply the implicit Q to the leading rows of Vh for wide sectors. |
 | Dense real/complex LQ factorization | yes | yes | yes | yes | Active `lq_op` dispatch computes reduced LQ through LAPACK `gelqf` and `orglq`/`unglq`. `lq_factorization` exposes destructive workspace semantics; `lq` preserves its input and returns owning column-major factors. |
-| Dense real compact QL factor application | yes | yes | n/a | n/a | Dense projected Householder QL factor application through LAPACK `ormql`. |
-| Dense real QL factorization | yes | yes | n/a | n/a | Dense projected reduced QL through LAPACK `geqlf`/`orgql`. |
-| Dense real compact RQ factor application | yes | yes | n/a | n/a | Dense projected Householder RQ factor application through LAPACK `ormrq`. |
-| Dense real RQ factorization | yes | yes | n/a | n/a | Dense projected reduced RQ through LAPACK `gerqf`/`orgrq`. |
-| Dense real bidiagonal reduction | yes | yes | n/a | n/a | Dense projected bidiagonal reduction and orthogonal-factor materialization through LAPACK `gebrd`/`orgbr`. |
-| Dense real bidiagonal orthogonal-factor application | yes | yes | n/a | n/a | Dense projected bidiagonal Householder factor application through LAPACK `ormbr`. |
-| Dense real bidiagonal singular values | yes | yes | n/a | n/a | Dense projected bidiagonal singular values through LAPACK `bdsqr`. |
-| Dense real bidiagonal divide-and-conquer singular value decomposition | yes | yes | n/a | n/a | Dense projected bidiagonal SVD through LAPACK `bdsdc`, with optional explicit singular vectors. |
-| Dense selected real bidiagonal singular value decomposition | yes | yes | n/a | n/a | Dense projected selected bidiagonal SVD through LAPACK `bdsvdx`, using 0-based inclusive decreasing singular-value index ranges. |
-| Dense real pivoted QR factorization | yes | yes | n/a | n/a | Dense projected reduced QR with column pivoting through LAPACK `geqp3` and `orgqr`. |
-| Dense real Hessenberg reduction | yes | yes | n/a | n/a | Dense projected orthogonal Hessenberg reduction through LAPACK `gehrd`/`orghr`. |
-| Dense real Hessenberg orthogonal-factor application | yes | yes | n/a | n/a | Dense projected Hessenberg Householder factor application through LAPACK `ormhr`. |
-| Dense real symmetric tridiagonal reduction | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal reduction and Householder factor application through LAPACK `sytrd`/`orgtr`/`ormtr`. |
-| Dense symmetric tridiagonal eigenvalues | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigenvalues through LAPACK `sterf`. |
-| Dense symmetric tridiagonal divide-and-conquer eigensystem | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigensystem through LAPACK `stevd`. |
-| Dense selected symmetric tridiagonal eigensystem | yes | yes | n/a | n/a | Dense projected symmetric tridiagonal eigensystem through LAPACK `stevr` using 0-based inclusive index ranges. |
 | Dense singular value decomposition | yes | yes | yes | yes | Dispatched exact Tensor SVD through LAPACK `gesvd`, with singular-values-only, left-only, right-only, and complete APIs. `truncated_svd` is a separate dense policy layer with rank, cutoff, and discarded-weight criteria, rank-zero support, stable same-precision statistics, and preserving/consuming synchronous and Async forms. With the default driver, reduced consuming exact factors may adopt the input allocation through LAPACK overwrite jobs. Complex singular values use the underlying real scalar type. |
 | Dense divide-and-conquer singular value decomposition | yes | yes | yes | yes | Dispatched host `svd` with `SvdDriver::DivideAndConquer` uses LAPACK `gesdd` for paired reduced or full factors. `svd_left` and `svd_right` with that driver also use `gesdd` and return the requested factor. |
-| Dense selected singular value decomposition | yes | yes | yes | yes | Dense projected selected SVD through LAPACK `gesvdx`, using 0-based inclusive decreasing singular-value index ranges. Complex singular values use the underlying real scalar type. |
 | [Leading BlockTensor triplets](../symmetry/block_tensor.md#selecting-leading-sector-triplets) | yes | yes | yes | yes | `gebrd` reduces the sector or its square QR/LQ factor to real bidiagonal form. Values-only `bdsqr` preserves small values for selection and discarded weight. `bdsdc` supplies the vectors and `ormbr` or `unmbr` applies the reflectors to the requested vectors. |
-| Dense real symmetric eigensystem | yes | yes | n/a | n/a | Dense projected Hermitian reference or utility problem. |
+| Dense real symmetric eigensystem | yes | yes | n/a | n/a | The default host driver for `eigh` and `self_adjoint_eigh` uses LAPACK `syev`. |
 | Dense real divide-and-conquer symmetric eigensystem | yes | yes | n/a | n/a | Dispatched host `eigh` and `self_adjoint_eigh` with `EighDriver::DivideAndConquer` use LAPACK `syevd`. |
-| Dense real selected symmetric eigensystem | yes | yes | n/a | n/a | Dense projected Hermitian reference or utility problem through LAPACK `syevr` using 0-based inclusive index ranges. |
-| Dense generalized real symmetric eigensystem | yes | yes | n/a | n/a | Dense type-1 generalized Hermitian utility problem through LAPACK `sygv`. |
-| Dense generalized real divide-and-conquer symmetric eigensystem | yes | yes | n/a | n/a | Dense type-1 generalized Hermitian utility problem through LAPACK `sygvd`. |
-| Dense generalized real selected symmetric eigensystem | yes | yes | n/a | n/a | Dense type-1 generalized Hermitian utility problem through LAPACK `sygvx` using 0-based inclusive index ranges. |
-| Dense complex Hermitian eigensystem | n/a | n/a | yes | yes | Dense projected Hermitian reference or utility problem through LAPACK `heev`. |
+| Dense complex Hermitian eigensystem | n/a | n/a | yes | yes | The default host driver for `eigh` and `self_adjoint_eigh` uses LAPACK `heev`. |
 | Dense complex divide-and-conquer Hermitian eigensystem | n/a | n/a | yes | yes | Dispatched host `eigh` and `self_adjoint_eigh` with `EighDriver::DivideAndConquer` use LAPACK `heevd`. |
-| Dense complex selected Hermitian eigensystem | n/a | n/a | yes | yes | Dense projected Hermitian reference or utility problem through LAPACK `heevr` using 0-based inclusive index ranges. |
-| Dense generalized complex Hermitian eigensystem | n/a | n/a | yes | yes | Dense type-1 generalized Hermitian utility problem through LAPACK `hegv`. |
-| Dense generalized complex divide-and-conquer Hermitian eigensystem | n/a | n/a | yes | yes | Dense type-1 generalized Hermitian utility problem through LAPACK `hegvd`. |
-| Dense generalized complex selected Hermitian eigensystem | n/a | n/a | yes | yes | Dense type-1 generalized Hermitian utility problem through LAPACK `hegvx` using 0-based inclusive index ranges. |
 | Symmetric tridiagonal eigensystem | yes | yes | n/a | n/a | Dispatched Lanczos projected eigensystem through LAPACK `sterf` for eigenvalues-only and `steqr` for eigenvectors. |
 | Real nonsymmetric eigensystem | yes | yes | n/a | n/a | Dispatched Arnoldi Ritz extraction through LAPACK `geev`, including complex-pair unpacking. |
-| Real nonsymmetric expert eigensystem | yes | yes | n/a | n/a | Dense projected real nonsymmetric eigensystem through LAPACK `geevx`, returning balancing data and reciprocal eigenvalue/eigenvector condition estimates. |
-| Real nonsymmetric balancing and right-vector backtransform | yes | yes | n/a | n/a | Dense projected real nonsymmetric balancing helpers through LAPACK `gebal` and `gebak`. |
-| Generalized real nonsymmetric eigensystem | yes | yes | n/a | n/a | Dense projected real nonsymmetric matrix pencil through LAPACK `ggev`, preserving `alpha`/`beta` data and finite ratios. |
-| Generalized real nonsymmetric expert eigensystem | yes | yes | n/a | n/a | Dense projected real nonsymmetric matrix pencil through LAPACK `ggevx`, preserving `alpha`/`beta` data and returning balancing data and reciprocal condition estimates. |
-| Generalized real nonsymmetric balancing and right-vector backtransform | yes | yes | n/a | n/a | Dense projected real nonsymmetric pencil balancing helpers through LAPACK `ggbal` and `ggbak`. |
-| Generalized real Hessenberg reduction | yes | yes | n/a | n/a | Dense projected real QZ building block through LAPACK `gghrd`, assuming the second matrix is already upper triangular. |
-| Generalized real Hessenberg Schur factorization | yes | yes | n/a | n/a | Dense projected real QZ iteration through LAPACK `hgeqz`, assuming generalized Hessenberg/upper-triangular input. |
-| Generalized real Schur factorization | yes | yes | n/a | n/a | Dense projected real generalized Schur/QZ factorization through LAPACK `gges`, preserving `alpha`/`beta` data and finite ratios. |
-| Generalized real Schur reordering | yes | yes | n/a | n/a | Dense projected real generalized Schur/QZ block reordering through LAPACK `tgexc`, preserving aligned `alpha`/`beta` data. |
-| Generalized real Schur selected subspace condition estimates | yes | yes | n/a | n/a | Dense projected real generalized Schur/QZ selected deflating subspace through LAPACK `tgsen`, returning `PL`, `PR`, and F-norm `DIF` estimates. |
-| Generalized real Schur right eigenvectors | yes | yes | n/a | n/a | Dense projected real generalized Schur/QZ eigenvector extraction through LAPACK `tgevc`, unpacked into complex columns. |
-| Generalized real Schur eigenpair condition estimates | yes | yes | n/a | n/a | Dense projected real generalized Schur/QZ eigenvalue/eigenvector conditioning through LAPACK `tgsna`. |
 | Real Schur factorization and reordering | yes | yes | n/a | n/a | Dispatched real nonsymmetric implicit restart through LAPACK `gees` and `trexc`. |
 | Real Hessenberg Schur factorization | yes | yes | n/a | n/a | Dispatched projected upper-Hessenberg-to-real-Schur factorization through LAPACK `hseqr`. |
-| Real Schur selected subspace condition estimates | yes | yes | n/a | n/a | Dense projected real Schur block selection through LAPACK `trsen`, returning reciprocal eigenvalue-cluster and invariant-subspace condition estimates. |
-| Real Schur right eigenvectors | yes | yes | n/a | n/a | Dense projected real Schur eigenvector extraction through LAPACK `trevc`, unpacked into complex columns. |
-| Real Schur eigenpair condition estimates | yes | yes | n/a | n/a | Dense projected real Schur eigenvalue/eigenvector conditioning through LAPACK `trsna`. |
 | Complex nonsymmetric eigensystem | n/a | n/a | yes | yes | Dispatched Arnoldi Ritz extraction through LAPACK `geev`. |
 | Complex Schur factorization and reordering | n/a | n/a | yes | yes | Dispatched complex nonsymmetric implicit restart through LAPACK `gees` and `trexc`. |
+
+### Additional LAPACK entry points
+
+The checked [LAPACK wrappers](../../src/uni20/backend/lapack/lapack.hpp)
+also expose the following routines. Callers supply LAPACK storage, indices
+and workspaces. These rows describe provider coverage only. For instance,
+`trsyl` accepts matrices already in Schur form and returns a scale factor.
+
+| Family | Entry points |
+| --- | --- |
+| Structured norms and general solves | `lansy`, `lanhe`, `lantr`, `langb`, `geequ`, `gerfs`, `gesvx`, `getri` |
+| General band and tridiagonal systems | `gbsv`, `gbtrf`, `gbtrs`, `gbrfs`, `gbsvx`, `gbequ` (including power-of-two scaling), `gbcon`, `gtsv`, `gttrf`, `gttrs`, `gtcon`, `gtrfs`, `gtsvx` |
+| Triangular systems and Sylvester equations | `trtrs`, `trrfs`, `trtri`, `trcon`, `trsyl` |
+| Positive definite systems | `potrf`, `potrs`, `porfs`, `posvx`, `poequ`, `pocon`, `potri`, `pstrf` |
+| Positive definite band and tridiagonal systems | `pbsv`, `pbtrf`, `pbtrs`, `pbcon`, `pbrfs`, `pbsvx`, `ptsv`, `pttrf`, `pttrs`, `ptcon`, `ptrfs`, `ptsvx` |
+| Symmetric indefinite systems | `sytrf`, `sytrs`, `syrfs`, `sytri`, `sysvx`, `sycon` |
+| Least squares and factorizations | `gels`, `gelsd`, `gelsy`, `geqp3`, `geqlf`, `orgql`, `ormql`, `gerqf`, `orgrq`, `ormrq` |
+| Reductions and selected singular values | `gehrd`, `orghr`, `ormhr`, `sytrd`, `orgtr`, `ormtr`, `orgbr`, `bdsvdx`, `gesvdx` |
+| Tridiagonal, symmetric and Hermitian eigenproblems | `stevd`, `stevr`, `syevr`, `heevr`, `sygv`, `sygvd`, `sygvx`, `hegv`, `hegvd`, `hegvx` |
+| Real nonsymmetric eigenproblems and Schur analysis | `geevx`, `gebal`, `gebak`, `trsen`, `trevc`, `trsna` |
+| Real matrix pencils and generalized Schur analysis | `ggev`, `ggevx`, `ggbal`, `ggbak`, `gghrd`, `hgeqz`, `gges`, `tgexc`, `tgsen`, `tgevc`, `tgsna` |
 
 ## Optional MPLAPACK Binary128 Dense Inventory
 
 These rows are available only when `UNI20_ENABLE_FLOAT128=ON` and `UNI20_BACKEND_MPLAPACK=ON` and the configured
 MPLAPACK package provides a real binary128 type. This table covers dense
-provider/helper support; algorithm-level binary128 coverage remains in
+provider support. Algorithm-level binary128 coverage appears in
 [Krylov Algorithms](../krylov/algorithms.md).
 
 | component or entry point | `f128` | `cf128` | notes |
@@ -390,9 +324,8 @@ provider/helper support; algorithm-level binary128 coverage remains in
 | Compact QR and LQ factor application | yes | yes | `Rormqr`/`Cunmqr` and `Rormlq`/`Cunmlq` apply the implicit orthogonal or unitary factors. |
 | Bidiagonal SVD wrappers | yes | yes | `Rgebrd`/`Cgebrd`, real `Rbdsqr` and `Rbdsdc`, and `Rormbr`/`Cunmbr` are available. Binary128 BlockTensor truncation uses the full SVD. |
 | Dispatched SVD least squares and LU conditioning | yes | yes | `svd_least_squares_op` uses `Rgelss`/`Cgelss`; `lu_rcond_op` uses `Rgecon`/`Cgecon`, with shared precision probes. |
-| Tensor/linalg CPU helper probes | yes | n/a | Current probes cover dispatched real one-norm evaluation, dense solve, Q-only and reduced QR/LQ, tensor reductions, and matrix-exponential prescaling in binary128 over `uni20::DenseMatrix`. |
-| Broad dense projected real helper inventory | regression | n/a | Quarantined API inventory exercised by the optional MPLAPACK binary128 regression target. |
-| Dense projected complex eigensystem and Schur helper inventory | n/a | regression | Quarantined API inventory exercised by the optional MPLAPACK binary128 regression target. |
+| LAPACK workspace queries and optional arguments | yes | yes | [Adapter tests](../../tests/core/test_mplapack_binary128_workspace.cpp) exercise integer and logical workspaces, selection arrays and quick returns. |
+| Tensor/linalg CPU helper probes | yes | n/a | Current probes cover dispatched real one-norm evaluation, dense solve, Q-only and reduced QR/LQ, tensor reductions, and matrix-exponential increments and prescaling in binary128 over `uni20::DenseMatrix`. |
 | Symmetric tridiagonal projected eigensystem | yes | n/a | Uses MPLAPACK `Rsterf`/`Rsteqr`; this is the projected problem behind real and complex Hermitian Lanczos. |
 | Real nonsymmetric projected eigensystem and Schur kernels | yes | n/a | Active wrapper surface covers `Rgeev`, `Rgees`, `Rhseqr`, and `Rtrexc`. |
 | Complex nonsymmetric projected eigensystem and Schur kernels | n/a | yes | Active wrapper surface covers `Cgeev`, `Cgees`, and `Ctrexc`. |

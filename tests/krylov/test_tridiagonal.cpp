@@ -75,6 +75,13 @@ UNI20_PRECISION_TEST_FOR(SymmetricTridiagonalMatrix, OwnsMutableFixedSizeStorage
   EXPECT_EQ((matrix[0, 0]), C::real(1));
   EXPECT_EQ((matrix[1, 2]), C::real(1) / C::real(4));
   EXPECT_EQ((matrix.view()[2, 1]), C::real(1) / C::real(4));
+
+  auto const gap = C::gap();
+  matrix.diagonal[1] = C::real(1) + gap;
+  matrix.offdiagonal[0] = gap;
+  expect_equal(matrix[1, 1], C::real(1) + gap);
+  expect_equal(matrix.view()[0, 1], gap);
+  expect_equal(matrix.view()[1, 0], gap);
 }
 
 UNI20_PRECISION_TEST_FOR(SymmetricTridiagonalMatrix, CopyAndMoveRebindSpansToOwnedStorage, KrylovCases::Real)
