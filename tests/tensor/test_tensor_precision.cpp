@@ -14,6 +14,25 @@
 using namespace uni20;
 using namespace uni20::literals;
 
+TEST(TensorPrecision, TypedConversionUsesLogicalComponents)
+{
+  auto q = Precision::bits(256);
+  DenseMatrix<complex<double>> a(1, 1);
+  a[0, 0] = complex<double>(0.25, -0.125);
+  EXPECT_THROW((void)at_precision<complex<mpreal>>(a, q), std::invalid_argument);
+  auto raised = at_precision<complex<mpreal>>(assume_exact(conj(a)), q);
+  EXPECT_EQ(precision_of(raised), q);
+  EXPECT_EQ((raised[0, 0].real()), mpreal("1/4", q));
+  EXPECT_EQ((raised[0, 0].imag()), mpreal("1/8", q));
+  auto rounded = at_precision<complex<float>>(raised);
+  EXPECT_EQ((rounded[0, 0]), complex<float>(0.25f, 0.125f));
+  DenseMatrix<double> empty(0, 3);
+  EXPECT_THROW((void)at_precision<mpreal>(empty, q), std::invalid_argument);
+  auto wide = at_precision<mpreal>(assume_exact(empty), q);
+  EXPECT_EQ(precision_of(wide), q);
+  EXPECT_EQ(wide.extent(1), 3);
+}
+
 TEST(TensorPrecision, ElementsKeepThePrecisionOfTheirTensor)
 {
   auto p = Precision::bits(256), q = Precision::bits(80), high = Precision::bits(512);

@@ -31,8 +31,11 @@ right boundary states of a triangular MPO need not have the same auxiliary
 index.
 
 Use `BlockSpace` bonds and a `LocalSpace` auxiliary. The default output
-uses separate sparse host blocks. For packed CUDA storage, pass the device
-resources as the fourth argument to
+uses separate sparse host blocks. For `mpreal` or `complex<mpreal>`, supply
+a fourth argument `Precision p` for the boundary entries. The cache uses the
+precision of the corresponding MPS end site for each identity.
+
+For packed CUDA storage, pass the device resources as the fourth argument to
 `make_identity_mpo_environment<Scalar, PackedSparseBlockStorage<CudaStorage>>`.
 `MpoEnvironmentCache` uses the corresponding end site's allocation context
 for each boundary.

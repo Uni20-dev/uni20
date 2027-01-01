@@ -21,7 +21,7 @@ Binary128 validation is gated by `UNI20_ENABLE_FLOAT128=ON` and `UNI20_BACKEND_M
 installed MPLAPACK 3.0.0 or newer package with the binary128 component, or
 fetches the pinned 3.0.0 release. The optional validation currently
 covers scalar aliases and I/O, BLAS/LAPACK wrapper surfaces, tensor linear
-algebra probes, broad dense projected helper coverage, real and complex
+algebra probes, projected eigensystems, real and complex
 matrix-free eigensolvers, and projected exponential action. The gated probes
 also check that selected scalar-generic helpers use Uni20's real scalar traits
 rather than relying only on `std::floating_point`.
@@ -31,7 +31,9 @@ The solver regressions in `uni20_krylov_tests` and the DMRG Lanczos tests in
 and [Krylov test domains](../../tests/krylov/krylov_precision.hpp). For example,
 `KrylovSymmetricLanczos/RealFloat128.SolvesDiagonalLargestAlgebraicProblem`
 runs in the ordinary solver executable when MPLAPACK binary128 is enabled.
-The separate binary128 target retains the broad dense helper inventory.
+The same executable checks Schur reconstruction and reordering, tridiagonal
+residuals and small spectral gaps. The separate `uni20_mplapack_binary128_tests`
+target checks the LAPACK adapter's workspace and optional argument handling.
 The dense matrix exponential suite also runs its typed tests for real and
 complex binary128 when configured.
 
@@ -52,6 +54,12 @@ MPFR and MPC cases use 128 and 256 bits.
 | Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
+The separate `uni20_models_tests` suite checks four-site U(1) sweeps with
+`float80`, complex `float80` when its SVD is available, and both MPFR and
+MPC at 128 and 256 bits. The 256-bit three-site test limits the bond dimension to
+one and checks the discarded weight against `(1 - 1/sqrt(5))/2` in both
+directions. These tests require the corresponding MPLAPACK kernels.
+
 ## Native Solver Coverage
 
 This table records the ordinary default-build coverage for `s`, `d`, `c`, and
@@ -61,100 +69,13 @@ table below lists additional precision checks.
 | algorithm | `s` | `d` | `c` | `z` | tests |
 | --- | --- | --- | --- | --- | --- |
 | Dense vector/matrix primitives | yes | yes | yes | yes | `KrylovDenseLinalg` |
-| Dense real matrix norms | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseReal*MatrixNorms` |
 | Dense matrix exponential, including complex multipliers | yes | yes | yes | yes | `MatrixExponentialTypedTest`, including `ComplexTimeProducesComplexExponential` |
-| Dense real linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealLinearSystemWithPivoting` |
-| Dense real refined linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.RefinesDenseRealLinearSystemWithDiagnostics` |
-| Dense real expert linear solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealExpertLinearSystemWithDiagnostics` |
-| Dense real equilibration | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseRealEquilibration` |
-| Dense real LU factorization and solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesFromDenseRealLuFactorization` |
-| Dense real general-band norm, equilibration, solve, refined/expert solve, and condition estimate | yes | yes | n/a | n/a | ordinary `s`/`d` dense-subspace tests; binary128 coverage is listed in the optional table below |
-| Dense real general tridiagonal solve, condition, and refinement | yes | yes | n/a | n/a | ordinary `s`/`d` dense-subspace tests; binary128 coverage is listed in the optional table below |
-| Dense real reciprocal condition estimate | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesDenseRealReciprocalConditionNumber` |
-| Dense real triangular solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealTriangularSystem` |
-| Dense real triangular refined solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.RefinesDenseRealTriangularSystemWithDiagnostics` |
-| Dense real triangular inverse | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.InvertsDenseRealTriangularMatrix` |
-| Dense real triangular reciprocal condition estimate | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesDenseRealTriangularReciprocalConditionNumber` |
-| Dense real Sylvester equation solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealSylvesterEquation` |
-| Dense real inverse | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.InvertsDenseRealMatrix` |
-| Dense real least-squares solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealLeastSquaresProblem` |
-| Dense real SVD least-squares solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSvdLeastSquaresProblem` |
-| Dense real divide-and-conquer SVD least-squares solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseDivideAndConquerSvdLeastSquaresProblem` |
-| Dense real rank-revealing least-squares solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRankRevealingLeastSquaresProblem` |
-| Dense real symmetric positive definite solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSymmetricPositiveDefiniteSystem` |
-| Dense real symmetric positive definite factorization and solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSymmetricPositiveDefiniteSystemFromFactorization` |
-| Dense real symmetric positive definite band solve, condition, and refinement | yes | yes | n/a | n/a | ordinary `s`/`d` dense-subspace tests; binary128 coverage is listed in the optional table below |
-| Dense real symmetric positive definite tridiagonal solve, condition, and refinement | yes | yes | n/a | n/a | ordinary `s`/`d` dense-subspace tests; binary128 coverage is listed in the optional table below |
-| Dense real symmetric positive definite refined solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.RefinesDenseSymmetricPositiveDefiniteSystemWithDiagnostics` |
-| Dense real symmetric positive definite expert solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSymmetricPositiveDefiniteExpertSystemWithDiagnostics` |
-| Dense real symmetric positive definite equilibration | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseSymmetricPositiveDefiniteEquilibration` |
-| Dense real symmetric positive definite reciprocal condition estimate | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesDenseSymmetricPositiveDefiniteReciprocalConditionNumber` |
-| Dense real symmetric positive definite factorized reciprocal condition estimate | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesDenseSymmetricPositiveDefiniteFactorizedReciprocalConditionNumber` |
-| Dense real symmetric positive definite inverse | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.InvertsDenseSymmetricPositiveDefiniteMatrix` |
-| Dense real pivoted Cholesky factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDensePivotedCholeskyFactorization`, `ReportsRankDeficientPivotedCholeskyFactorization` |
-| Dense real symmetric indefinite solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSymmetricIndefiniteSystem` |
-| Dense real symmetric indefinite factorization and solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSymmetricIndefiniteSystemFromFactorization` |
-| Dense real symmetric indefinite refined solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.RefinesDenseSymmetricIndefiniteSystemWithDiagnostics` |
-| Dense real symmetric indefinite inverse | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.InvertsDenseSymmetricIndefiniteMatrix` |
-| Dense real symmetric indefinite expert solve | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseSymmetricIndefiniteExpertSystemWithDiagnostics` |
-| Dense real symmetric indefinite reciprocal condition estimate | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesDenseSymmetricIndefiniteReciprocalConditionNumber` |
-| Dense real symmetric indefinite factorized reciprocal condition estimate | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesDenseSymmetricIndefiniteFactorizedReciprocalConditionNumber` |
-| Dense real compact QR factor application | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.AppliesCompactRealQrFactorization` |
-| Dense real QR factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesReducedRealQrFactorization` |
-| Dense real compact LQ factor application | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.AppliesCompactRealLqFactorization` |
-| Dense real LQ factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesReducedRealLqFactorization` |
-| Dense real compact QL factor application | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.AppliesCompactRealQlFactorization` |
-| Dense real QL factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesReducedRealQlFactorization` |
-| Dense real compact RQ factor application | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.AppliesCompactRealRqFactorization` |
-| Dense real RQ factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesReducedRealRqFactorization` |
-| Dense real bidiagonal reduction | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealBidiagonalReduction*` |
-| Dense real bidiagonal orthogonal-factor application | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.AppliesRealBidiagonalOrthogonalFactors` |
-| Dense real bidiagonal singular values | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealBidiagonalSingularValues` |
-| Dense real bidiagonal divide-and-conquer singular value decomposition | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealBidiagonalDivideAndConquerSvd` |
-| Dense selected real bidiagonal singular value decomposition | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesSelectedRealBidiagonalSvd` |
-| Dense real pivoted QR factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesReducedRealPivotedQrFactorization` |
-| Dense real Hessenberg reduction | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealHessenbergReductionAndOrthogonalFactor` |
-| Dense real Hessenberg orthogonal-factor application | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.AppliesRealHessenbergOrthogonalFactor` |
-| Dense real symmetric tridiagonal reduction | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealSymmetricTridiagonalReductionAndOrthogonalFactor` |
-| Dense symmetric tridiagonal eigenvalues | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesSymmetricTridiagonalEigenvalues` |
-| Dense symmetric tridiagonal divide-and-conquer eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesSymmetricTridiagonalDivideAndConquerEigensystem` |
-| Dense selected symmetric tridiagonal eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesSelectedSymmetricTridiagonalEigenvectors` |
-| Dense real singular value decomposition | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseRealSingularValueDecomposition` |
-| Dense real divide-and-conquer singular value decomposition | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesDenseRealDivideAndConquerSingularValueDecomposition` |
-| Dense selected real singular value decomposition | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesSelectedDenseRealSingularValueDecomposition` |
-| Dense real symmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealSymmetric*` |
-| Dense real divide-and-conquer symmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseRealSymmetricDivideAndConquerEigenvectors` |
-| Dense real selected symmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesSelectedDenseRealSymmetricEigenvectors` |
-| Dense generalized real symmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseGeneralizedRealSymmetricEigenvectors` |
-| Dense generalized real divide-and-conquer symmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesDenseGeneralizedRealSymmetricDivideAndConquerEigenvectors` |
-| Dense generalized real selected symmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesSelectedDenseGeneralizedRealSymmetricEigenvectors` |
-| Dense complex Hermitian eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesDenseComplexHermitianEigenvectors` |
-| Dense complex divide-and-conquer Hermitian eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesDenseComplexHermitianDivideAndConquerEigenvectors` |
-| Dense complex selected Hermitian eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesSelectedDenseComplexHermitianEigenvectors` |
-| Dense generalized complex Hermitian eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesDenseGeneralizedComplexHermitianEigenvectors` |
-| Dense generalized complex divide-and-conquer Hermitian eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesDenseGeneralizedComplexHermitianDivideAndConquerEigenvectors` |
-| Dense generalized complex selected Hermitian eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesSelectedDenseGeneralizedComplexHermitianEigenvectors` |
-| Dense symmetric tridiagonal eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesSymmetricTridiagonal*` |
-| Dense real nonsymmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesRealNonsymmetric*` |
-| Dense real nonsymmetric expert eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesRealNonsymmetricExpertEigenvectorsWithDiagnostics` |
-| Dense real nonsymmetric balancing and right-vector backtransform | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.BalancesRealNonsymmetricMatrixAndBacktransformsRightVectors` |
-| Dense generalized real nonsymmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesRealGeneralizedNonsymmetricDiagonalEigenvectors` |
-| Dense generalized real nonsymmetric expert eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SolvesRealGeneralizedNonsymmetricExpertEigenvectorsWithDiagnostics` |
-| Dense generalized real nonsymmetric balancing and right-vector backtransform | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.BalancesRealGeneralizedNonsymmetricPencilAndBacktransformsRightVectors` |
-| Dense generalized real Hessenberg reduction | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealGeneralizedHessenbergReduction` |
-| Dense generalized real Hessenberg Schur factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealGeneralizedHessenbergSchurDecomposition` |
-| Dense generalized real Schur factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealGeneralizedSchurDecomposition` |
-| Dense generalized real Schur reordering | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ReordersRealGeneralizedSchurBlocks` |
-| Dense generalized real Schur selected subspace condition estimates | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SelectsRealGeneralizedSchurSubspaceWithConditionEstimates` |
-| Dense generalized real Schur right eigenvectors | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealGeneralizedSchurRightEigenvectors` |
-| Dense generalized real Schur eigenpair condition estimates | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesRealGeneralizedSchurEigenpairConditioning` |
-| Dense real Schur and reordering | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealSchur*`, `ReordersRealSchur*` |
-| Dense real Hessenberg Schur factorization | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealHessenbergSchurDecomposition` |
-| Dense real Schur selected subspace condition estimates | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.SelectsRealSchurSubspaceWithConditionEstimates` |
-| Dense real Schur right eigenvectors | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.ComputesRealSchurRightEigenvectors` |
-| Dense real Schur eigenpair condition estimates | yes | yes | n/a | n/a | `KrylovDenseSubspaceTypedTest.EstimatesRealSchurEigenpairConditioning` |
-| Dense complex nonsymmetric eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.SolvesComplexNonsymmetricEigenvalues` |
-| Dense complex Schur and reordering | n/a | n/a | yes | yes | `KrylovDenseSubspaceComplexTypedTest.ComputesComplexSchur*`, `ReordersComplexSchur*` |
+| Tridiagonal eigenvalues and eigenvectors | yes | yes | n/a | n/a | `KrylovDenseSubspace.TridiagonalEigenpairsResolveSmallGap`, `TridiagonalOrdersDisconnectedBlocksAtScale` |
+| Real nonsymmetric eigensystem | yes | yes | n/a | n/a | `KrylovDenseSubspace.SolvesRealNonsymmetricProjection`, `RealEigenvaluesWithoutVectors` |
+| Real Schur form and reordering | yes | yes | n/a | n/a | `KrylovDenseSubspace.RealSchurPreservesComplexBlocks`, `ComputesLayoutRightSchurForLogicalMatrix`, `ReordersRealSchurComplexBlockAsUnit`, `RealSchurAndReorderResolveSmallGap` |
+| Real Hessenberg Schur form | yes | yes | n/a | n/a | `KrylovDenseSubspace.RealHessenbergSchurResolvesSmallGap`, `RealSchurPreservesComplexBlocks` |
+| Complex nonsymmetric eigensystem | n/a | n/a | yes | yes | `KrylovDenseSubspace.SolvesComplexNonsymmetricProjection`, `ComplexTriangularEigenvaluesAndSchurForm` |
+| Complex Schur form and reordering | n/a | n/a | yes | yes | `KrylovDenseSubspace.ComplexTriangularEigenvaluesAndSchurForm`, `ReordersComplexSchurEntries`, `ComplexSchurAndReorderResolveSmallGap` |
 | Full, restarted, transformed and generalized Lanczos | yes | yes | yes | yes | `KrylovSymmetricLanczos`, `KrylovHermitianLanczos` |
 | Krylov range limits | yes | yes | yes | yes | `KrylovRange` |
 | Full and Schur-restarted Arnoldi | yes | yes | yes | yes | `KrylovNonsymmetricArnoldi` |
@@ -202,18 +123,29 @@ matrix-vector products on a four-site open chain in the one-down-spin sector
 with dense diagonalization and the exact energy $-1/4-\sqrt{2}/2$.
 It also checks the normalized vector and its residual. This exercises the
 local eigensolver independently of MPS/MPO contractions and truncation.
+The graded Hermitian test checks the imaginary part of later projected
+diagonals and rejects a non-Hermitian diagonal at each scale. The breakdown
+test puts a small coupling after a much larger diagonal and checks the
+iteration count across the same scales.
 
 `KrylovRange` tests basis directions and Ritz values from subnormal
 starts through magnitudes close to the largest finite value. It covers
 both norm interfaces, singular mass matrices, the Euclidean retry for
 a start with an unrepresentable metric norm, and subnormal residuals.
 For non-diagonal mass matrices the tests cover overflow with opposite
-signs and a positive squared norm that rounds negative. An eight-node
+signs and a positive squared norm that rounds negative. In every Lanczos
+precision a dense rank-one metric exercises cancellation in the application
+of the metric itself. An indefinite metric must reject a negative residual
+square with either norm interface and with a fused metric product. An eight-node
 finite-element test uses a backend `metric_inner_product` and checks
 both ends of the spectrum against the sine modes, with direct and
 shift-invert operators across the exponent range.
 The fixed-precision cases also check both shift signs, implicit QR
 similarity and the unit floor in the departure from normality.
+The projected action tests distinguish overflow in the exponential at exact
+breakdown, overflow in the error estimate with a finite action and overflow
+during reconstruction with finite coefficients. Both norm interfaces cover
+the throwing and status-returning modes.
 Across all twelve scalar cases, `TaylorNonfiniteIteratesRespectThrowOption`
 checks both norm interfaces with an invalid initial vector, a NaN
 matrix-vector product and an overflowing action. For the wider exponent
@@ -253,14 +185,9 @@ part of the ordinary default test matrix. They check that the scalar-generic
 paths genuinely operate at the configured binary128 precision and do not
 silently collapse to double precision.
 
-The native solver entry points are intended to mirror the ordinary precision
-coverage where the scalar category makes sense: real solver paths gain `f128`,
-complex solver paths gain `cf128`, and Hermitian paths gain both. The broad
-dense projected helper inventory remains quarantined in
-`dense_subspace_unused.hpp`, but its dedicated regression source is compiled in
-the optional MPLAPACK binary128 test executable. See
-[Dense BLAS/LAPACK Wrapper Coverage](../linalg/dense_blas_lapack_coverage.md) for
-that provider/helper inventory.
+The shared Krylov tests instantiate `f128` and `cf128` for the supported
+projected problems. See [Dense BLAS/LAPACK Wrapper Coverage](../linalg/dense_blas_lapack_coverage.md)
+for the underlying routines.
 
 | algorithm or surface | `f128` | `cf128` | tests |
 | --- | --- | --- | --- |
@@ -274,9 +201,7 @@ that provider/helper inventory.
 | Exact Tensor SVD | yes | yes | `MplapackBinary128CpuOpsTest.ExactSvdPreservesRealAndComplexBinary128Values`, `AsyncSvdTest.SupportsConfiguredFloat128Backend` |
 | Reduced Tensor QR and LQ | yes | n/a | `MplapackBinary128CpuOpsTest.ReducedQrAndLqPreserveBinary128Values` |
 | BlockTensor SVD and finite two-site DMRG | yes | yes | `SpinHalfHeisenbergDmrgFloat128Example`, `SpinHalfHeisenbergDmrgComplexFloat128Example`; the analytic four-site energy check requires fp128 agreement beyond double precision. |
-| Broad dense projected real helper inventory | regression | n/a | Quarantined API inventory exercised by `MplapackBinary128DenseSubspaceTest.*`. |
-| Dense projected complex eigensystem and Schur helper inventory | n/a | regression | Quarantined API inventory exercised by `MplapackBinary128DenseSubspaceTest.*`. |
-| Symmetric tridiagonal projected eigensystem | yes | n/a | `NumericalKrylov/RealFloat128.ProjectedTridiagonalResolvesGap` |
+| Symmetric tridiagonal projected eigensystem | yes | n/a | `NumericalKrylov/RealFloat128.ProjectedTridiagonalResolvesGap`, `KrylovDenseSubspace/RealFloat128.TridiagonalEigenpairsResolveSmallGap` |
 | Krylov range limits | yes | yes | `KrylovRange/{Real,Complex}Float128` |
 | Scaled Taylor exponential action | yes | yes | `KrylovExponential/{Real,Complex}Float128`, `KrylovExponentialTaylorAction/RealFloat128` |
 | Symmetric/Hermitian Lanczos, full projection | yes | yes | `NumericalKrylov/{Real,Complex}Float128.LanczosResolvesGapAndResidual` |

@@ -28,16 +28,11 @@ template <typename Scalar> struct TridiagonalEigensystem
     uni20::DenseMatrix<Scalar> eigenvectors;
 };
 
-/// \brief Eigenvalues and optional eigenvectors of a dense real symmetric matrix.
-
 template <uni20::LapackReal Real> struct RealNonsymmetricEigensystem
 {
     std::vector<uni20::complex<Real>> eigenvalues;
     uni20::DenseMatrix<uni20::complex<Real>> right_eigenvectors;
 };
-
-/// \brief Expert eigensystem diagnostics for a dense real nonsymmetric matrix.
-/// \tparam Real Underlying real precision.
 
 template <uni20::LapackReal Scalar> struct RealSchurBlock
 {
@@ -46,8 +41,6 @@ template <uni20::LapackReal Scalar> struct RealSchurBlock
     uni20::complex<Scalar> first_eigenvalue{};
     uni20::complex<Scalar> second_eigenvalue{};
 };
-
-/// \brief Generalized real Schur decomposition of a dense real matrix pencil.
 
 template <uni20::LapackReal Real> struct ComplexNonsymmetricEigensystem
 {
@@ -286,19 +279,6 @@ std::vector<Scalar> symmetric_tridiagonal_eigenvalues(std::vector<Scalar> diagon
 {
   return symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), false, p).eigenvalues;
 }
-
-/// \brief Solve a real symmetric tridiagonal eigensystem through LAPACK `stevd`.
-///
-/// \details Uses the divide-and-conquer symmetric tridiagonal eigensystem
-///          driver. `diagonal` has length `n`; `subdiagonal` has length
-///          `n - 1`. Eigenvalues are returned in ascending order. If
-///          `compute_vectors` is true, `eigenvectors` is an `n`-by-`n`
-///          column-major matrix whose columns are the normalized eigenvectors.
-/// \tparam Scalar Real scalar type satisfying `uni20::LapackReal`.
-/// \param diagonal Main diagonal of the tridiagonal matrix.
-/// \param subdiagonal Subdiagonal/superdiagonal entries.
-/// \param compute_vectors Whether to compute eigenvectors.
-/// \return Eigenvalues and, optionally, eigenvectors.
 
 template <uni20::LapackReal Scalar>
 RightRealSchurDecomposition<Scalar> real_schur_layout_right(RightMatrix<Scalar> matrix, bool compute_vectors)
@@ -560,14 +540,6 @@ RealSchurDecomposition<Scalar> reorder_real_schur(RealSchurDecomposition<Scalar>
   return result;
 }
 
-/// \brief Move selected real Schur blocks to the leading invariant subspace and estimate conditioning.
-/// \details Uses LAPACK `trsen` with `JOB='B'`, returning reciprocal condition
-///          estimates for the selected eigenvalue cluster and invariant
-///          subspace. Selection is by Schur block, so real-arithmetic 2x2
-///          complex-conjugate blocks cannot be split accidentally.
-/// \tparam Scalar Real scalar type satisfying `uni20::LapackReal`.
-/// \param decomposition Real Schur decomposition to reorder and diagnose.
-
 template <uni20::LapackReal Real>
 RightComplexSchurDecomposition<Real>
 reorder_complex_schur_layout_right(RightComplexSchurDecomposition<Real> decomposition,
@@ -685,23 +657,6 @@ RealNonsymmetricEigensystem<Real> real_nonsymmetric_eigensystem(uni20::DenseMatr
 
   return result;
 }
-
-/// \brief Solve a dense real nonsymmetric eigensystem through LAPACK `geevx`.
-///
-/// \details The expert driver balances the matrix (`BALANC='B'`) and computes
-///          reciprocal condition estimates for both eigenvalues and right
-///          eigenvectors (`SENSE='B'`). It computes left and right eigenvectors
-///          internally because LAPACK needs them for these estimates. The input
-///          matrix is copied because LAPACK overwrites it. If right
-///          eigenvectors are requested, real eigenvectors are returned as
-///          complex vectors with zero imaginary part, and complex conjugate
-///          pairs are unpacked from LAPACK's adjacent real-vector
-///          representation.
-/// \tparam Real Real scalar type satisfying `uni20::LapackReal`.
-/// \param matrix Real square matrix in column-major local storage.
-/// \param compute_right_vectors Whether to compute right eigenvectors.
-/// \return Complex eigenvalues, optional right eigenvectors, balancing data,
-///         and reciprocal condition estimates.
 
 template <uni20::LapackReal Real>
 ComplexNonsymmetricEigensystem<Real> complex_nonsymmetric_eigensystem(uni20::DenseMatrix<uni20::detail::standard_complex<Real>> matrix,

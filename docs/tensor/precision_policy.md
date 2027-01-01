@@ -129,6 +129,11 @@ program.
 
 ## Several tensors
 
+For [host block tensors](../symmetry/block_tensor_prototype.md#working-precision),
+`contract(assume_exact(a), b)` uses the stored `float` digits of `a` at the
+`double` precision of `b`, while `contract(a, at_precision<float>(b))` works
+in `float`.
+
 If two tensors have different finite precisions and you pass none, you get an
 error, although one of them could be rounded. Otherwise a whole calculation
 could drop to the lower precision unnoticed. Choose one of these:
@@ -167,10 +172,15 @@ exponent range. The sum may still need rounding.
 
 ## Tolerances
 
-GMRES, LU and least squares use tolerances only for comparisons. A tolerance
-may have fewer bits than the operation. Tanh-sinh quadrature requires its
-tolerances at the working precision. A number that enters the result, such as
-the matrix norm in a condition estimate, follows the usual input rule.
+Comparison tolerances in GMRES, LU, least squares and DMRG may have any
+precision. This also applies to the [SVD truncation thresholds](operations.md#svd-truncation-and-degenerate-clusters)
+and the relative tolerance for spectral clusters. The library uses the
+stored value rounded to the working precision. For example, a 256-bit DMRG
+sweep accepts a 53-bit maximum discarded weight.
+
+Tanh-sinh quadrature requires its tolerances at the working precision.
+A number that enters the result, such as the matrix norm in a condition
+estimate, follows the usual input rule.
 
 ## What the rule does not do
 

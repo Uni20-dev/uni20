@@ -430,9 +430,9 @@ TEST(DenseHotrgCoverage, ConfiguredScalars)
                                                                    : "unavailable: MPLAPACK binary80 disabled");
   testing::Test::RecordProperty("fp128", UNI20_HAS_MPLAPACK_FLOAT128 ? "supported: MPLAPACK"
                                                                      : "unavailable: MPLAPACK binary128 disabled");
-  testing::Test::RecordProperty("mpreal_128_256", UNI20_HAS_MPLAPACK_MPREAL
-                                                      ? "supported: MPLAPACK GEMM and decompositions"
-                                                      : "unavailable: MPLAPACK MPFR disabled");
+  testing::Test::RecordProperty(
+      "mpreal_128_256", UNI20_HAS_MPLAPACK_MPREAL ? "supported: tiled CPU and MPLAPACK GEMM, MPLAPACK decompositions"
+                                                  : "unavailable: MPLAPACK MPFR disabled");
   testing::Test::RecordProperty("complex", "inapplicable: real HOTRG example");
 }
 } // namespace

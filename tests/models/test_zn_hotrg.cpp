@@ -906,8 +906,10 @@ template <class C> typename C::real_type ring_tolerance()
 // The solver's account of a read: it reports every level converged, and its largest residual within the stop.
 template <class C, class Spectrum> void expect_converged_ring(Spectrum const& ring)
 {
-  EXPECT_TRUE(ring.converged);
-  EXPECT_TRUE(ring.residual <= ring_stop<C>()) << "residual " << format_scalar(ring.residual);
+  EXPECT_TRUE(ring.all_converged());
+  auto const residual = ring.max_residual();
+  ASSERT_TRUE(residual);
+  EXPECT_TRUE(*residual <= ring_stop<C>()) << "residual " << format_scalar(*residual);
 }
 
 // The two leading levels block_ring_levels reads in one sector, against the dense sector
@@ -1090,6 +1092,56 @@ TYPED_TEST(ZnHotrg, TwistFollowsTheGroup)
                std::invalid_argument);
 }
 
+TYPED_TEST(ClockPottsRun, ArnoldiReportsEachLevelOfTheSameSector)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // Keep only T[0,d;d,0]. The neutral, zero-momentum ring of two tensors
+  // is diagonal on 00, (14 + 41) and (23 + 32), with eigenvalues
+  // 1, 4 epsilon and 0. Arnoldi resolves the first before breakdown.
+  auto t = potts_model::block_vertex<R>(5, C::real(1)).tensor;
+  auto const horizontal = charge_labels::charges_of(t.codomain().template space<0>());
+  auto const vertical = charge_labels::charges_of(t.codomain().template space<1>());
+  for (auto const& key : t.stored_keys())
+  {
+    R value{};
+    if (horizontal[key.coordinate(0)] == 0 && horizontal[key.coordinate(3)] == 0)
+    {
+      int const d = vertical[key.coordinate(1)];
+      if (d == 0) value = R(1);
+      if (d == 1 || d == 4) value = R(2) * math::sqrt(C::epsilon());
+    }
+    t.block(key)[0, 0, 0, 0] = value;
+  }
+
+  auto const sectors = clock_potts::read_ring_levels(t, 2, 5, 2, 0);
+  auto const& ring = sectors.at(0);
+  ASSERT_EQ(ring.eigenvalues.size(), 2u);
+  expect_error_at_most(ring.eigenvalues[0], R(1), R(16) * C::epsilon());
+  EXPECT_LE(math::abs(ring.eigenvalues[1]), R(16) * C::epsilon());
+  EXPECT_EQ(ring.converged, (std::vector<bool>{true, false}));
+  EXPECT_FALSE(ring.all_converged());
+  ASSERT_EQ(ring.residuals.size(), 2u);
+  ASSERT_TRUE(ring.residuals[0] && ring.residuals[1]);
+  EXPECT_NE(*ring.residuals[0], *ring.residuals[1]);
+  EXPECT_EQ(ring.max_residual(), std::max(ring.residuals[0], ring.residuals[1]));
+}
+
+TYPED_TEST(ClockPottsRun, NonzeroResidualWithoutAScaleHasNoRatio)
+{
+  using R = typename TypeParam::real_type;
+  using hotrg::detail::relative_ring_residual;
+  EXPECT_EQ(relative_ring_residual(R(0), R(0)), R(0));
+  EXPECT_EQ(relative_ring_residual(R(1), R(4)), R(1) / R(4));
+  hotrg::ring_spectrum<R> ring;
+  ring.residuals = {R(0), relative_ring_residual(R(1), R(0))};
+  EXPECT_FALSE(ring.residuals[1]);
+  auto const missing = ring.max_residual(R(1));
+  EXPECT_FALSE(missing);
+  ring.residuals = {R(1)};
+  EXPECT_FALSE(ring.max_residual(missing));
+}
+
 // The example's ring reader works on the storage of its tensor: parallel packed blocks here, device blocks in
 // tests/symmetry/test_zn_hotrg_cuda.cpp.
 TYPED_TEST(ClockPottsRun, RingReaderTakesTheStorageOfTheTensor)
@@ -1112,7 +1164,13 @@ TYPED_TEST(ClockPottsRun, RingReaderTakesTheStorageOfTheTensor)
       // The ring of one vertex has one state in each charge.
       ASSERT_EQ(reference.size(), blocks == 1 ? 1u : 2u);
       ASSERT_EQ(values.size(), reference.size());
-      EXPECT_TRUE(levels[charge].converged);
+      EXPECT_TRUE(levels[charge].all_converged());
+      ASSERT_EQ(levels[charge].converged.size(), values.size());
+      ASSERT_EQ(levels[charge].residuals.size(), values.size());
+      for (auto const& residual : levels[charge].residuals)
+      {
+        EXPECT_EQ(residual.has_value(), blocks != 1);
+      }
       for (std::size_t k = 0; k < reference.size(); ++k)
         expect_error_at_most(values[k], reference[k], ring_tolerance<C>() * reference[0]);
     }

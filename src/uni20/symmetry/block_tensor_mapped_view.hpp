@@ -137,7 +137,9 @@ auto permute_key(BlockKey<CoordinateCount> const& source, std::array<std::size_t
 
 template <auto Permutation, class Span> auto permute_block_spec(Span span)
 {
-  if constexpr (PermutableMdspec<Span>)
+  if constexpr (reads_stored_digits<typename Span::accessor_type>)
+    return transform_view(stored_digits{}, permute_block_spec<Permutation>(without_stored_digits(span)));
+  else if constexpr (PermutableMdspec<Span>)
     return permute_mdspec<Permutation>(std::move(span));
   else if constexpr (mdspan_needs_conjugation_v<Span>)
     return uni20::conj(permute_block_spec<Permutation>(uni20::conj(span)));
@@ -203,14 +205,17 @@ class BlockTensorAllocationContextBinding<
     context_type* context_;
 };
 
-// The precision binding of a BlockTensor, or of a mapped view over one. A BlockTensor is not a
-// dense tensor view, so descriptor_precision_source, which deduces through tensor_element_t,
-// does not apply to it.
+// A marker changes the operation default, not the precision of the stored
+// values. Follow it to the live owner even when there are no block descriptors.
 template <class Source>
-[[nodiscard]] auto block_tensor_precision_source(Source const& source)
+[[nodiscard]] auto block_storage_precision_source(Source const& source)
     -> precision_source<typename std::remove_cvref_t<Source>::value_type>
 {
-  if constexpr (requires { source.precision_source(); })
+  if constexpr (requires { source.stored_source(); })
+    return block_storage_precision_source(source.stored_source());
+  else if constexpr (requires { source.storage_precision_source(); })
+    return source.storage_precision_source();
+  else if constexpr (requires { source.precision_source(); })
     return source.precision_source();
   else
     return {};
@@ -269,7 +274,7 @@ auto transform_mapped_block(Source const& source, typename Source::key_type cons
 ///          that payload and context.
 template <class SourceTensor, class CodomainType, class DomainType, auto KeyPermutation, auto DensePermutation,
           BlockViewOperation Operation = BlockViewOperation::Permute>
-class BlockTensorMappedView : public detail::precision_source<typename std::remove_cvref_t<SourceTensor>::value_type> {
+class BlockTensorMappedView {
   public:
     using source_type = SourceTensor;
     using source_tensor_type = std::remove_cvref_t<SourceTensor>;
@@ -319,7 +324,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     /// \param codomain Transformed ordered codomain.
     /// \param domain Transformed ordered domain.
     explicit BlockTensorMappedView(SourceTensor& source, codomain_type codomain, domain_type domain)
-        : precision_source_type(block_tensor_precision_source(source)), symmetry_(source.symmetry()),
+        : storage_precision_(block_storage_precision_source(source)), symmetry_(source.symmetry()),
           codomain_(std::move(codomain)), domain_(std::move(domain)), allocation_context_(source)
     {
       this->build_key_index(source);
@@ -337,8 +342,29 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
     /// \brief Prevent replacing metadata observed by a dependent view.
     auto operator=(BlockTensorMappedView&&) -> BlockTensorMappedView& = delete;
 
-    /// \brief Preserve the ultimate owner's precision binding through nested mapped views.
-    [[nodiscard]] auto precision_source() const noexcept -> precision_source_type { return *this; }
+    /// \brief Bind to the owner's precision independently of any assume_exact marker.
+    [[nodiscard]] auto storage_precision_source() const noexcept -> precision_source_type { return storage_precision_; }
+
+    /// \brief Keep marked inputs neutral when choosing an operation precision.
+    [[nodiscard]] auto precision_source() const noexcept -> precision_source_type
+    {
+      if constexpr (has_runtime_precision_v<value_type> && AssumedExactTensor<const_block_type>)
+        return precision_source_type{stored_precision};
+      else
+        return storage_precision_;
+    }
+
+    [[nodiscard]] auto default_precision_if_set() const
+      requires has_runtime_precision_v<value_type>
+    {
+      return this->precision_source().default_precision_if_set();
+    }
+
+    [[nodiscard]] Precision default_precision() const
+      requires has_runtime_precision_v<value_type>
+    {
+      return this->precision_source().default_precision();
+    }
 
     /// \brief Return the explicit symmetry context.
     auto symmetry() const -> symmetry::Symmetry { return symmetry_; }
@@ -529,6 +555,7 @@ class BlockTensorMappedView : public detail::precision_source<typename std::remo
       return static_cast<std::size_t>(found - keys_.begin());
     }
 
+    [[no_unique_address]] precision_source_type storage_precision_;
     symmetry::Symmetry symmetry_;
     codomain_type codomain_;
     domain_type domain_;

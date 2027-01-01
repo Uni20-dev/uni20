@@ -217,8 +217,10 @@ Temperature is parsed as `T/Tc` and the critical coupling is computed at the
 selected precision.
 
 `uni20_models_tests` covers all configured arithmetic types, including MPFR at
-128 and 256 bits. MPFR contractions and decompositions use MPLAPACK with explicit working
-precision. The Onsager quadrature sample count remains a
+128 and 256 bits. At the requested MPFR precision, the middle contraction of
+the isometry update uses the tiled CPU GEMM kernel (`cpu_tiling`). The other
+contractions and the decompositions use MPLAPACK.
+The Onsager quadrature sample count remains a
 separate accuracy control. See [the HOTRG numerical contract](../../docs/tensor_network/dense_hotrg.md)
 for supported providers, reference regeneration, and precision coverage.
 
@@ -610,6 +612,13 @@ value is written with its precision. An unavailable level or crossing is `null`
 in JSON and an empty field in CSV or TSV. Use `--overwrite` to replace an
 existing result file.
 
+For each multi-tensor ring, `max_residual` in `block_rings` and `residual`
+in the temperature scan's `readings` table give the maximum over the requested
+periodic and twisted sectors. Each Arnoldi bound is scaled by the largest
+returned modulus of its own sector. A zero bound contributes zero. If any
+nonzero bound has no nonzero scale, the maximum is empty. The one-tensor
+scan uses zero because it diagonalizes each sector directly.
+
 For block tensors, `--profile` adds an `Engine profile` table to the terminal
 and named JSON output. It reports the Gram, the three parts of the cut, the update,
 normalization, the one-tensor reader, and the setup, operator applications
@@ -917,13 +926,21 @@ the program evaluates the Onsager value with 400000 quadrature points, which in
 `unit_lnz`, `K` and `log_prefactor`. The
 `cuts` table gives the `D_q` of each move, and `levels` the leading levels of each
 ring size in each charge with `X = (m / 2 pi) ln |λ_0 / λ|`, against the largest
-charge-0 level of that ring. For the rings of two and three tensors, `residual`
-is the largest Arnoldi Ritz residual of the sector over its largest level, and
-`converged` says whether every level of the sector met the solver's tolerance,
-`epsilon^(3/4)`; the one-tensor ring is diagonalized whole, with no residual. A
-basis of 8 is enough for the two leading levels of a sector but can stop on
-closely spaced third and fourth levels, which then show `converged = false`. The
-`gram_spectrum` table is in the record only.
+charge-0 level of that ring. The `gram_spectrum` table is in the record only.
+
+Read `converged` for each level. Arnoldi can resolve the leading levels while
+a smaller one in the same charge sector remains unconverged. All returned
+levels stay in the table. On rings of two and three tensors, `residual` is
+that level's Ritz residual bound divided by the largest returned modulus in
+its sector. The solver tests each level on its own scale, with a floor for
+levels near zero and a default tolerance of `epsilon^(3/4)`. Comparing the
+printed residual with the tolerance can therefore give a different answer.
+
+An empty residual means either a dense one-tensor ring (always marked
+converged) or a nonzero bound in a sector with zero scale. A zero Arnoldi
+bound gives zero even at zero scale. A basis of 8 can stop before closely
+spaced third and fourth levels converge.
+
 The `log2_width` column gives the number of completed rounds, and a ring of `m`
 tensors has circumference `m × 2^log2_width`.
 

@@ -5,6 +5,11 @@ add_test_module(block_tensor_irregular
   LIBS uni20_symmetry uni20_krylov uni20_linalg
 )
 
+add_test_module(block_tensor_conversion
+  SOURCES test_block_tensor_conversion.cpp
+  LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb
+)
+
 add_test_module(block_tensor_precision
   SOURCES test_block_tensor_precision.cpp
   LIBS uni20_symmetry uni20_linalg uni20_async uni20_tbb

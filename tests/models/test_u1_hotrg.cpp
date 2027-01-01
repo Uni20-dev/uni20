@@ -390,7 +390,9 @@ TYPED_TEST(U1Hotrg, BlockRingsMatchDenseReferenceSectors)
           << "blocks " << blocks << " charge " << charge << " twist " << twist << ": "
           << format_scalar(ring.eigenvalues[1]) << " against " << format_scalar(dense[1]) << " or "
           << format_scalar(dense[next]);
-      EXPECT_TRUE(ring.residual <= tolerance);
+      auto const residual = ring.max_residual();
+      ASSERT_TRUE(residual);
+      EXPECT_TRUE(*residual <= tolerance);
     }
 }
 
@@ -501,7 +503,9 @@ TYPED_TEST(U1Hotrg, ZeroMomentumLevelsMatchDenseReference)
         EXPECT_TRUE(abs(ring.eigenvalues[level] - dense[level]) <= tolerance * scale)
             << "blocks " << blocks << " charge " << charge << " twist " << twist << " level " << level << ": "
             << format_scalar(ring.eigenvalues[level]) << " against " << format_scalar(dense[level]);
-      EXPECT_TRUE(ring.residual <= tolerance);
+      auto const residual = ring.max_residual();
+      ASSERT_TRUE(residual);
+      EXPECT_TRUE(*residual <= tolerance);
     }
   // With the twist a sector of odd charge has S^m = -1 and no zero-momentum levels.
   EXPECT_THROW((void)hotrg::block_ring_levels(coarse, 2, group.qnum(1), group.twist_sign(), zero),

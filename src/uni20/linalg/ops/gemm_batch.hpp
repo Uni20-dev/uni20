@@ -90,9 +90,14 @@ template <class Backend, MutableRankedMdspecLike<2> C, Scalar S, RankedMdspecLik
 consteval auto kernel_accepts_types(PortableGemmBatchBackend<Backend> const&, gemm_batch_op const&, C&, S const&, A&,
                                     B&, S const&, P...)
 {
-  if constexpr (requires(Backend const& backend, detail::gemm_batch::slice_t<C>& c, detail::gemm_batch::slice_t<A>& a,
-                         detail::gemm_batch::slice_t<B>& b, S s,
-                         P... precision) { try_dispatch_kernel(backend, gemm_op{}, c, s, a, b, s, precision...); })
+  // Mixed conversion is costed for one GEMM. Looped contractions can reuse a slice
+  // across many products and bypass the standalone GEMM crossover.
+  if constexpr (std::same_as<Backend, LayoutRepair<BlasBackend>> &&
+                (!std::same_as<typename A::value_type, S> || !std::same_as<typename B::value_type, S>))
+    return kernel_types_no;
+  else if constexpr (requires(Backend const& backend, detail::gemm_batch::slice_t<C>& c,
+                              detail::gemm_batch::slice_t<A>& a, detail::gemm_batch::slice_t<B>& b, S s,
+                              P... precision) { try_dispatch_kernel(backend, gemm_op{}, c, s, a, b, s, precision...); })
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -123,8 +128,8 @@ KernelAttempt try_kernel(PortableGemmBatchBackend<Backend> const& backend, gemm_
   {
     if ((precision.is_exact() || ...) || !output.mapping().is_unique()) return KernelAttempt::unsupported_instance;
     auto direct = [&](auto& c, auto& a, auto& b) {
-      detail::real_product<false>(c, alpha, cpu::detail::product_operand(a), cpu::detail::product_operand(b), beta,
-                                  precision...);
+      detail::real_product<false>(c, alpha, cpu::detail::product_operand<S>(a), cpu::detail::product_operand<S>(b),
+                                  beta, precision...);
     };
     if (detail::gemm_batch::try_whole_products(op, output, lhs, rhs, true, direct)) return KernelAttempt::success;
   }

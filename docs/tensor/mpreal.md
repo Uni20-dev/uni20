@@ -800,7 +800,15 @@ the general rule.
   tensor. An operation at `p` whose output is a view of a tensor at another
   precision throws `std::invalid_argument` before it writes.
 
+For dense tensors and whole block tensors with immediate host access,
+`at_precision<S>(x, p)` also changes the scalar type. For example,
+`at_precision<mpreal>(assume_exact(x), p)` imports stored `double` values at
+`p`. For a built-in target use `at_precision<float>(x)`. Complex inputs
+require complex targets.
+
 Host BlockTensor owners and their block and mapped views follow the same rules.
+Immediate host block contraction, linear operations and inner products accept
+marked inputs.
 Pairwise block contraction resolves one precision for all contributions and
 gives it to the result before any block is written; per-block async submission
 captures it before numerical epochs run. See

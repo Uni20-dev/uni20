@@ -57,6 +57,28 @@ auto result = run_two_site_dmrg(mps, mpo, environments, run_options);
 One run-level sweep is one complete directional traversal. Directions alternate
 from `initial_direction`, which defaults to left-to-right.
 
+On the host, the scalar type must support both the real tridiagonal
+eigensolver for [local Lanczos](../krylov/algorithms.md#dmrg-fixed-step-lanczos)
+and the [sector SVD](two_site_splitting.md). With the corresponding MPLAPACK
+kernels, this includes `float80`, `float128`, `mpreal` and their complex
+counterparts. Complex `float80` needs the complex binary80 SVD.
+
+For runtime precision, supply the same finite `Precision p` to the
+[MPS and MPO builders](models.md#working-precision). The cache takes its
+boundary precisions from the end sites. Each bond takes its working precision
+from the two-site center. The local solve, sector split, installed sites and
+refreshed environments keep that precision.
+
+```cpp
+auto const p = Precision::bits(256);
+auto mps = models::make_neel_product_mps<mpreal>(4, local, p);
+auto const mpo = models::make_spin_half_heisenberg_mpo<mpreal>(4, local, p);
+MpoEnvironmentCache environments(mps, mpo, 0, 0);
+TwoSiteDmrgRunOptions<mpreal> options;
+options.maximum_sweeps = 12;
+auto result = run_two_site_dmrg(mps, mpo, environments, options);
+```
+
 The optional final storage-policy tag selects the representation and block
 execution policy of the transient two-site center and all Krylov vectors:
 
@@ -248,7 +270,9 @@ Convergence compares consecutive valid terminal energies with
 abs(E_n - E_(n-1)) <= tolerance * max(1, abs(E_n), abs(E_(n-1)))
 ```
 
-A zero configured tolerance selects `100 * numeric_limits<Real>::epsilon()`.
+A zero configured tolerance selects `100 * numeric_limits<Real>::epsilon(p)`
+at the terminal energy's precision. A positive tolerance can have any
+precision. The comparison uses its stored value rounded to `p`.
 At least two valid terminal energies are therefore required. Reaching
 `maximum_sweeps` without satisfying the criterion returns normally with
 `converged == false`.

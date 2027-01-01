@@ -3,6 +3,7 @@
 #include "abelian_hotrg.hpp"
 #include "charge_labels.hpp"
 #include "dense_tensors.hpp"
+#include <optional>
 
 namespace uni20::examples::xy_hotrg
 {
@@ -38,7 +39,7 @@ template <class R> R scaling_dimension(R vacuum, R level, int blocks)
 template <uni20::Real R> struct sector_levels
 {
     std::vector<R> p0 = {}, p1 = {}, p2 = {}, t0 = {}, t1 = {};
-    R residual = R(0);    // largest Arnoldi residual; 0 on the one-tensor ring
+    std::optional<R> residual = R(0); // Empty if any sector has an undefined relative bound.
     idx applications = 0; // ring applications spent
 };
 
@@ -75,7 +76,7 @@ sector_levels<R> read_sectors(hotrg::site_tensor<R, Storage> const& t, int block
       auto const spectrum = hotrg::block_ring_levels(
           t, blocks, group.qnum(q), twist ? pi_twist : hotrg::charge_sign{},
           hotrg::ring_options{.count = count, .krylov_dimension = krylov_dimension, .momentum = momentum});
-      out.residual = std::max(out.residual, spectrum.residual);
+      out.residual = spectrum.max_residual(out.residual);
       out.applications += spectrum.applications;
       return spectrum.eigenvalues;
     };

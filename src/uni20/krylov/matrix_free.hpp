@@ -146,6 +146,8 @@ template <uni20::Real Scalar, typename Vector> struct NonsymmetricEigenResult
 {
     std::vector<uni20::complex<Scalar>> eigenvalues;
     std::vector<Scalar> residual_bounds;
+    /// \brief Ritz convergence test for each returned eigenvalue, in the same order as `residual_bounds`.
+    std::vector<bool> converged;
     std::vector<Vector> right_eigenvectors;
     std::vector<RitzReality> reality;
     int converged_count = 0;
@@ -360,6 +362,8 @@ template <typename Scalar, typename Vector> struct EigenResult
 {
     std::vector<Scalar> eigenvalues;
     std::vector<Scalar> residual_bounds;
+    /// \brief Ritz convergence test for each returned eigenvalue, in the same order as `residual_bounds`.
+    std::vector<bool> converged;
     std::vector<Vector> eigenvectors;
     int converged_count = 0;
     int iteration_count = 0;
@@ -452,10 +456,24 @@ namespace detail
 template <class S, class Ops, class V> std::optional<make_real_t<S>> inner_product_norm(Ops& ops, V const& x, S square)
 {
   using R = make_real_t<S>;
+  auto length_from_square = [&](V const& direction) {
+    R const value = math::real(square);
+    if (value < R{})
+    {
+      // Ordinary self-products sum nonnegative terms. A metric product
+      // can also lose digits while applying B or summing signed terms.
+      if constexpr (requires { ops.negative_square_is_roundoff(direction, value); })
+      {
+        if (ops.negative_square_is_roundoff(direction, value)) return R{};
+      }
+      throw std::invalid_argument("negative Krylov norm square: metric is not positive definite");
+    }
+    return value > R{} ? math::sqrt(value) : R{};
+  };
   if constexpr (!has_runtime_precision_v<R>)
   {
     using Limits = numeric_limits<R>;
-    auto needs_scaling = [&] { return !uni20::isfinite(square) || math::real(square) < Limits::min(); };
+    auto needs_scaling = [&] { return !uni20::isfinite(square) || math::abs(math::real(square)) < Limits::min(); };
     if (needs_scaling())
     {
       bool const large = !uni20::isfinite(square);
@@ -475,28 +493,30 @@ template <class S, class Ops, class V> std::optional<make_real_t<S>> inner_produ
         undo *= large ? R{1} / root : root;
       }
       if (!uni20::isfinite(square)) return {};
-      R const length = math::sqrt(std::max(R{}, math::real(square))) * undo;
+      // A subnormal square still unresolved after scaling may have
+      // rounded to the wrong sign. Only test a recovered normal square.
+      if (needs_scaling() && math::real(square) < 0) return R{};
+      R const length = length_from_square(scaled) * undo;
       if (!uni20::isfinite(length)) return {};
       return length;
     }
   }
   if (!uni20::isfinite(square)) return {};
-  R const value = math::real(square);
-  return value > R{} ? math::sqrt(value) : R{};
+  return length_from_square(x);
 }
 } // namespace detail
 
 /// \brief Evaluate a vector norm, using a backend override when available.
 ///
-/// \details The fallback computes `sqrt(max(0, real(inner_product(x, x))))`.
+/// \details The fallback takes the square root of the real self-product.
 ///          The result type is the real counterpart of \p Scalar, so complex
 ///          vector spaces return a real norm without duplicating scalar-type
 ///          metadata in the matrix-free interface.
 ///          Fixed-precision types retry on a scaled copy up to twice, scaling
-///          down for a nonfinite square and up for a nonpositive or subnormal
+///          down for a nonfinite square and up for a zero or subnormal
 ///          real part. If scaling up produces a nonfinite product, the last
 ///          finite square is used.
-/// \throws std::invalid_argument If the fallback cannot recover a finite norm.
+/// \throws std::invalid_argument For an unrecoverable norm or a significantly negative square.
 template <typename Scalar, typename Vector, typename Ops>
 uni20::make_real_t<Scalar> norm_or_inner_product(Ops& ops, Vector const& x)
 {

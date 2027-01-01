@@ -30,8 +30,7 @@ optional multiprecision support, and linear-algebra design background.
 - [BLAS/LAPACK Mdspan Wrappers](blas_lapack_wrappers.md) describes the
   provider-ready operand layer below dispatch.
 - [Dense BLAS/LAPACK Wrapper Coverage](dense_blas_lapack_coverage.md) inventories
-  active dispatched dependencies and the quarantined experimental wrapper
-  survey separately from Krylov algorithm behavior.
+  dispatched operations and additional LAPACK entry points.
 - [MPLAPACK Binary80](mplapack_binary80.md) covers native extended-precision
   GEMM, square solves, reusable LU and dense decompositions through the standard
   BLAS/LAPACK families.

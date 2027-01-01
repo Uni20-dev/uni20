@@ -130,19 +130,11 @@ template <RealOrComplex S, class Ops, class V> std::optional<make_real_t<S>> nor
   }
   else
   {
-    S square = scalar_at_precision<S>(ops.inner_product(v, v), p);
-    if constexpr (!has_runtime_precision_v<S>)
-    {
-      auto length = detail::inner_product_norm<S>(ops, v, square);
-      // A rounded negative square must recover a positive norm before GMRES can use it.
-      if (math::real(square) < 0 && length == R{}) return {};
-      return length;
-    }
-    else
-    {
-      if (!uni20::isfinite(square) || math::real(square) < 0) return {};
-      return math::sqrt(scalar_at_precision<R>(math::real(square), p));
-    }
+    S const square = scalar_at_precision<S>(ops.inner_product(v, v), p);
+    auto const length = detail::inner_product_norm<S>(ops, v, square);
+    // A rounded negative square must recover a positive norm before GMRES can use it.
+    if (!length || (math::real(square) < 0 && *length == R{})) return {};
+    return scalar_at_precision<R>(*length, p);
   }
 }
 
@@ -165,8 +157,8 @@ template <Real R> bool reached(R const& residual, R const& rhs, R const& relativ
 /// \pre Vector copies allocate independent values. Norms/inner products must
 ///      expose nonfinite data as nonfinite results. The operator and
 ///      preconditioner are fixed linear maps throughout the call.
-/// \throws std::invalid_argument For incompatible dimensions, invalid tolerances
-///         or a zero restart length. Callback exceptions propagate.
+/// \throws std::invalid_argument For incompatible dimensions, invalid tolerances, a zero restart
+///         length or a significantly negative self-product in the norm fallback. Callback exceptions propagate.
 /// \return Numerical status and diagnostics of the last published iterate.
 template <RealOrComplex S, class Ops, class Op, class P, class V>
   requires KrylovVectorOps<Ops, V, S> && KrylovOperator<Op, V> && KrylovPreconditioner<P, V>

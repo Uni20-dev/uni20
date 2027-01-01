@@ -112,11 +112,12 @@ precision; `--temperature=1` denotes criticality without a stored double `Tc`.
 ./build/examples/ising_hotrg_example --bond=1 --rounds=128
 ```
 
-The contraction layouts lower to GEMM for every configured scalar. The
-contraction API carries the operation precision into direct and looped GEMM
-backends, so MPFR uses MPLAPACK for its contractions as well as its SVD and
-eigensystems. Tests require these provider selections; reference-loop execution
-cannot count as MPFR GEMM validation.
+The contraction layouts lower to GEMM for every configured scalar. Both direct
+and looped GEMM use the requested working precision. For MPFR, the middle
+contraction of the isometry update selects the tiled CPU kernel (`cpu_tiling`)
+for its matrix products. The other contractions use MPLAPACK, as do the SVD
+and eigensystem solvers. The dispatch tests require GEMM and check which
+kernel ran each product.
 
 The isometry update processes up to eight values of the retained left
 bond `k1` at a time. This index survives all three contractions, so each

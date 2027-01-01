@@ -87,7 +87,8 @@ class MpoEnvironmentCache {
               site.allocation_context());
         else
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
-              site.codomain().template space<0>(), mpo_->site(0).codomain().template space<0>(), left_auxiliary_index);
+              site.codomain().template space<0>(), mpo_->site(0).codomain().template space<0>(), left_auxiliary_index,
+              precision_of(site));
       }());
       right_[this->size()].emplace([&] {
         auto const& site = mps_->site(this->size() - 1);
@@ -98,7 +99,7 @@ class MpoEnvironmentCache {
         else
           return make_identity_mpo_environment<value_type, EnvironmentStorage>(
               site.domain().template space<0>(), mpo_->site(this->size() - 1).domain().template space<1>(),
-              right_auxiliary_index);
+              right_auxiliary_index, precision_of(site));
       }());
     }
 

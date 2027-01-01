@@ -59,6 +59,40 @@ TEST(ContractionPrecision, MixedFixedInputsUseOutputArithmetic)
 }
 
 #if UNI20_HAS_MPREAL
+TEST(ContractionPrecision, ComplexProductConvertsMarkedRealOnEitherSide)
+{
+  using Z = complex<mpreal>;
+  auto const low = Precision::bits(64), p = Precision::bits(128);
+  DenseMatrix<Z> factor(1, 1, p);
+  factor[0, 0] = Z("5", "2", p);
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  for (bool mixed : {false, true})
+  {
+    SCOPED_TRACE(mixed);
+    // With mixed precision the first output can be written before the narrow entry is read.
+    DenseMatrix<mpreal> column(uninitialized, 2, 1), row(uninitialized, 1, 2);
+    column[0, 0] = row[0, 0] = mpreal(2, mixed ? p : low);
+    column[1, 0] = row[0, 1] = mpreal(3, low);
+    DenseMatrix<Z> left(2, 1, p), right(1, 2, p);
+    auto check = [&](auto const& l, auto const& r) {
+      EXPECT_EQ((l[0, 0]), Z("10", "4", p));
+      EXPECT_EQ((l[1, 0]), Z("15", "6", p));
+      EXPECT_EQ((r[0, 0]), Z("10", "4", p));
+      EXPECT_EQ((r[0, 1]), Z("15", "6", p));
+    };
+    linalg::contract(left, 1, assume_exact(column), factor, matrix_axes, 0);
+    linalg::contract(right, 1, factor, assume_exact(row), matrix_axes, 0);
+    check(left, right);
+
+    async::Async<DenseMatrix<mpreal>> a(column), b(row);
+    async::Async<DenseMatrix<Z>> z(factor), l(DenseMatrix<Z>(2, 1, p)), r(DenseMatrix<Z>(1, 2, p));
+    linalg::contract(l, 1, assume_exact(a), z, matrix_axes, 0);
+    linalg::contract(r, 1, z, assume_exact(b), matrix_axes, 0);
+    check(l.get_wait(scheduler), r.get_wait(scheduler));
+  }
+}
+
 TEST(ContractionPrecision, DiagonalWithMarkedDenseUsesStoredDigitsOnEitherSide)
 {
   auto const low = Precision::bits(128), p = Precision::bits(256);

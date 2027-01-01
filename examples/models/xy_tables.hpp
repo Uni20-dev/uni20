@@ -117,7 +117,7 @@ template <uni20::Real R> class ring_tables {
           "Multi-tensor rings", presentation::data_column<int>("log2_width"), presentation::data_column<int>("m"),
           presentation::data_column<int>("charge"), presentation::data_column<bool>("twisted"),
           presentation::data_column<idx>("level"), presentation::data_column<std::optional<R>>("dimension"),
-          presentation::data_column<R>("max_residual"));
+          presentation::data_column<std::optional<R>>("max_residual"));
     }
 
   public:
@@ -227,7 +227,7 @@ template <uni20::LapackReal R> class crossing_readings {
         R v;        ///< Twisted charge 0, first level.
         R v2;       ///< Twisted charge 0, second level.
         R x1;       ///< Periodic charge 1.
-        R residual; ///< Largest Arnoldi residual; 0 on the one-tensor ring.
+        std::optional<R> residual; ///< Largest relative bound, empty if undefined. Zero on one tensor.
     };
 
     /// \brief Read the ring of `m` copies of `t` and keep the four levels for the crossings.
