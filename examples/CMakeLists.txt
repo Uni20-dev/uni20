@@ -389,6 +389,11 @@ uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_
 add_test(NAME SpinHalfHeisenbergDmrgExample COMMAND spin_half_heisenberg_dmrg_example --check)
 add_test(NAME SpinHalfHeisenbergDmrgSvd COMMAND spin_half_heisenberg_dmrg_example --svd=svd --check)
 add_test(NAME SpinHalfHeisenbergDmrgDcSvd COMMAND spin_half_heisenberg_dmrg_example --svd=dc-svd --scalar=complex --check)
+add_test(NAME SpinHalfHeisenbergDmrgEigensolver
+         COMMAND spin_half_heisenberg_dmrg_example --truncation=eigensolver --scalar=complex --max-discarded-weight=1e-12 --check)
+add_test(NAME SpinHalfHeisenbergDmrgRejectConflictingDriver
+         COMMAND spin_half_heisenberg_dmrg_example --truncation=eigensolver --svd=svd)
+set_tests_properties(SpinHalfHeisenbergDmrgRejectConflictingDriver PROPERTIES WILL_FAIL TRUE)
 add_test(NAME SpinHalfHeisenbergDmrgComplexExample
          COMMAND spin_half_heisenberg_dmrg_example --scalar=complex --check)
 add_test(NAME SpinHalfHeisenbergDmrgSteadySweepExample

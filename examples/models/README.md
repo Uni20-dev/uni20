@@ -7,7 +7,7 @@ the difference from a registered reference energy when one is available.
 
 `--execution=cpu` is the default. A CUDA build with the CUDA, cuBLAS, and
 cuSOLVER backends also supports `--execution=cuda`. The MPS, environments,
-two-site centers, Krylov vectors, and SVD factors then remain on the selected
+two-site centers, Krylov vectors, and selected factors then remain on the selected
 device; the MPO coefficients and compact singular-value selection data remain
 on the host. CUDA DMRG currently supports real `float` or `double`, and this
 example uses `double`.
@@ -54,14 +54,29 @@ BlockTensor DMRG path with `uni20::float128` or
 `uni20::complex<uni20::float128>` storage. Precision selection does not change
 the symmetry or block-sparse model.
 
-`--svd=dc-svd` uses LAPACK divide and conquer for the two-site center.
-It is the default for real and complex host runs at fp32, fp64 and
-fp128. With either the default or explicit `dc-svd`, sectors whose
-`gesdd` workspace exceeds the LAPACK integer range use `gesvd` directly.
-If one sector fails to converge, the solver retries that sector with
-`gesvd`. Use `--svd=svd` to request `gesvd` throughout. CUDA runs
-use `svd` and reject `dc-svd`. The example prints the selected driver
-alongside the precision and execution mode.
+Use `--truncation=auto|svd|eigensolver` to choose the bond split.
+The default `auto` uses SVD on the CPU. On CUDA it accepts a density
+projection when the requested or observed discarded fraction is at least
+4096 working epsilons. Below that limit it uses SVD, which can require a
+retry after the density solve. For accurate small Schmidt values use
+`--truncation=svd`. To force the density projection on every bond use
+`--truncation=eigensolver` and omit `--svd`.
+
+`--max-discarded-weight=VALUE` requests a relative squared-norm loss in
+`[0,1]`. The state cap and cluster policy can change the selected rank.
+For example, `--execution=cuda --max-discarded-weight=1e-12` allows the
+density method even on bonds with smaller measured losses. See the
+[automatic rule](../../docs/tensor_network/two_site_dmrg_sweeps.md#choosing-the-bond-truncation).
+A weight cutoff can keep the rank below the target of a fixed-dimension
+benchmark. Omit the weight option to measure a rank limit alone.
+
+`--svd=svd` and `--svd=dc-svd` both select direct SVD, including in
+automatic mode. The host default for fp32, fp64 and fp128 is divide and
+conquer (`dc-svd`). Sectors whose `gesdd` workspace exceeds the LAPACK
+integer range use `gesvd` directly. A nonconverged sector retries with
+`gesvd` once. Use `--svd=svd` for `gesvd` throughout. CUDA accepts only
+`--svd=svd`. The example prints the truncation policy and, when applicable,
+the SVD driver used for direct solves.
 
 `--block-threads=N` installs a `TbbScheduler` with concurrency `N`. Sparse
 environments use `ParallelPackedSparseBlockStorage`; transient two-site centers
@@ -98,7 +113,7 @@ The steady sweep elapsed time includes the final stream synchronization.
 
 For attribution, `--measurements=detailed` waits for the CUDA streams before
 and after each measured bond phase and Krylov operation. It also reports
-per-charge SVD batch overlap and scheduling overhead. These extra waits
+per-charge SVD and density batch overlap and scheduling overhead. These extra waits
 change the amount of overlap. Compare performance using whole sweeps with
 measurements off or coarse. H time is included in the local eigensolver
 and should be counted only once when summing phases.
