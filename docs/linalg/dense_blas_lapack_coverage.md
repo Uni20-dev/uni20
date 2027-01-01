@@ -178,6 +178,17 @@ non-default SVD driver is refused there with `SvdDriverDispatchError`
 The divide-and-conquer drivers reject shapes whose documented workspace
 bounds exceed the configured LAPACK integer range before querying the provider.
 
+The default host `gesvd` driver can use one temporary right factor to
+avoid cache conflicts when rotating its rows. The OpenBLAS and BLIS
+configurations use this path for native fp32 and fp64, real and complex,
+when the smaller dimension is at least 128, the matrix has fewer than
+twice as many columns as rows, and the right factor's column stride is a
+multiple of 1024 bytes (4096 bytes for complex OpenBLAS). The temporary
+uses an odd number of 64-byte cache lines per column. Only the requested
+rows are copied back, including the full basis when requested. A consuming
+call can still return the input allocation with its original stride.
+Values-only and left-only calls need no right factor.
+
 `eigh(matrix, EigenvalueIndexRange{first, last})` selects a half-open range
 in ascending eigenvalue order. It returns `last - first` values and a matrix
 with that many eigenvector columns. On the host, real and complex fp32, fp64

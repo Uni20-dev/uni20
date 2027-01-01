@@ -706,6 +706,76 @@ TEST(SvdTest, OneSidedFullFactorsHaveIndependentExtentPolicies)
   expect_orthonormal_rows(right_adjoint, 1.0e-12);
 }
 
+TEST(SvdTest, GesvdUsesTheRightFactorByteStride)
+{
+  using uni20::linalg::lapack_detail::gesvd_padded_stride;
+  EXPECT_FALSE(gesvd_padded_stride<double>(127, 128, 127, 128));
+  EXPECT_FALSE(gesvd_padded_stride<double>(128, 256, 128, 128));
+  EXPECT_FALSE(gesvd_padded_stride<double>(128, 128, 128, 136));
+  EXPECT_FALSE(gesvd_padded_stride<float>(128, 128, 128, 128));
+#if defined(UNI20_BLAS_VENDOR_OPENBLAS) || defined(UNI20_BLAS_VENDOR_BLIS)
+  EXPECT_EQ(gesvd_padded_stride<double>(128, 128, 128, 128), 136);
+  EXPECT_EQ(gesvd_padded_stride<double>(128, 249, 249, 256), 264);
+  EXPECT_EQ(gesvd_padded_stride<float>(128, 128, 128, 256), 144);
+  EXPECT_EQ(gesvd_padded_stride<uni20::complex<double>>(128, 137, 137, 256), 140);
+#else
+  EXPECT_FALSE(gesvd_padded_stride<double>(512, 512, 512, 512));
+#endif
+#if defined(UNI20_BLAS_VENDOR_OPENBLAS)
+  EXPECT_FALSE(gesvd_padded_stride<uni20::complex<double>>(128, 128, 128, 128));
+#endif
+}
+
+TEST(SvdTest, PaddedGesvdReturnsReducedRightFactorInConsumedStorage)
+{
+  // The right singular vectors are coordinate vectors, up to sign.
+  uni20::DenseMatrix<double> matrix(128, 137);
+  for (uni20::index_type i = 0; i < 128; ++i)
+    matrix[i, i + 9] = 128 - i;
+  auto one_sided = matrix;
+  auto* storage = one_sided.mdspan().data_handle();
+  auto [values, right] = uni20::linalg::svd_right(std::move(one_sided));
+  EXPECT_EQ(right.mdspan().data_handle(), storage);
+  EXPECT_EQ(right.mapping().stride(1), 128);
+  storage = matrix.mdspan().data_handle();
+  auto both = uni20::linalg::svd(std::move(matrix));
+  EXPECT_EQ(both.right_singular_vectors_adjoint.mdspan().data_handle(), storage);
+  for (uni20::index_type i = 0; i < 128; ++i)
+  {
+    EXPECT_NEAR(values[i], 128 - i, 1.e-12);
+    EXPECT_NEAR(std::abs(right[i, i + 9]), 1, 1.e-12);
+    auto const entry =
+        both.left_singular_vectors[i, i] * both.singular_values[i] * both.right_singular_vectors_adjoint[i, i + 9];
+    EXPECT_NEAR(entry, 128 - i, 1.e-12);
+  }
+}
+
+TEST(SvdTest, PaddedGesvdCopiesFullComplexRightFactorToCallerStride)
+{
+  using namespace uni20::linalg;
+  using C = uni20::complex<double>;
+  uni20::DenseMatrix<C> matrix(128, 137);
+  for (uni20::index_type i = 0; i < 128; ++i)
+    matrix[i, i + 9] = C(0, 128 - i);
+  uni20::Tensor<double, 1> values(128);
+  using Factor = uni20::StridedTensor<C, 2>;
+  Factor right(Factor::extents_type{137, 137}, std::array<uni20::index_type, 2>{1, 256});
+  auto s = values.mdspan();
+  auto vt = right.mdspan();
+  auto a = matrix.mdspan();
+  ASSERT_TRUE(try_dispatch_kernel(LapackBackend{}, svd_right_op{.right = SvdVectorExtent::Full}, s, vt, a));
+  for (uni20::index_type i = 0; i < 128; ++i)
+    EXPECT_NEAR(std::abs(right[i, i + 9]), 1, 1.e-12);
+  // Full VT also contains an orthonormal basis of the nine-dimensional null space.
+  for (uni20::index_type i = 128; i < 137; ++i)
+  {
+    double norm = 0;
+    for (uni20::index_type j = 0; j < 9; ++j)
+      norm += std::norm(right[i, j]);
+    EXPECT_NEAR(norm, 1, 1.e-12);
+  }
+}
+
 TEST(SvdTest, ConsumingReducedFactorsAdoptInputStorage)
 {
   uni20::DenseMatrix<double> tall(3, 2);
