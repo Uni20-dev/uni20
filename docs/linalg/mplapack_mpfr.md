@@ -141,6 +141,13 @@ bits. On random complex matrices at 256 bits, the four fused component
 updates per term increased the root-mean-square error by up to about half
 a bit compared with a separate MPC multiply and add.
 
+The in-place complex kernel uses the component formula for multiplication
+without C Annex G infinity recovery. For example, `(inf, inf) * (1, 0)`
+can give `(NaN, NaN)` because both components include `inf * 0`.
+Select `CpuReferenceBackend{}` to retain MPC's handling of infinite factors,
+which gives `(inf, inf)` here. See also the
+[CUDA complex arithmetic policy](../backends/cuda/kernel_dispatch.md#complex-arithmetic-semantics).
+
 Synchronous and async `assign_product` use the same GEMM selector for
 runtime-precision scalars, with either a unit or an explicit coefficient.
 Use `gemm(BlasBackend{}, ...)` to request MPLAPACK explicitly.
