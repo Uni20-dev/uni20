@@ -53,6 +53,11 @@ auto p = uni20::precision_of(A);
 uni20::linalg::gemm(C, 1.0, A, B, 0.0, p);
 ```
 
+With `beta == 1`, the CPU reference kernels for GEMM and GEMV add the old
+output directly at the working precision. Multiplication by `(1, 0)` could
+otherwise change a signed zero or turn the finite component of `(inf, 5)`
+into a NaN.
+
 A fixed scalar requires its native precision. Synchronous calls reject
 incompatible requests before output mutation or resizing. Without an explicit
 request, runtime operations infer precision from participating tensor defaults,
