@@ -51,22 +51,17 @@ concept SameBlockBoundaries =
     std::same_as<typename block_tensor_type_t<Lhs>::domain_type, typename block_tensor_type_t<Rhs>::domain_type> &&
     std::same_as<typename block_tensor_type_t<Lhs>::codomain_type, typename block_tensor_type_t<Rhs>::codomain_type>;
 
-template <class S, class Input>
-concept LinearInputFor =
-    std::same_as<S, block_tensor_value_t<Input>> ||
-    (ImmediateBlockTensorView<Input> && FixedFloating<S> && FixedFloating<block_tensor_value_t<Input>> &&
-     PrecisionConversion<S, block_tensor_const_block_t<Input>>);
-
 template <class Output, class Input>
 concept CompatibleBlockTensorValues =
-    SameBlockBoundaries<Output, Input> && LinearInputFor<block_tensor_value_t<Output>, Input> &&
-    (ImmediateBlockTensorView<Output> || std::same_as<block_tensor_value_t<Output>, block_tensor_value_t<Input>>);
+    SameBlockBoundaries<Output, Input> && BlockInputFor<block_tensor_value_t<Output>, Input> &&
+    (ImmediateBlockTensorView<Output> || MutableAsyncBlockTensorView<Output> ||
+     std::same_as<block_tensor_value_t<Output>, block_tensor_value_t<Input>>);
 
 template <class Lhs, class Rhs> using linear_result_t = block_binary_result_t<std::plus<>, Lhs, Rhs>;
 
 template <class Lhs, class Rhs>
-concept CompatibleLinearInputs = SameBlockBoundaries<Lhs, Rhs> && LinearInputFor<linear_result_t<Lhs, Rhs>, Lhs> &&
-                                 LinearInputFor<linear_result_t<Lhs, Rhs>, Rhs>;
+concept CompatibleLinearInputs = SameBlockBoundaries<Lhs, Rhs> && BlockInputFor<linear_result_t<Lhs, Rhs>, Lhs> &&
+                                 BlockInputFor<linear_result_t<Lhs, Rhs>, Rhs>;
 
 // Resolve the precision before visiting any output key. Unlabelled operations
 // retain the element-wise rules, but a marker needs a finite working precision.
@@ -82,7 +77,7 @@ template <class Output, class... Inputs>
 auto linear_output_precision(Output const& output, Inputs const&... inputs) -> std::optional<Precision>
 {
   using S = block_tensor_value_t<Output>;
-  if constexpr (ImmediateBlockTensorView<Output> && has_runtime_precision_v<S>)
+  if constexpr (has_runtime_precision_v<S>)
   {
     auto p = common_precision_label(output);
     require_linear_precision(p, inputs...);
@@ -100,7 +95,7 @@ template <class Lhs, class Rhs> auto linear_result_precision(Lhs const& lhs, Rhs
   if constexpr (has_runtime_precision_v<S>)
   {
     auto p = common_precision_label(lhs, rhs);
-    if constexpr (ImmediateBlockTensorView<Lhs>) require_linear_precision(p, lhs, rhs);
+    require_linear_precision(p, lhs, rhs);
     return p;
   }
   else if constexpr (FixedFloating<S>)
@@ -125,16 +120,14 @@ template <class S, bool Marked> struct round_linear_value
 
 // Keep each block's mapping and read logical entries at the operation precision.
 // In particular a diagonal is still a diagonal and no block is materialized.
-template <class S, BlockTensorView Input>
-auto converted_linear_block(Input const& input, std::size_t ordinal, std::optional<Precision> p)
+template <class S, TensorView Block> decltype(auto) linear_operand(Block const& block, std::optional<Precision> p)
 {
-  auto block = input.block_by_ordinal(ordinal);
-  using From = block_tensor_value_t<Input>;
-  if constexpr (!ImmediateBlockTensorView<Input> || (std::same_as<From, S> && !has_runtime_precision_v<S>))
-    return block;
+  using From = tensor_element_t<Block>;
+  if constexpr (!ImmediateTensorView<Block> || (std::same_as<From, S> && !has_runtime_precision_v<S>))
+    return (block);
   else
   {
-    constexpr bool marked = AssumedExactTensor<decltype(block)>;
+    constexpr bool marked = AssumedExactTensor<Block>;
     auto convert = [&] {
       if constexpr (has_runtime_precision_v<S>)
         return round_linear_value<S, marked>{p};
@@ -148,10 +141,47 @@ auto converted_linear_block(Input const& input, std::size_t ordinal, std::option
   }
 }
 
+// Choose once per read epoch, as for an immediate batch. Even an identity
+// transform would copy every MPFR or MPC value out of its source.
+template <class S, class Operation, TensorView... Inputs>
+auto with_linear_operands(std::optional<Precision> p, Operation operation, Inputs const&... inputs)
+{
+  if constexpr (((std::same_as<S, tensor_element_t<Inputs>> && !AssumedExactTensor<Inputs>) && ...))
+  {
+    if constexpr (!has_runtime_precision_v<S>)
+      return operation(inputs...);
+    else if (!p || ((common_precision_label(inputs) == p) && ...))
+      return operation(inputs...);
+  }
+  return operation(linear_operand<S>(inputs, p)...);
+}
+
+// The read buffers keep the source tensors alive until the transform completes.
+// Round before arithmetic, including when a fixed output selects fewer bits.
+template <bool Inplace = false, class Output, class Function, class... Inputs>
+void schedule_linear_block(async::Async<Output>& output, std::optional<Precision> p, Function function,
+                           async::Async<Inputs> const&... inputs)
+{
+  using S = tensor_element_t<Output>;
+  validate_async_transform_aliasing(output, inputs...);
+  auto apply = [p, function = std::move(function)](Output& out, auto const&... values) {
+    auto transform = [&](auto const&... operands) {
+      if constexpr (Inplace)
+        uni20::transform_inplace(out, function, operands...);
+      else
+        uni20::assign_transform(out, function, operands...);
+    };
+    with_linear_operands<S>(p, transform, values...);
+  };
+  auto task = co_write_block(std::move(apply), p, output.write(), inputs.read()...);
+  task.debug_name(Inplace ? "transform_inplace" : "assign_transform");
+  async::schedule(std::move(task));
+}
+
 template <class Output, class V> auto linear_factor(Output const& output, V const& value)
 {
   using S = block_tensor_value_t<Output>;
-  if constexpr (ImmediateBlockTensorView<Output> && has_runtime_precision_v<S>)
+  if constexpr (has_runtime_precision_v<S>)
   {
     using R = scale_factor_t<S, V>;
     if constexpr (AssumedExactScalar<V> || FixedFloating<V>)
@@ -286,7 +316,7 @@ void execute_linear_input_batch(Policy policy, std::size_t size, std::optional<P
                                 Inputs const&... inputs)
 {
   auto run = [&](auto read) { execute_linear_block_batch(policy, size, [&](std::size_t i) { function(i, read); }); };
-  auto convert = [p](auto const& input, std::size_t i) { return converted_linear_block<S>(input, i, p); };
+  auto convert = [p](auto const& input, std::size_t i) { return linear_operand<S>(input.block_by_ordinal(i), p); };
   if constexpr ((std::same_as<S, block_tensor_value_t<Inputs>> && ...) &&
                 !(AssumedExactTensor<block_tensor_const_block_t<Inputs>> || ...))
   {
@@ -306,18 +336,6 @@ using reduction_execution_policy_t =
     std::conditional_t<std::same_as<block_execution_policy_t<Lhs>, SchedulerBatchBlockExecution> ||
                            std::same_as<block_execution_policy_t<Rhs>, SchedulerBatchBlockExecution>,
                        SchedulerBatchBlockExecution, SerialBlockExecution>;
-
-template <class Lhs, class Rhs> constexpr auto same_block_tensor_object(Lhs const& lhs, Rhs const& rhs) noexcept -> bool
-{
-  if constexpr (std::same_as<block_tensor_type_t<Lhs>, block_tensor_type_t<Rhs>>)
-  {
-    return std::addressof(lhs) == std::addressof(rhs);
-  }
-  else
-  {
-    return false;
-  }
-}
 
 #if UNI20_BACKEND_CUDA
 
@@ -678,7 +696,7 @@ void assign_scale(Output& output, Scalar coefficient, Input const& input)
           input_ordinal != input.stored_keys().end() && *input_ordinal == key)
       {
         auto const index = static_cast<std::size_t>(input_ordinal - input.stored_keys().begin());
-        uni20::assign_transform(output_block, linalg::scale{factor}, input.async_block_by_ordinal(index));
+        detail::schedule_linear_block(output_block, p, linalg::scale{factor}, input.async_block_by_ordinal(index));
       }
       else
       {
@@ -795,18 +813,20 @@ void add(Output& output, Lhs const& lhs, Rhs const& rhs)
       {
         auto const lhs_ordinal = static_cast<std::size_t>(lhs_found - lhs.stored_keys().begin());
         auto const rhs_ordinal = static_cast<std::size_t>(rhs_found - rhs.stored_keys().begin());
-        uni20::assign_transform(output_block, linalg::add{}, lhs.async_block_by_ordinal(lhs_ordinal),
-                                rhs.async_block_by_ordinal(rhs_ordinal));
+        detail::schedule_linear_block(output_block, p, linalg::add{}, lhs.async_block_by_ordinal(lhs_ordinal),
+                                      rhs.async_block_by_ordinal(rhs_ordinal));
       }
       else if (has_lhs)
       {
         auto const lhs_ordinal = static_cast<std::size_t>(lhs_found - lhs.stored_keys().begin());
-        uni20::assign_transform(output_block, linalg::scale{value_type{1}}, lhs.async_block_by_ordinal(lhs_ordinal));
+        detail::schedule_linear_block(output_block, p, linalg::scale{value_type{1}},
+                                      lhs.async_block_by_ordinal(lhs_ordinal));
       }
       else if (has_rhs)
       {
         auto const rhs_ordinal = static_cast<std::size_t>(rhs_found - rhs.stored_keys().begin());
-        uni20::assign_transform(output_block, linalg::scale{value_type{1}}, rhs.async_block_by_ordinal(rhs_ordinal));
+        detail::schedule_linear_block(output_block, p, linalg::scale{value_type{1}},
+                                      rhs.async_block_by_ordinal(rhs_ordinal));
       }
       else
       {
@@ -872,8 +892,8 @@ void add_inplace(Output& output, Input const& input)
       auto const& key = input.stored_keys()[input_ordinal];
       auto const output_found = std::ranges::lower_bound(output.stored_keys(), key);
       auto const output_ordinal = static_cast<std::size_t>(output_found - output.stored_keys().begin());
-      uni20::transform_inplace(output.async_block_by_ordinal(output_ordinal), linalg::add{},
-                               input.async_block_by_ordinal(input_ordinal));
+      detail::schedule_linear_block<true>(output.async_block_by_ordinal(output_ordinal), p, linalg::add{},
+                                          input.async_block_by_ordinal(input_ordinal));
     }
   }
 }
@@ -938,8 +958,8 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
       auto const& key = input.stored_keys()[input_ordinal];
       auto const output_found = std::ranges::lower_bound(output.stored_keys(), key);
       auto const output_ordinal = static_cast<std::size_t>(output_found - output.stored_keys().begin());
-      uni20::transform_inplace(output.async_block_by_ordinal(output_ordinal), linalg::add_scaled{factor},
-                               input.async_block_by_ordinal(input_ordinal));
+      detail::schedule_linear_block<true>(output.async_block_by_ordinal(output_ordinal), p, linalg::add_scaled{factor},
+                                          input.async_block_by_ordinal(input_ordinal));
     }
   }
 }
@@ -1036,7 +1056,15 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
       auto const& binding = bindings[index];
       auto lhs_read = lhs.async_block_by_ordinal(binding.lhs_ordinal).read();
       auto rhs_read = rhs.async_block_by_ordinal(binding.rhs_ordinal).read();
-      partials[index] = detail::inner_product_block_host(lhs_read.get_wait(), rhs_read.get_wait());
+      auto const& left = lhs_read.get_wait();
+      auto const& right = rhs_read.get_wait();
+      if (p)
+      {
+        detail::require_tensor_precision(left, *p);
+        detail::require_tensor_precision(right, *p);
+      }
+      partials[index] = detail::with_linear_operands<value_type>(
+          p, [](auto const& a, auto const& b) { return detail::inner_product_block_host(a, b); }, left, right);
     }
   }
 

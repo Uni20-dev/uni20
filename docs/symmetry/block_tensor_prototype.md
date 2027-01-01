@@ -108,10 +108,11 @@ cannot change it, so an operation whose output is a view of a tensor at another
 precision throws `std::invalid_argument` before it writes. The ultimate owner
 must outlive its views; replacing or moving that owner invalidates them.
 
-For immediate host blocks, `at_precision(x, p)` makes an owning copy at `p`.
+For immediate or asynchronous host blocks, `at_precision(x, p)` makes an owning copy at `p`.
 It keeps the symmetry, ordered spaces, storage policy and stored keys, even
-when there are no keys. A diagonal stays compressed. Conjugation and
-permutation apply to the values and spaces seen through the view.
+when there are no keys. A diagonal stays compressed. For immediate host
+blocks, conversion reads the logical values and spaces of conjugated or
+permuted views. For async blocks, pass the owner or its `assume_exact` mark.
 
 A source with fewer bits requires `assume_exact(x)`. This read-only view
 borrows the original blocks and marks them on access. Keep the source alive.
@@ -126,7 +127,11 @@ auto rounded = at_precision<double>(raised);
 ```
 
 For a complex source choose a complex target such as `complex<mpreal>`.
-The host conversions and marks do not acquire async or CUDA storage.
+With `AsyncSeparateSparseBlockStorage`, `assume_exact` borrows each block's
+read queue. `at_precision` returns the structure immediately and schedules one
+conversion per stored block. A declared precision is checked at submission.
+For unlabelled blocks, a precision error reaches the reader of the result.
+Neither operation waits for a pending writer.
 
 For `float` blocks `a` and `double` blocks `b`, choose the result as follows.
 
@@ -959,9 +964,10 @@ available and uses the source context when that storage accepts it.
 
 When both inputs use `AsyncSeparateSparseBlockStorage`, the same `contract`
 front end retains the left input's async storage policy by default and returns
-its `BlockTensor` structure immediately. The first async numerical lowering
-accepts rank-two dense blocks with a `BlockSpace` degeneracy contraction and
-natural GEMM output axis order. It schedules `assign_product` for the first
+its `BlockTensor` structure immediately. The precision rules above apply to
+contractions and linear operations. The async contraction accepts rank-two
+dense blocks with a `BlockSpace` degeneracy contraction and natural GEMM
+output axis order. It schedules `assign_product` for the first
 contribution to an output block and `add_product` for later contributions.
 Different output blocks have independent epoch queues; contributions to one
 output block serialize on that block's writer timeline. The selected output
