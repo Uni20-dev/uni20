@@ -108,14 +108,41 @@ cannot change it, so an operation whose output is a view of a tensor at another
 precision throws `std::invalid_argument` before it writes. The ultimate owner
 must outlive its views; replacing or moving that owner invalidates them.
 
-There is no whole-`BlockTensor` overload of `assume_exact` or `at_precision`.
-To reuse stored values at a higher precision `p`, construct a new tensor
-with the same symmetry, codomain, domain and stored keys at `p`. Copy the
-elements of each stored block using `assume_exact`. For example, for a pair
-of corresponding host matrix blocks, write
-`out[i, j] = assume_exact(in[i, j]).at(p)`.
+For immediate host blocks, `at_precision(x, p)` makes an owning copy at `p`.
+It keeps the symmetry, ordered spaces, storage policy and stored keys, even
+when there are no keys. A diagonal stays compressed. Conjugation and
+permutation apply to the values and spaces seen through the view.
 
-Both pairwise forms accept an optional trailing operation precision:
+A source with fewer bits requires `assume_exact(x)`. This read-only view
+borrows the original blocks and marks them on access. Keep the source alive.
+The mark treats the stored digits as given and cannot recover digits already
+lost. Use the typed form to change scalar type, just as for dense tensors.
+
+```cpp
+auto p = Precision::bits(256);
+auto state = at_precision<mpreal>(assume_exact(stored_double), p);
+auto raised = at_precision(assume_exact(state), Precision::bits(512));
+auto rounded = at_precision<double>(raised);
+```
+
+For a complex source choose a complex target such as `complex<mpreal>`.
+The host conversions and marks do not acquire async or CUDA storage.
+
+For `float` blocks `a` and `double` blocks `b`, choose the result as follows.
+
+| Wanted result | Allocating form | Existing output |
+|---|---|---|
+| `double` from the stored `float` digits | `contract(assume_exact(a), b)` | `contract(double_out, assume_exact(a), b)` |
+| `float` with `b` rounded | `contract(a, at_precision<float>(b))` | `contract(float_out, a, b)` |
+
+For native floating-point blocks, allocating `contract`, `add` and
+`inner_product` use the wider real component type. If either operand is
+complex, the result is complex. For example, `contract(assume_exact(a), b)`
+gives `complex<double>` for both `float` with `complex<double>` and
+`complex<float>` with `double`. To compute at the lower precision with a
+complex `b`, use `contract(a, at_precision<complex<float>>(b))`.
+
+To request a working precision, pass `p` as the last argument to either form.
 
 ```cpp
 auto result = contract<left_axis, right_axis>(left, right, p);
@@ -123,11 +150,14 @@ contract_adjacent<2>(output, left, right, p);
 ```
 
 The operation resolves precision once before numerical mutation. Runtime input
-precisions must agree, with exact tensors neutral; missing or differing finite
-precisions require an override. An override cannot raise the precision of
-a runtime input. Fixed result types use native precision, with the
-allocating result type deduced from scalar multiplication (`float` times `double`
-therefore yields `double`). Every dense contribution receives the same resolved
+precisions must agree, with exact and marked inputs neutral. Missing or
+differing finite defaults require an override. A marked input needs a finite
+precision from another operand or an explicit request. An override cannot
+raise an unmarked input. For fixed scalars, an existing output sets the
+result type directly.
+Each input must supply at least that many bits or carry the mark.
+A complex input requires a complex output.
+Every dense contribution receives the same resolved
 precision, including accumulation and zeros for legal output-only blocks.
 An owning result takes that precision before any block is written. A mapped
 output cannot change the precision of its owner, so it must already have the
@@ -760,6 +790,22 @@ auto sum = add(lhs, rhs);
 auto value = inner_product(lhs, rhs);
 auto magnitude = norm(tensor);
 ```
+
+For immediate host tensors an existing output sets the working precision.
+Wider inputs are rounded, and narrower inputs need `assume_exact`. In-place
+operations read the output at its own precision. Allocating `add`,
+`inner_product` and `inner_product_host` infer the precision from unmarked
+inputs. For example, `inner_product(assume_exact(a), b)` returns a `double`
+scalar tensor for `float` blocks `a` and `double` blocks `b`. With two marked
+runtime inputs, convert one first with `at_precision(assume_exact(a), p)`
+to supply a finite precision. Exact fractions in ordinary linear operations
+retain their scalar arithmetic rules. When all inputs are unmarked and have
+the working type and precision, the operation reads their blocks directly.
+
+`norm` keeps the source tensor's declared precision through `assume_exact`
+and mapped views, including when all entries are zero or no blocks are stored.
+For example, `norm(adjoint(assume_exact(a)))` and `norm(assume_exact(adjoint(a)))`
+both have the precision of `a`. An unlabelled source gives an unlabelled result.
 
 For native floating-point blocks, `scale`, `assign_scale` and `axpy`
 convert the factor once using the [output precision](../tensor/scalar_policy.md#fixed-precision-inputs-and-decimal-literals).

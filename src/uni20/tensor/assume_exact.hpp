@@ -14,6 +14,7 @@ namespace detail
 // references to storage, but own any computed value (e.g. conjugation).
 struct stored_digits
 {
+    using precision_transform_tag = void;
     template <class V> UNI20_HOST_DEVICE constexpr V operator()(V&& value) const { return std::forward<V>(value); }
 };
 
@@ -99,6 +100,7 @@ template <class... Inputs> void require_stored_precision(Precision p)
 // ordinary logical values at p, even if they cannot widen unmarked elements.
 template <class S> struct convert_stored_digits
 {
+    using precision_transform_tag = void;
     Precision precision;
     UNI20_HOST_DEVICE S operator()(S const& value) const { return stored_at_precision<S>(value, precision); }
 };
@@ -114,6 +116,17 @@ template <TensorView T> auto operand_at_precision(T const& input, Precision p)
     return operand_mdspec(input);
 }
 } // namespace detail
+
+/// \brief Apply a precision transform to the physical entries of a diagonal.
+/// \details Precision transforms preserve structural zeros. A general transform may not.
+template <MdspanLike Span>
+  requires requires { typename Span::accessor_type::function_type::precision_transform_tag; } &&
+           DiagonalMdspecLike<typename Span::accessor_type::span_type>
+[[nodiscard]] auto diagonal_components(Span const& span)
+{
+  auto underlying = detail::with_operand_accessor(span, span.accessor().wrapped_accessor());
+  return transform_view(span.accessor().function(), diagonal_components(underlying));
+}
 
 /// \brief Borrow a read-only tensor whose stored values may be used at any finite precision.
 /// \pre The source storage must remain valid for the lifetime of the returned descriptor.

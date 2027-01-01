@@ -907,4 +907,42 @@ class BlockTensor {
     storage_type storage_;
 };
 
+/// \brief Copy logical host blocks at precision p, preserving their keys, spaces and storage policy.
+/// \details The scalar type defaults to the input type. A narrower source requires `assume_exact`.
+template <class S = void, ImmediateBlockTensorView Input>
+  requires detail::PrecisionConversion<std::conditional_t<std::is_void_v<S>, block_tensor_value_t<Input>, S>,
+                                       block_tensor_const_block_t<Input>>
+[[nodiscard]] auto at_precision(Input const& input, Precision p)
+{
+  using Value = std::conditional_t<std::is_void_v<S>, block_tensor_value_t<Input>, S>;
+  using Result = BlockTensor<Value, block_tensor_codomain_t<Input>, block_tensor_domain_t<Input>,
+                             typename block_tensor_type_t<Input>::storage_policy, block_tensor_category_t<Input>>;
+  require_precision<Value>(p);
+  detail::require_block_precision(input, p);
+  auto allocate = [&](auto&... context) {
+    return detail::block_tensor_access::allocate_from_canonical_keys<Result>(
+        input.symmetry(), input.codomain(), input.domain(), input.stored_keys(), context...);
+  };
+  auto result = [&] {
+    if constexpr (has_runtime_precision_v<Value>)
+      return allocate(p);
+    else
+      return allocate();
+  }();
+  for (std::size_t i = 0; i < input.stored_block_count(); ++i)
+  {
+    auto output = result.block_by_ordinal(i);
+    detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), input.block_by_ordinal(i), p);
+  }
+  return result;
+}
+
+/// \brief Copy a host block tensor at the native precision of the result scalar.
+template <detail::FixedFloating S, ImmediateBlockTensorView Input>
+  requires detail::PrecisionConversion<S, block_tensor_const_block_t<Input>>
+[[nodiscard]] auto at_precision(Input const& input)
+{
+  return at_precision<S>(input, native_precision<S>());
+}
+
 } // namespace uni20

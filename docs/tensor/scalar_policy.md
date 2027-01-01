@@ -134,10 +134,13 @@ contributing block of runtime scalars before summing it. Async block
 contractions capture this logical metadata at submission; numerical leaf
 values still follow their scheduled epochs. Host block
 constructors accept a trailing `Precision`; block and mapped views have the
-ultimate owner's precision and cannot change it. Fixed scalar
-promotion is separate from runtime default selection: a `float`/`double` block
-product produces `double` and uses its native precision. Differing finite
-runtime defaults still require an explicit override. See
+ultimate owner's precision and cannot change it. For immediate host blocks an
+allocating `float`/`double` product needs `assume_exact` on the `float`
+input to compute in `double`. A `float` output rounds both inputs to `float`.
+The same rule applies to the real components of complex blocks. If either
+input is complex, the result must be complex.
+Differing finite runtime defaults require a mark, a conversion or an explicit
+operation precision. See
 [BlockTensor precision](../symmetry/block_tensor_prototype.md#working-precision).
 
 [LU refinement](../linalg/lu_refinement.md) explicitly separates factor, working
