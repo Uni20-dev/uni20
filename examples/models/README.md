@@ -54,6 +54,13 @@ BlockTensor DMRG path with `uni20::float128` or
 `uni20::complex<uni20::float128>` storage. Precision selection does not change
 the symmetry or block-sparse model.
 
+`--svd=dc-svd` uses LAPACK divide and conquer for the two-site center.
+It is the default for real and complex host runs at fp32, fp64 and
+fp128. If one sector fails to converge, the solver retries that sector
+with `gesvd`. Use `--svd=svd` to request `gesvd` throughout. CUDA runs
+use `svd` and reject `dc-svd`. The example prints the selected driver
+alongside the precision and execution mode.
+
 `--block-threads=N` installs a `TbbScheduler` with concurrency `N`. Sparse
 environments use `ParallelPackedSparseBlockStorage`; transient two-site centers
 and their Krylov vectors use `ParallelPackedCompleteBlockStorage`. Independent

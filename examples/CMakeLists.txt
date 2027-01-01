@@ -383,6 +383,8 @@ endif()
 uni20_add_example(spin_half_heisenberg_dmrg_example models/spin_half_heisenberg_dmrg_example.cpp uni20_models
                   uni20_tbb)
 add_test(NAME SpinHalfHeisenbergDmrgExample COMMAND spin_half_heisenberg_dmrg_example --check)
+add_test(NAME SpinHalfHeisenbergDmrgSvd COMMAND spin_half_heisenberg_dmrg_example --svd=svd --check)
+add_test(NAME SpinHalfHeisenbergDmrgDcSvd COMMAND spin_half_heisenberg_dmrg_example --svd=dc-svd --scalar=complex --check)
 add_test(NAME SpinHalfHeisenbergDmrgComplexExample
          COMMAND spin_half_heisenberg_dmrg_example --scalar=complex --check)
 add_test(NAME SpinHalfHeisenbergDmrgSteadySweepExample

@@ -69,6 +69,7 @@ struct Options
     std::size_t local_matvecs = 4;
     std::size_t block_threads = 1;
     std::size_t steady_sweeps = 0;
+    std::optional<uni20::linalg::SvdDriver> svd_driver = {};
     std::size_t cuda_streams = 4;
     std::size_t cuda_submitters = 1;
     std::optional<std::size_t> cuda_cublas_handles{};
@@ -134,6 +135,10 @@ struct ReferenceEnergy
       options.block_threads = parse_size(value, "--block-threads");
     else if (auto const value = option_value(argument, "--steady-sweeps="); !value.empty())
       options.steady_sweeps = parse_size(value, "--steady-sweeps");
+    else if (auto const value = option_value(argument, "--svd="); value == "svd")
+      options.svd_driver = uni20::linalg::SvdDriver::Default;
+    else if (auto const value = option_value(argument, "--svd="); value == "dc-svd")
+      options.svd_driver = uni20::linalg::SvdDriver::DivideAndConquer;
     else if (auto const value = option_value(argument, "--cuda-streams="); !value.empty())
       options.cuda_streams = parse_size(value, "--cuda-streams");
     else if (auto const value = option_value(argument, "--cuda-submitters="); !value.empty())
@@ -183,6 +188,8 @@ struct ReferenceEnergy
     throw std::invalid_argument("--check cannot be combined with --steady-sweeps");
   if (options.execution == ExecutionMode::cuda && options.complex_scalar)
     throw std::invalid_argument("CUDA DMRG currently supports --scalar=real only");
+  if (options.execution == ExecutionMode::cuda && options.svd_driver == uni20::linalg::SvdDriver::DivideAndConquer)
+    throw std::invalid_argument("--svd=dc-svd requires --execution=cpu");
   if (options.execution == ExecutionMode::cuda && options.precision != uni20::ScalarPrecision::fp64)
     throw std::invalid_argument("CUDA DMRG currently supports --precision=fp64 only");
   if (options.cuda_cublas_handles && *options.cuda_cublas_handles > options.cuda_streams)
@@ -383,12 +390,15 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
   options.energy_tolerance = uni20::parse_real<real_type>(run.energy_tolerance);
   options.bond_options.local_solver.matvec_iterations = run.local_matvecs;
   options.bond_options.truncation.maximum_retained_extent = run.maximum_states;
+  options.bond_options.svd_driver = run.svd_driver;
   // The steady benchmark requires exactly the target dimension, including at a tie.
   if (run.steady_sweeps != 0) options.bond_options.truncation.clusters.mode = uni20::linalg::ClusterMode::Split;
   auto execute = [&]<class Measurements>(Measurements& measurements) {
     std::cout << "scalar=" << (uni20::Complex<Scalar> ? "complex" : "real") << '\n';
     std::cout << "precision=" << uni20::scalar_precision_name(run.precision) << '\n';
     std::cout << "execution=" << (run.execution == ExecutionMode::cpu ? "cpu" : "cuda") << '\n';
+    auto const driver = uni20::tensor_network::detail::dmrg_svd_driver<center_storage, Scalar>(run.svd_driver);
+    std::cout << "svd=" << (driver == uni20::linalg::SvdDriver::DivideAndConquer ? "dc-svd" : "svd") << '\n';
     std::cout << "mps-storage=" << mps_storage_name<MpsStorage>() << '\n';
     std::cout << "block-threads=" << run.block_threads << '\n';
     if (run.execution == ExecutionMode::cuda)

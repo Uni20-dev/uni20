@@ -45,6 +45,8 @@ template <uni20::Real Real> struct TwoSiteDmrgOptions
     linalg::SvdTruncationPolicy<Real> truncation = {
         .minimum_retained_extent = 1,
     };
+    /// \brief An empty choice uses divide and conquer for supported host centers and the default driver elsewhere.
+    std::optional<linalg::SvdDriver> svd_driver = {};
 };
 
 /// \brief Policies for an alternating finite-chain two-site DMRG run.
@@ -352,6 +354,17 @@ inline void validate_two_site_dmrg_direction(MpsSweepDirection direction)
     throw std::invalid_argument("two-site DMRG received an invalid sweep direction");
 }
 
+template <class CenterStorage, class Scalar>
+constexpr linalg::SvdDriver dmrg_svd_driver(std::optional<linalg::SvdDriver> requested)
+{
+  using enum linalg::SvdDriver;
+  constexpr bool supports_dc = ImmediateLocalBlockStorageFor<CenterStorage, Scalar, 4, 2> && LapackScalar<Scalar>;
+  auto const driver = requested.value_or(supports_dc ? DivideAndConquer : Default);
+  if (driver != Default && !(supports_dc && driver == DivideAndConquer))
+    throw std::invalid_argument("unsupported SVD driver for the two-site DMRG center");
+  return driver;
+}
+
 template <uni20::Real Real> void validate_two_site_dmrg_options(TwoSiteDmrgOptions<Real> const& options)
 {
   if (options.local_solver.matvec_iterations == 0)
@@ -519,6 +532,7 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
   using real_type = make_real_t<scalar_type>;
   detail::validate_two_site_dmrg_direction(direction);
   detail::validate_two_site_dmrg_options(options);
+  auto const driver = detail::dmrg_svd_driver<CenterStorage, scalar_type>(options.svd_driver);
   if (!cache.is_attached_to(mps, mpo))
     throw std::invalid_argument("two-site DMRG cache is attached to different chain objects");
   if (first_site >= mps.size() || first_site + 1 >= mps.size())
@@ -547,7 +561,7 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
     int const iteration_count = local_solution.iteration_count;
     int const matvec_count = local_solution.matvec_count;
     auto decomposition = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::block_svd, [&] {
-      return decompose_two_site_center(local_solution.vector, {}, measurements,
+      return decompose_two_site_center(local_solution.vector, {.driver = driver}, measurements,
                                        TwoSiteDmrgPerformanceEvent::svd_sector_batch);
     });
     auto selection = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::state_selection, [&] {

@@ -148,6 +148,32 @@ void expect_two_site_amplitudes(double const (&first)[Left][Bond], double const 
       EXPECT_DOUBLE_EQ((center.block_by_ordinal(l * Right + r)[0, 0]), expected[l][r]);
 }
 
+TEST(TwoSiteDmrgSweepTest, SelectsSectorDriverForTheCenter)
+{
+  using uni20::tensor_network::detail::dmrg_svd_driver;
+  using enum uni20::linalg::SvdDriver;
+  using Host = uni20::PackedCompleteBlockStorage<>;
+  static_assert(dmrg_svd_driver<Host, double>({}) == DivideAndConquer);
+  static_assert(dmrg_svd_driver<Host, uni20::complex<float>>({}) == DivideAndConquer);
+  static_assert(dmrg_svd_driver<Host, double>(Default) == Default);
+  EXPECT_THROW((dmrg_svd_driver<Host, double>(Jacobi)), std::invalid_argument);
+#if UNI20_HAS_MPLAPACK_FLOAT128
+  static_assert(dmrg_svd_driver<Host, uni20::float128>({}) == DivideAndConquer);
+#endif
+#if UNI20_HAS_MPLAPACK_FLOAT80
+  static_assert(dmrg_svd_driver<Host, uni20::float80>({}) == Default);
+  EXPECT_THROW((dmrg_svd_driver<Host, uni20::float80>(DivideAndConquer)), std::invalid_argument);
+#endif
+#if UNI20_HAS_MPLAPACK_MPREAL
+  static_assert(dmrg_svd_driver<Host, uni20::mpreal>({}) == Default);
+#endif
+#if UNI20_BACKEND_CUDA
+  using Device = uni20::ParallelPackedCompleteBlockStorage<uni20::CudaStorage>;
+  static_assert(dmrg_svd_driver<Device, double>({}) == Default);
+  EXPECT_THROW((dmrg_svd_driver<Device, double>(DivideAndConquer)), std::invalid_argument);
+#endif
+}
+
 TEST(TwoSiteDmrgSweepTest, ComposesRectangularSiteAmplitudesInPhysicalOrder)
 {
   double const a[2][3] = {{1, 2, -1}, {-2, 0, 3}};

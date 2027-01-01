@@ -63,6 +63,17 @@ and the [sector SVD](two_site_splitting.md). With the corresponding MPLAPACK
 kernels, this includes `float80`, `float128`, `mpreal` and their complex
 counterparts. Complex `float80` needs the complex binary80 SVD.
 
+`TwoSiteDmrgOptions::svd_driver` selects the exact SVD for each charge
+sector. Leaving it empty selects `linalg::SvdDriver::DivideAndConquer`
+on host fp32, fp64 and binary128 centers, real or complex. Host binary80,
+MPFR/MPC and CUDA centers use `linalg::SvdDriver::Default`. Set the field
+to `Default` explicitly to use `gesvd` on the host. DMRG rejects Jacobi
+and explicit divide and conquer on unsupported centers.
+
+The [host block SVD](../symmetry/block_tensor.md#9-block-svd-decomposition-selection-and-materialization)
+retries a nonconverged `gesdd` sector once with `gesvd`. Selection still
+ranks the combined spectrum across all charges.
+
 For runtime precision, supply the same finite `Precision p` to the
 [MPS and MPO builders](models.md#working-precision). The cache takes its
 boundary precisions from the end sites. Each bond takes its working precision
