@@ -13,6 +13,9 @@ policy.
 - `gemm.hpp`: checked column-major `S/D/C/ZGEMM` wrappers.
 - `gemm_batch.hpp`, `gemm_batch.cpp` and `gemm_batch_pointers.cu` implement strided
   and pointer-array GEMM on the execution lease's stream.
+- `gemm_grouped_batch.hpp` prepares independent mixed-shape groups for the available
+  real single- and double-precision grouped routines. Each submission takes
+  fresh device pointer arrays in group order on a leased stream.
 - `level1.hpp`: checked `S/D/C/Z` dot-product and Euclidean-norm wrappers with
   host scalar results.
 

@@ -340,6 +340,18 @@ template <class MpsStorage> void synchronize_execution()
 #endif
 }
 
+template <class MpsStorage>
+struct DetailedMeasurements : uni20::tensor_network::DetailedTwoSiteDmrgPerformanceMeasurements
+{
+#if UNI20_BACKEND_CUDA
+    void synchronize_phase() const
+      requires std::same_as<typename MpsStorage::leaf_storage_policy, uni20::CudaStorage>
+    {
+      synchronize_execution<MpsStorage>();
+    }
+#endif
+};
+
 template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage>
 [[nodiscard]] auto make_initial_mps(Options const& run, uni20::models::SpinHalfU1Site const& local)
 {
@@ -553,7 +565,7 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
     }
     case MeasurementMode::detailed:
     {
-      uni20::tensor_network::DetailedTwoSiteDmrgPerformanceMeasurements measurements;
+      DetailedMeasurements<MpsStorage> measurements;
       return execute(measurements);
     }
   }

@@ -396,6 +396,34 @@ template <uni20::Real Real> auto terminal_energies_converged(Real previous, Real
   return uni20::math::abs(current - previous) <= effective_tolerance * scale;
 }
 
+// The example can opt in to waiting for queued work at phase boundaries.
+// Keep waits outside the noexcept duration recorder so a device failure
+// propagates through the same path as a failure in the measured operation.
+template <class Measurements, class Function>
+decltype(auto) measure_dmrg_phase(Measurements& measurements, TwoSiteDmrgPerformanceEvent event, Function&& function)
+{
+  if constexpr (performance::measurement_level_v<Measurements> == performance::MeasurementLevel::detailed &&
+                requires { measurements.synchronize_phase(); })
+  {
+    measurements.synchronize_phase();
+    return performance::measure_duration(measurements, event, [&]() -> decltype(auto) {
+      if constexpr (std::is_void_v<std::invoke_result_t<Function>>)
+      {
+        std::invoke(std::forward<Function>(function));
+        measurements.synchronize_phase();
+      }
+      else
+      {
+        decltype(auto) result = std::invoke(std::forward<Function>(function));
+        measurements.synchronize_phase();
+        return result;
+      }
+    });
+  }
+  else
+    return performance::measure_duration(measurements, event, std::forward<Function>(function));
+}
+
 template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
   public:
     using ops_type = std::remove_cvref_t<Ops>;
@@ -453,8 +481,8 @@ template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
 
     void matvec(tensor_type& output, tensor_type const& input)
     {
-      performance::measure_duration(measurements_, TwoSiteDmrgPerformanceEvent::effective_hamiltonian_application,
-                                    [&] { ops_.matvec(output, input); });
+      measure_dmrg_phase(measurements_, TwoSiteDmrgPerformanceEvent::effective_hamiltonian_application,
+                         [&] { ops_.matvec(output, input); });
     }
 
   private:
@@ -462,7 +490,7 @@ template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
     decltype(auto) measure_detailed(TwoSiteDmrgPerformanceEvent event, Function&& function) const
     {
       if constexpr (performance::measurement_level_v<Measurements> == performance::MeasurementLevel::detailed)
-        return performance::measure_duration(measurements_, event, std::forward<Function>(function));
+        return measure_dmrg_phase(measurements_, event, std::forward<Function>(function));
       else
         return std::invoke(std::forward<Function>(function));
     }
@@ -540,40 +568,38 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
 
   return performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::bond_update, [&] {
     static_cast<void>(center_storage);
-    auto initial = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::center_construction, [&] {
+    auto initial = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::center_construction, [&] {
       return detail::make_two_site_center<CenterStorage>(mps.site(first_site), mps.site(first_site + 1));
     });
-    auto local_solution =
-        performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::local_eigensolver, [&] {
-          auto const& left_environment = cache.left_environment(first_site);
-          auto const& right_environment = cache.right_environment(first_site + 2);
-          auto placed_left = detail::place_environment_for_center<CenterStorage>(left_environment);
-          auto placed_right = detail::place_environment_for_center<CenterStorage>(right_environment);
-          auto effective_hamiltonian =
-              TwoSiteEffectiveHamiltonian(initial, std::move(placed_left), as_block_tensor_view(mpo.site(first_site)),
-                                          as_block_tensor_view(mpo.site(first_site + 1)), std::move(placed_right));
-          return detail::solve_two_site_ground_state(initial, std::move(effective_hamiltonian), options.local_solver,
-                                                     measurements);
-        });
+    auto local_solution = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::local_eigensolver, [&] {
+      auto const& left_environment = cache.left_environment(first_site);
+      auto const& right_environment = cache.right_environment(first_site + 2);
+      auto placed_left = detail::place_environment_for_center<CenterStorage>(left_environment);
+      auto placed_right = detail::place_environment_for_center<CenterStorage>(right_environment);
+      auto effective_hamiltonian =
+          TwoSiteEffectiveHamiltonian(initial, std::move(placed_left), as_block_tensor_view(mpo.site(first_site)),
+                                      as_block_tensor_view(mpo.site(first_site + 1)), std::move(placed_right));
+      return detail::solve_two_site_ground_state(initial, std::move(effective_hamiltonian), options.local_solver,
+                                                 measurements);
+    });
 
     real_type const local_energy = local_solution.energy;
     real_type const residual_bound = local_solution.residual_bound;
     int const iteration_count = local_solution.iteration_count;
     int const matvec_count = local_solution.matvec_count;
-    auto decomposition = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::block_svd, [&] {
+    auto decomposition = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::block_svd, [&] {
       return decompose_two_site_center(local_solution.vector, {.driver = driver}, measurements,
                                        TwoSiteDmrgPerformanceEvent::svd_sector_batch);
     });
-    auto selection = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::state_selection, [&] {
+    auto selection = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::state_selection, [&] {
       return select_svd_states(decomposition.spectrum(), options.truncation);
     });
-    auto installed =
-        performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::factor_materialization, [&] {
-          return replace_two_site_from_svd(mps, first_site, decomposition, selection, direction,
-                                           {.bond_label = mps.site(first_site).domain().template space<0>().label()});
-        });
+    auto installed = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::factor_materialization, [&] {
+      return replace_two_site_from_svd(mps, first_site, decomposition, selection, direction,
+                                       {.bond_label = mps.site(first_site).domain().template space<0>().label()});
+    });
 
-    performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::environment_update, [&] {
+    detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::environment_update, [&] {
       if (direction == MpsSweepDirection::left_to_right)
         static_cast<void>(cache.left_environment(first_site + 1));
       else

@@ -25,6 +25,7 @@
 #include <uni20/tensor/precision.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <uni20/tensor/transform.hpp>
+#include <uni20/tensor_network/backends/grouped_rabc.hpp>
 #include <uni20/tensor_network/rabc_contraction_plan.hpp>
 #include <uni20/tensor_network/rabc_operation.hpp>
 
@@ -319,6 +320,18 @@ template <class IntermediateStorage, uni20::RealOrComplex Scalar, linalg::Kernel
 class RightFirstRabcSchedule {
     static constexpr bool joined = !std::same_as<Products, UnassignedRabcProducts>;
     static constexpr bool transposed = Products::transposed;
+#if UNI20_BACKEND_CUBLAS
+    // Compare to the built-in selector, without consulting a user's override.
+    using contraction = linalg::contract_op<2, 2, 1>;
+    using cuda_selector = decltype(linalg::backend_selector_default<contraction, CudaStorage>::select(
+        contraction{}, CudaStorage::backend_selector()));
+    static constexpr bool use_grouped = !joined && std::same_as<IntermediateStorage, CudaStorage> &&
+                                        cublas::GroupedGemmScalar<Scalar> &&
+                                        std::same_as<ContractionSelector, cuda_selector>;
+    struct Unused
+    {};
+    [[no_unique_address]] std::conditional_t<use_grouped, GroupedRabc<Scalar>, Unused> grouped_;
+#endif
 
   public:
     using scalar_type = Scalar;
@@ -419,6 +432,9 @@ class RightFirstRabcSchedule {
         }
         if (needs_sum) entry.workspace = outputs_with_sums++;
       }
+#if UNI20_BACKEND_CUBLAS
+      if constexpr (use_grouped) grouped_.prepare(groups_, bound_terms_, output_offsets_, a, b, c);
+#endif
       if (outputs_with_sums)
       {
         auto const count = std::min(outputs_with_sums, concurrency);
@@ -436,6 +452,10 @@ class RightFirstRabcSchedule {
     template <class Output, class A, class B, class C>
     void operator()(Output& output, A const& a, B const& b, C const& c)
     {
+#if UNI20_BACKEND_CUBLAS
+      if constexpr (use_grouped)
+        if (grouped_.try_apply(groups_, bound_terms_, intermediates_, output, a, b, c)) return;
+#endif
       using execution_policy = typename block_tensor_type_t<Output>::storage_policy::block_execution_policy;
       constexpr std::array<std::pair<std::size_t, std::size_t>, 1> right_dimensions{std::pair{1U, 1U}};
       detail::execute_rabc_batch(execution_policy{}, groups_.size(), [&](std::size_t group_index) {
