@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -193,6 +194,57 @@ TYPED_TEST(BlockTensorSvdStorageTest, FactorizesEveryImmediateLocalStoragePolicy
   auto decomposition = block_svd(matrix);
   ASSERT_EQ(decomposition.spectrum().size(), 1);
   EXPECT_DOUBLE_EQ(decomposition.spectrum()[0].singular_value, 2.0);
+}
+
+TEST(BlockTensorSvd, NonconvergedDivideAndConquerRebuildsOnlyTheFailedSector)
+{
+  Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = QNum::identity(symmetry);
+  auto const q1 = make_qnum(symmetry, {{"N", 1}});
+  BlockSpace const leg(symmetry, {{q0, 1}, {q1, 2}});
+  using Matrix = BlockTensor<double, Codomain<BlockSpace>, Domain<BlockSpace>, PackedCompleteBlockStorage<>>;
+  Matrix input(symmetry, Codomain{leg}, Domain{leg});
+  input.block(Matrix::key_type{{0, 0}})[0, 0] = 7;
+  auto failed = input.block(Matrix::key_type{{1, 1}});
+  failed[0, 1] = 3;
+  failed[1, 0] = 4;
+
+  using enum linalg::SvdDriver;
+  linalg::SvdOptions const options{.driver = DivideAndConquer};
+  std::array<int, 2> calls{};
+  auto inject = [&](ColumnMajorTensor<double, 2>&& matrix, linalg::SvdOptions requested) {
+    ++calls[matrix.extent(0) - 1];
+    if (matrix.extent(0) == 1)
+      EXPECT_EQ(requested.driver, DivideAndConquer);
+    else if (requested.driver == DivideAndConquer)
+    {
+      // The solve has overwritten A by the time it reports positive INFO.
+      matrix[0, 1] = 99;
+      linalg::lapack_detail::check_gesdd_solve(1, true);
+    }
+    else
+    {
+      EXPECT_EQ(requested.driver, Default);
+      EXPECT_EQ((matrix[0, 1]), 3);
+    }
+    return linalg::svd(std::move(matrix), requested);
+  };
+  performance::NoMeasurements measurements;
+  auto const result = block_svd(input, options, measurements, nullptr, inject);
+  EXPECT_EQ(calls, (std::array{1, 2}));
+  ASSERT_EQ(result.spectrum().size(), 3u);
+  EXPECT_EQ(result.spectrum()[0].id.sector, q0);
+  EXPECT_EQ(result.spectrum()[0].singular_value, 7);
+  EXPECT_EQ(result.spectrum()[1].id.sector, q1);
+  EXPECT_EQ(result.spectrum()[1].singular_value, 4);
+  EXPECT_EQ(result.spectrum()[2].singular_value, 3);
+  EXPECT_EQ((failed[0, 1]), 3);
+
+  // A nonfinite original must never produce a successful retry.
+  failed[0, 1] = std::numeric_limits<double>::quiet_NaN();
+  calls = {};
+  EXPECT_THROW((void)block_svd(input, options, measurements, nullptr, inject), std::runtime_error);
+  EXPECT_EQ(calls[1], 1);
 }
 
 TEST(BlockTensorSvd, ParallelStorageBatchesChargeSectorsAndRetainsExecutionPolicy)

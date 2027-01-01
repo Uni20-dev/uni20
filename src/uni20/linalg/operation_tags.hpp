@@ -387,6 +387,8 @@ struct svd_op
     SvdVectorExtent right = SvdVectorExtent::Reduced;
     SvdOverwrite overwrite = SvdOverwrite::None;
     SvdDriver driver = SvdDriver::Default;
+    /// The caller can rebuild the destroyed input and retry a nonconverged solve.
+    bool recover_nonconvergence = false;
 };
 
 /// \brief Symmetric tridiagonal eigensystem operation tag.

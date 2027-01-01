@@ -209,9 +209,22 @@ constexpr std::optional<GesddAuxiliaryWorkspace> try_gesdd_workspace(bool full, 
   return result;
 }
 
+// Only the solve can request a retry. The workspace query and illegal
+// arguments always use the checked LAPACK error boundary.
+struct GesddNonconvergence
+{
+    blas_int info;
+};
+
+inline void check_gesdd_solve(blas_int info, bool recover_nonconvergence)
+{
+  if (info > 0 && recover_nonconvergence) throw GesddNonconvergence{info};
+  uni20::lapack::detail::check_convergence("gesdd", info);
+}
+
 template <uni20::LapackScalar Scalar, class Matrix, class Values>
 KernelAttempt run_gesdd(char job, std::size_t rank, Matrix const& matrix, Values const& values, Scalar* left,
-                        blas_int ldu, Scalar* right, blas_int ldvt)
+                        blas_int ldu, Scalar* right, blas_int ldvt, bool recover_nonconvergence = false)
 {
   using Real = uni20::make_real_t<Scalar>;
   auto const largest = static_cast<std::size_t>(std::max(matrix.rows, matrix.cols));
@@ -221,17 +234,18 @@ KernelAttempt run_gesdd(char job, std::size_t rank, Matrix const& matrix, Values
   std::vector<Real> rwork(auxiliary->real_work);
   auto run = [&](Scalar* work, blas_int lwork) {
     if constexpr (uni20::LapackReal<Scalar>)
-      uni20::lapack::gesdd(job, matrix.rows, matrix.cols, matrix.data, matrix.leading_dimension, values.data, left, ldu,
-                           right, ldvt, work, lwork, iwork.data());
+      return uni20::lapack::unchecked::gesdd(job, matrix.rows, matrix.cols, matrix.data, matrix.leading_dimension,
+                                             values.data, left, ldu, right, ldvt, work, lwork, iwork.data());
     else
-      uni20::lapack::gesdd(job, matrix.rows, matrix.cols, matrix.data, matrix.leading_dimension, values.data, left, ldu,
-                           right, ldvt, work, lwork, rwork.data(), iwork.data());
+      return uni20::lapack::unchecked::gesdd(job, matrix.rows, matrix.cols, matrix.data, matrix.leading_dimension,
+                                             values.data, left, ldu, right, ldvt, work, lwork, rwork.data(),
+                                             iwork.data());
   };
   Scalar query{};
-  run(&query, -1);
+  uni20::lapack::detail::check_convergence("gesdd", run(&query, -1));
   auto const lwork = workspace_size(query);
   std::vector<Scalar> work(static_cast<std::size_t>(lwork));
-  run(work.data(), lwork);
+  check_gesdd_solve(run(work.data(), lwork), recover_nonconvergence);
   return KernelAttempt::success;
 }
 
@@ -609,7 +623,7 @@ KernelAttempt try_svd(svd_op const& op, SingularValueMdspan& singular_values, Le
     bool const reduced = left_cols == rank && right_rows == rank;
     if (!reduced && (left_cols != rows || right_rows != cols)) return KernelAttempt::unsupported_instance;
     return run_gesdd(reduced ? 'S' : 'A', rank, *matrix, *values, left->data, left->leading_dimension, right->data,
-                     right->leading_dimension);
+                     right->leading_dimension, op.recover_nonconvergence);
   }
   return run_gesvd(svd_job(op.left), svd_job(op.right), rank, *matrix, *values, left->data, left->leading_dimension,
                    right->data, right->leading_dimension);

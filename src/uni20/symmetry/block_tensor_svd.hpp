@@ -7,6 +7,7 @@
 #pragma once
 
 #include <uni20/common/performance_measurements.hpp>
+#include <uni20/common/trace.hpp>
 #include <uni20/core/math.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/backends/lapack/leading_svd.hpp>
@@ -518,6 +519,8 @@ inline void require_block_svd_driver(linalg::SvdDriver driver)
 ///          assembles and factorizes independent sectors concurrently, with
 ///          estimated-expensive sectors submitted first. LAPACK execution
 ///          within one sector remains an ordinary synchronous provider call.
+///          If a divide-and-conquer solve fails to converge, reassemble only
+///          that sector and retry it once with the default driver.
 /// \throws std::invalid_argument For `SvdDriver::Jacobi`, before any sector is factored; this holds for every
 ///         BlockTensor SVD entry point.
 /// \tparam Tensor Immediate BlockTensor-level input view.
@@ -557,7 +560,25 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
     auto& domain = sector_inputs[sector].domain;
     auto& codomain = sector_inputs[sector].codomain;
     auto [matrix, stored_source_keys] = detail::assemble_host_sector(tensor, codomain, domain, p);
-    auto exact = detail::retain_host_svd_result(std::invoke(factorizer, std::move(matrix), options));
+    auto factor = [&]() -> provider_result_type {
+      try
+      {
+        return std::invoke(factorizer, std::move(matrix), options);
+      }
+      catch (linalg::lapack_detail::GesddNonconvergence const& failure)
+      {
+        if (options.driver != linalg::SvdDriver::DivideAndConquer) throw;
+        // GESDD has destroyed its input. Only the failing sector needs a fresh copy.
+        auto retry = detail::assemble_host_sector(tensor, codomain, domain, p).first;
+        for (auto const& value : retry.storage())
+          if (!uni20::isfinite(value)) throw std::runtime_error("cannot retry SVD of a nonfinite sector");
+        TRACE("block SVD: gesdd failed to converge, retrying sector with gesvd", sector, failure.info);
+        auto fallback = options;
+        fallback.driver = linalg::SvdDriver::Default;
+        return std::invoke(factorizer, std::move(retry), fallback);
+      }
+    };
+    auto exact = detail::retain_host_svd_result(factor());
     sector_results[sector].emplace(
         sector_type{.charge = domain.charge,
                     .domain_fragments = std::move(domain.fragments),
@@ -600,7 +621,11 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event>
                              Event batch_event)
 {
   auto factorizer = [](auto&& matrix, linalg::SvdOptions sector_options) {
-    return linalg::svd(std::move(matrix), sector_options);
+    linalg::svd_op const operation{.left = sector_options.left,
+                                   .right = sector_options.right,
+                                   .driver = sector_options.driver,
+                                   .recover_nonconvergence = true};
+    return linalg::detail::svd_from_transferable_matrix(std::move(matrix), operation, precision_of(matrix));
   };
   return block_svd(tensor, options, measurements, batch_event, factorizer);
 }

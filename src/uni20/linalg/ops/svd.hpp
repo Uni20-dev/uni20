@@ -663,7 +663,7 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
 template <KernelBackendSelector BackendSelector, class MatrixTensor>
   requires uni20::OwningTensor<MatrixTensor> && uni20::MutableRankedImmediateTensorView<MatrixTensor, 2> &&
            (can_transfer_svd_storage<MatrixTensor>())
-[[nodiscard]] auto svd_from_transferable_matrix(BackendSelector&& selector, MatrixTensor&& matrix, SvdOptions options,
+[[nodiscard]] auto svd_from_transferable_matrix(BackendSelector&& selector, MatrixTensor&& matrix, svd_op options,
                                                 Precision p)
 {
   // The consumed matrix is written in place and may become a factor, so it takes the operation
@@ -686,13 +686,12 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
     left = make_svd_factor<factor_type>(rows, left_cols);
     right = make_svd_factor<factor_type>(right_rows, cols);
     auto matrix_work = uni20::detail::make_host_work_tensor<uni20::ColumnMajor>(matrix);
-    auto operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
     auto values_span = values.mdspan();
     auto left_span = left.mdspan();
     auto right_span = right.mdspan();
     auto matrix_span = matrix_work.mdspan();
     detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
-        std::forward<BackendSelector>(selector), operation, p, values_span, left_span, right_span, matrix_span);
+        std::forward<BackendSelector>(selector), options, p, values_span, left_span, right_span, matrix_span);
   }
   else if (options.driver == SvdDriver::Default && options.left == SvdVectorExtent::Reduced &&
            (options.right == SvdVectorExtent::Full || rows >= cols))
@@ -714,11 +713,9 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
     else
     {
       left = make_svd_factor<factor_type>(rows, left_cols);
-      auto normal_operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
       auto left_span = left.mdspan();
-      detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
-                                                                               normal_operation, p, values_span,
-                                                                               left_span, right_span, matrix_span);
+      detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
+          std::forward<BackendSelector>(selector), options, p, values_span, left_span, right_span, matrix_span);
     }
   }
   else if (options.driver == SvdDriver::Default && options.right == SvdVectorExtent::Reduced)
@@ -740,24 +737,21 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
     else
     {
       right = make_svd_factor<factor_type>(right_rows, cols);
-      auto normal_operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
       auto right_span = right.mdspan();
-      detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(std::forward<BackendSelector>(selector),
-                                                                               normal_operation, p, values_span,
-                                                                               left_span, right_span, matrix_span);
+      detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
+          std::forward<BackendSelector>(selector), options, p, values_span, left_span, right_span, matrix_span);
     }
   }
   else
   {
     left = make_svd_factor<factor_type>(rows, left_cols);
     right = make_svd_factor<factor_type>(right_rows, cols);
-    auto operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
     auto values_span = values.mdspan();
     auto left_span = left.mdspan();
     auto right_span = right.mdspan();
     auto matrix_span = matrix.mdspan();
     detail::dispatch_svd_at_precision<uni20::tensor_element_t<MatrixTensor>>(
-        std::forward<BackendSelector>(selector), operation, p, values_span, left_span, right_span, matrix_span);
+        std::forward<BackendSelector>(selector), options, p, values_span, left_span, right_span, matrix_span);
   }
 
   uni20::detail::declare_output_precision(left, p, uni20::OutputValues::Read);
@@ -766,6 +760,16 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   return SvdResult<factor_type, value_type, factor_type>{.left_singular_vectors = std::move(left),
                                                          .singular_values = std::move(values),
                                                          .right_singular_vectors_adjoint = std::move(right)};
+}
+
+template <class MatrixTensor>
+[[nodiscard]] auto svd_from_transferable_matrix(MatrixTensor&& matrix, svd_op operation, Precision p)
+{
+  using factor_type = svd_reuse_factor_t<MatrixTensor>;
+  using value_type = svd_value_tensor_t<MatrixTensor>;
+  auto selector =
+      select_backend_for<value_type, factor_type, factor_type, std::remove_cvref_t<MatrixTensor>>(operation);
+  return svd_from_transferable_matrix(std::move(selector), std::forward<MatrixTensor>(matrix), operation, p);
 }
 } // namespace detail
 
@@ -1176,8 +1180,9 @@ template <KernelBackendSelector BackendSelector, class MatrixTensor>
   auto const p = detail::decomposition_precision(matrix, requested);
   if constexpr (detail::can_transfer_svd_storage<MatrixTensor>())
   {
+    svd_op const operation{.left = options.left, .right = options.right, .driver = options.driver};
     return detail::svd_from_transferable_matrix(std::forward<BackendSelector>(selector),
-                                                std::forward<MatrixTensor>(matrix), options, p);
+                                                std::forward<MatrixTensor>(matrix), operation, p);
   }
   else
   {
@@ -1205,12 +1210,8 @@ template <class MatrixTensor>
   auto const p = detail::decomposition_precision(matrix, requested);
   if constexpr (detail::can_transfer_svd_storage<MatrixTensor>())
   {
-    using factor_type = detail::svd_reuse_factor_t<MatrixTensor>;
-    using value_type = detail::svd_value_tensor_t<MatrixTensor>;
-    auto operation = svd_op{.left = options.left, .right = options.right, .driver = options.driver};
-    auto selector =
-        select_backend_for<value_type, factor_type, factor_type, std::remove_cvref_t<MatrixTensor>>(operation);
-    return detail::svd_from_transferable_matrix(std::move(selector), std::forward<MatrixTensor>(matrix), options, p);
+    svd_op const operation{.left = options.left, .right = options.right, .driver = options.driver};
+    return detail::svd_from_transferable_matrix(std::forward<MatrixTensor>(matrix), operation, p);
   }
   else
   {

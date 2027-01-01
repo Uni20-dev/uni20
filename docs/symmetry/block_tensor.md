@@ -1059,6 +1059,15 @@ a whole sector with no stored blocks. On the host, the factorizer receives
 the assembled matrix as an rvalue. The dense SVD can reuse this storage
 for a reduced factor while the original block tensor stays unchanged.
 
+With `SvdDriver::DivideAndConquer`, a positive `INFO` from the host
+`gesdd` solve signals nonconvergence. The block SVD reassembles just
+that sector from the original blocks, checks that its entries are finite
+and tries `gesvd` once with the same vector extents. The trace records
+the sector index and `INFO`. Other sectors keep their results. No backup
+matrix is needed on a successful solve. A failed workspace query, invalid
+argument or failed retry retains its usual error handling. Dense SVD
+calls outside the block factorization still report nonconvergence directly.
+
 With cuSOLVER, packed sparse and complete CUDA tensors of real or complex
 fp32 or fp64 values can have several dense axes per boundary. Singular
 values use the corresponding real type on both host and device. A strided CUDA
