@@ -909,6 +909,7 @@ energy per site; see
 | `--field=H` | External field in units of `J`, a finite number of either sign (default 0). A field that is not zero needs `--symmetry=none`. |
 | `--bond=D` | Target bond dimension (the global rule and a run without symmetry keep a tied cluster by default). |
 | `--rounds=N` | Number of y/x blocking rounds. |
+| `--update-piece-size=N` | Split each sector of the new right bond into [pieces](../../docs/tensor_network/abelian_hotrg.md#update-in-pieces) of at most `N` states. `N` must be positive. The default update forms both halves in full. |
 | `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
 | `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors), all three by default. `fp80` and `mpreal` read the ring of one tensor only: it is their default, and another size is refused. |
 | `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. The default `0` takes the solver's `max(20, 6 L + 8)` for `L` levels, enough for closely spaced levels; a nonzero `B` is used as given, at least `L + 2`. |
@@ -1010,7 +1011,7 @@ gives the conventions.
 
 | Options | `--symmetry` |
 | --- | --- |
-| `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--precision`, `--bits`, `--record` and the output options | both |
+| `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--update-piece-size`, `--precision`, `--bits`, `--record` and the output options | both |
 | `--field` other than zero | `none` |
 | `--clusters`, `--gap-window` | `none`; `zq` with `--rule=global` |
 | `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension`, `--execution=cuda`, `--cuda-device` | `zq`; refused with `none` |
