@@ -2,9 +2,11 @@
 #include <uni20/async/debug_cuda_scheduler.hpp>
 #include <uni20/backend/cublas/cublas_error_presentation.hpp>
 #include <uni20/backend/cublas/gemm.hpp>
+#include <uni20/backend/cublas/gemm_grouped_batch.hpp>
 #include <uni20/backend/cublas/level1.hpp>
 #include <uni20/backend/cublas/task_awaiters.hpp>
 #include <uni20/backend/cuda/buffer.hpp>
+#include <uni20/backend/cuda/stream_allocation.hpp>
 #include <uni20/common/presentation.hpp>
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
@@ -377,6 +379,48 @@ TEST_F(CublasExecutionTest, CanonicalExecutionPoolDefaultsToStreamCapacityAndSup
   EXPECT_EQ(configured.handle_count(), 2);
   EXPECT_EQ(&reused, &configured);
 }
+
+template <uni20::cublas::GroupedGemmScalar S> void check_grouped_gemm(int device)
+{
+  uni20::cuda::ScopedDevice guard(device);
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(device), .stream_count = 1});
+  auto execution = uni20::cublas::execution_pool(resources).acquire();
+  auto const& stream = execution.stream();
+  auto const pools = resources.device().capabilities().memory_pools_supported;
+
+  // The first group shares B and requests its transpose. The last product
+  // has different dimensions, transforms and scales, including nonzero beta.
+  using group = uni20::cublas::GemmGroup<S>;
+  std::array const groups{group{CUBLAS_OP_N, CUBLAS_OP_T, 2, 2, 2, 2, 2, 2, S{1}, S{0}, 2},
+                          group{CUBLAS_OP_N, CUBLAS_OP_N, 1, 2, 1, 1, 1, 1, S{-2}, S{0.5}}};
+  uni20::cublas::GroupedGemm<S> batch(groups);
+  ASSERT_EQ(batch.size(), 3U);
+
+  std::array<S, 11> input{1, 3, 2, 4, 2, 6, 4, 8, 2, 3, 5};
+  std::array<S, 10> output{1, 1, 1, 1, 1, 1, 1, 1, 4, 6};
+  uni20::cuda::StreamAllocation<S> x(stream, input.size(), pools);
+  uni20::cuda::StreamAllocation<S> y(stream, output.size(), pools);
+  auto const ptr = x.data();
+  auto const dst = y.data();
+  std::array<S*, 9> pointers{ptr, ptr + 4, ptr + 8, ptr, ptr, ptr + 9, dst, dst + 4, dst + 8};
+  uni20::cuda::StreamAllocation<S*> table(stream, pointers.size(), pools);
+  auto const native = stream.native_handle();
+  ASSERT_EQ(cudaMemcpyAsync(ptr, input.data(), sizeof(input), cudaMemcpyHostToDevice, native), cudaSuccess);
+  ASSERT_EQ(cudaMemcpyAsync(dst, output.data(), sizeof(output), cudaMemcpyHostToDevice, native), cudaSuccess);
+  ASSERT_EQ(cudaMemcpyAsync(table.data(), pointers.data(), sizeof(pointers), cudaMemcpyHostToDevice, native),
+            cudaSuccess);
+  batch.submit(execution, table.data(), table.data() + 3, table.data() + 6);
+  ASSERT_EQ(cudaMemcpyAsync(output.data(), dst, sizeof(output), cudaMemcpyDeviceToHost, native), cudaSuccess);
+  stream.synchronize();
+  EXPECT_EQ(output, (std::array<S, 10>{5, 11, 11, 25, 10, 22, 22, 50, -10, -17}));
+}
+
+#if UNI20_CUBLAS_HAS_SGEMM_GROUPED_BATCHED
+TEST_F(CublasExecutionTest, GroupedFloatGemmUsesEachGroupsParameters) { check_grouped_gemm<float>(device_); }
+#endif
+#if UNI20_CUBLAS_HAS_DGEMM_GROUPED_BATCHED
+TEST_F(CublasExecutionTest, GroupedDoubleGemmUsesEachGroupsParameters) { check_grouped_gemm<double>(device_); }
+#endif
 
 template <class Scalar> void check_column_major_gemm(int device)
 {
