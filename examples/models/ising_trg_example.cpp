@@ -19,6 +19,8 @@
 #include "ising_hotrg_output.hpp"
 #include "ising_trg_output.hpp"
 
+#include <uni20/async/debug_scheduler.hpp>
+#include <uni20/async/tbb_scheduler.hpp>
 #include <uni20/core/scalar_io.hpp>
 
 namespace uni20::examples::ising_trg
@@ -159,6 +161,9 @@ void validate(options const& o)
 
 int with_execution(options const& o, std::function<int()> const& run)
 {
+  // Large host matrix products are split into tiles that run on this scheduler.
+  async::TbbScheduler scheduler;
+  async::ScopedScheduler const use_scheduler(&scheduler);
 #if UNI20_EXAMPLE_DENSE_HOTRG_DEVICE
   if (o.execution == "cuda")
   {
