@@ -54,20 +54,26 @@ TEST(TwoSiteDensity, SquaringCanHideANonzeroSchmidtValue)
 TEST(TwoSiteDensity, HonorsEachClusterModeAtTheCut)
 {
   Case c;
-  auto input = c.diagonal(0.5, 0.5);
   Case::Options options;
   options.truncation.maximum_retained_extent = 2;
-  for (auto mode : {linalg::ClusterMode::Keep, linalg::ClusterMode::Split, linalg::ClusterMode::Drop})
-  {
-    options.truncation.clusters.mode = mode;
-    options.truncation_method = DmrgTruncationMethod::Svd;
-    auto direct = c.solve(input, MpsSweepDirection::right_to_left, options);
-    options.truncation_method = DmrgTruncationMethod::Eigensolver;
-    auto density = c.solve(input, MpsSweepDirection::right_to_left, options);
-    EXPECT_EQ(density.bond.truncation.retained_rank, direct.bond.truncation.retained_rank);
-    EXPECT_EQ(density.bond.truncation.cluster_adjustment, direct.bond.truncation.cluster_adjustment);
-    EXPECT_EQ(density.bond.truncation.discarded_weight, direct.bond.truncation.discarded_weight);
-  }
+  // For 1/2 and 15/32 the relative gap is 1/16 in singular values and
+  // 31/256 in their squares. Only the former ties at this tolerance.
+  options.truncation.clusters.relative_tolerance = 3.0 / 32;
+  using enum linalg::ClusterMode;
+  for (double third : {0.5, 15.0 / 32})
+    for (auto mode : {Keep, Split, Drop})
+    {
+      auto input = c.diagonal(0.5, third);
+      options.truncation.clusters.mode = mode;
+      options.truncation_method = DmrgTruncationMethod::Svd;
+      auto direct = c.solve(input, MpsSweepDirection::right_to_left, options);
+      options.truncation_method = DmrgTruncationMethod::Eigensolver;
+      auto density = c.solve(input, MpsSweepDirection::right_to_left, options);
+      EXPECT_EQ(density.bond.truncation.retained_rank, mode == Keep ? 3u : mode == Drop ? 1u : 2u);
+      EXPECT_EQ(density.bond.truncation.retained_rank, direct.bond.truncation.retained_rank);
+      EXPECT_EQ(density.bond.truncation.cluster_adjustment, direct.bond.truncation.cluster_adjustment);
+      EXPECT_EQ(density.bond.truncation.discarded_weight, direct.bond.truncation.discarded_weight);
+    }
 }
 
 #if UNI20_HAS_MPLAPACK_MPREAL
