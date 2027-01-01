@@ -49,6 +49,9 @@ template <uni20::Real Real, class Vector> struct DmrgLanczosResult
     int iteration_count;
     /// \brief Number of effective-Hamiltonian applications.
     int matvec_count;
+    /// \brief Upper bound in exact arithmetic on the relative distance of the Ritz vector to the
+    ///        span of the initial vector. Uses only the projected coefficients.
+    Real initial_span_distance_bound;
 };
 
 namespace detail
@@ -161,14 +164,25 @@ template <krylov::LanczosScalar Scalar, class Vector, krylov::KrylovMatrixFreeOp
   Vector vector = ops.allocate_like(initial);
   ops.copy(vector, basis.front());
   ops.scal(vector, static_cast<Scalar>(projected.eigenvectors[0, 0]));
+  Real correction = scalar_at_precision<Real>(0, p);
   for (std::size_t row = 1; row < basis.size(); ++row)
-    ops.axpy(vector, static_cast<Scalar>(projected.eigenvectors[row, 0]), basis[row]);
+  {
+    Real const coefficient = projected.eigenvectors[row, 0];
+    ops.axpy(vector, static_cast<Scalar>(coefficient), basis[row]);
+    correction += uni20::math::abs(coefficient);
+  }
+
+  // Each basis vector has unit norm. The triangle inequalities bound the
+  // correction and the Ritz norm even if orthogonality has been lost.
+  Real const norm_lower_bound = uni20::math::abs(projected.eigenvectors[0, 0]) - correction;
 
   return {.energy = projected.eigenvalues.front(),
           .residual_bound = final_residual_norm * uni20::math::abs(final_coefficient),
           .vector = std::move(vector),
           .iteration_count = static_cast<int>(basis.size()),
-          .matvec_count = matvec_count};
+          .matvec_count = matvec_count,
+          .initial_span_distance_bound =
+              correction < norm_lower_bound ? correction / norm_lower_bound : scalar_at_precision<Real>(1, p)};
 }
 
 } // namespace uni20::tensor_network

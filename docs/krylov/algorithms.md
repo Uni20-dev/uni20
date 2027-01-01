@@ -264,6 +264,15 @@ operator that cancels in every direction may never expose that scale.
 The unit floor allows absolute imaginary errors up to $100\epsilon$,
 so this diagnostic can miss non-Hermiticity below that threshold.
 
+The result's `initial_span_distance_bound` bounds the distance of the Ritz
+vector to the span of the initial vector, divided by the Ritz norm. For
+projected coefficients $z_j$, let $c = \sum_{j>0}|z_j|$. Each basis vector
+has unit norm, so the correction has norm at most $c$ and the Ritz vector
+has norm at least $|z_0|-c$. The bound is $c/(|z_0|-c)$ when $|z_0|>2c$
+and one otherwise. This argument needs no orthogonality and no additional
+vector reductions. The [bond truncation](../tensor_network/two_site_dmrg_sweeps.md#choosing-the-bond-truncation)
+uses the bound to avoid a second factorization on nearly unchanged centers.
+
 The local solver uses the same scalar domain as symmetric Lanczos.
 For runtime scalars call `dmrg_lanczos_ground_state<S>(ops, initial, options, p)`.
 The [two-site sweep](../tensor_network/two_site_dmrg_sweeps.md) takes
