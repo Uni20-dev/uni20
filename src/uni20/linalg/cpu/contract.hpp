@@ -142,6 +142,8 @@ class ContractionLoop {
       auto&& output_value = element_at(output_, output_indices_, std::make_index_sequence<output_rank>{});
       if (beta_ == Scalar{})
         output_value = alpha_ * product;
+      else if (unit_beta_)
+        output_value = arithmetic_.read(output_value) + alpha_ * product;
       else
         output_value = beta_ * arithmetic_.read(output_value) + alpha_ * product;
     }
@@ -176,12 +178,14 @@ class ContractionLoop {
     std::array<uni20::index_type, output_rank> output_indices_{};
     std::array<uni20::index_type, LhsRank> lhs_indices_{};
     std::array<uni20::index_type, RhsRank> rhs_indices_{};
+    bool unit_beta_ = arithmetic_.is_unit(beta_);
 };
 
 template <class OutputMdspan, class Scalar, class Product>
 void contract_matrix_elements(OutputMdspan& output, Scalar alpha, Scalar beta,
                               ProductArithmetic<Scalar> const& arithmetic, Product&& product_at)
 {
+  bool const unit_beta = arithmetic.is_unit(beta);
   for (uni20::index_type row = 0; row < static_cast<uni20::index_type>(output.extent(0)); ++row)
   {
     for (uni20::index_type column = 0; column < static_cast<uni20::index_type>(output.extent(1)); ++column)
@@ -193,6 +197,8 @@ void contract_matrix_elements(OutputMdspan& output, Scalar alpha, Scalar beta,
       auto&& output_value = element_at(output, output_indices, std::make_index_sequence<2>{});
       if (beta == Scalar{})
         output_value = alpha * product;
+      else if (unit_beta)
+        output_value = arithmetic.read(output_value) + alpha * product;
       else
         output_value = beta * arithmetic.read(output_value) + alpha * product;
     }
@@ -205,18 +211,21 @@ void contract_two_diagonal_matrices(OutputMdspan& output, Scalar alpha, LhsMdspa
 {
   auto const lhs_components = diagonal_components(lhs);
   auto const rhs_components = diagonal_components(rhs);
+  bool const unit_beta = arithmetic.is_unit(beta);
+  auto scale_output = [&](auto&& value) {
+    if (beta == Scalar{})
+      value = arithmetic.zero();
+    else if (unit_beta)
+      value = arithmetic.read(value);
+    else
+      value = beta * arithmetic.read(value);
+  };
   auto update_components = [&](auto output_components) {
     auto const extent = std::min({static_cast<uni20::index_type>(output_components.extent(0)),
                                   static_cast<uni20::index_type>(lhs_components.extent(0)),
                                   static_cast<uni20::index_type>(rhs_components.extent(0))});
     for (uni20::index_type index = 0; index < static_cast<uni20::index_type>(output_components.extent(0)); ++index)
-    {
-      auto&& output_value = output_components[index];
-      if (beta == Scalar{})
-        output_value = arithmetic.zero();
-      else
-        output_value = beta * arithmetic.read(output_value);
-    }
+      scale_output(output_components[index]);
     if (alpha == Scalar{}) return;
     for (uni20::index_type index = 0; index < extent; ++index)
       output_components[index] =
@@ -235,11 +244,7 @@ void contract_two_diagonal_matrices(OutputMdspan& output, Scalar alpha, LhsMdspa
       for (uni20::index_type column = 0; column < static_cast<uni20::index_type>(output.extent(1)); ++column)
       {
         std::array<uni20::index_type, 2> const indices{row, column};
-        auto&& output_value = element_at(output, indices, std::make_index_sequence<2>{});
-        if (beta == Scalar{})
-          output_value = arithmetic.zero();
-        else
-          output_value = beta * arithmetic.read(output_value);
+        scale_output(element_at(output, indices, std::make_index_sequence<2>{}));
       }
     }
     auto const extent =

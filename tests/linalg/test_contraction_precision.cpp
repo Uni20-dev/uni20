@@ -5,6 +5,7 @@
 #include <uni20/linalg/async/contract.hpp>
 #include <uni20/linalg/async/matrix_product.hpp>
 #include <uni20/linalg/dispatch_diagnostics.hpp>
+#include <uni20/linalg/ops/gemv.hpp>
 #include <uni20/linalg/ops/matrix_product.hpp>
 #include <uni20/mdspan/diagonal_accessor.hpp>
 #include <uni20/tensor/async.hpp>
@@ -58,6 +59,84 @@ TEST(ContractionPrecision, MixedFixedInputsUseOutputArithmetic)
   linalg::contract(out, 1., assume_exact(a), b, matrix_axes, 0.);
   EXPECT_EQ((out[0, 0]), (b[0, 0]));
   EXPECT_NE((out[0, 0]), 1.);
+}
+
+template <class Case> class ReferenceUnitBeta : public testing::Test {};
+using UnitBetaCases = testing::Types<
+#if UNI20_HAS_MPREAL
+    PrecisionCase<PrecisionKind::mp128, false>, PrecisionCase<PrecisionKind::mp128, true>,
+#endif
+    PrecisionCase<PrecisionKind::float64, false>, PrecisionCase<PrecisionKind::float64, true>>;
+TYPED_TEST_SUITE(ReferenceUnitBeta, UnitBetaCases);
+
+TYPED_TEST(ReferenceUnitBeta, AddsToInfiniteOutputWithoutScalingIt)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  auto const p = C::precision();
+  auto const inf = numeric_limits<typename C::real_type>::infinity(p);
+  auto const one = C::scalar(1);
+  auto const backend = linalg::CpuReferenceBackend{};
+  auto a = C::matrix(2, 1), b = C::matrix(1, 1), c = C::matrix(2, 1), out = C::matrix(2, 1);
+  Tensor<S, 1> x(1, p), y(2, p);
+  Tensor<S, 3> left(2, 2, 2, p), right(2, 2, 1, p);
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  b[0, 0] = x[0] = right[1, 0, 0] = one;
+  for (index_type i = 0; i < 2; ++i)
+    a[i, 0] = left[i, 0, 1] = C::scalar(2);
+  c[0, 0] = y[0] = out[0, 0] = C::scalar(inf, C::real(5));
+  c[1, 0] = y[1] = out[1, 0] = C::scalar(C::real(5), inf);
+
+  linalg::gemm(backend, c, one, a, b, one);
+  linalg::gemv(backend, y, one, a, x, one);
+  linalg::contract(backend, out, one, left, right, axes, one);
+  auto const first = C::scalar(inf, C::real(5));
+  auto const second = C::scalar(C::real(7), inf);
+  EXPECT_EQ((c[0, 0]), first);
+  EXPECT_EQ((c[1, 0]), second);
+  EXPECT_EQ(y[0], first);
+  EXPECT_EQ(y[1], second);
+  EXPECT_EQ((out[0, 0]), first);
+  EXPECT_EQ((out[1, 0]), second);
+}
+
+TEST(ContractionPrecision, UnitBetaPreservesSignedZeroInTheOldOutput)
+{
+  using Z = complex<double>;
+  DenseMatrix<Z> a(1, 1), b(1, 1), out(1, 1);
+  a[0, 0] = Z{0, 1};
+  b[0, 0] = Z{1};
+  out[0, 0] = Z{-0.0, -1};
+  linalg::gemm(linalg::CpuReferenceBackend{}, out, Z{-1}, a, b, Z{1});
+  EXPECT_EQ((out[0, 0]), Z(-0.0, -2));
+  EXPECT_TRUE(math::signbit(out[0, 0].real()));
+}
+
+TEST(ContractionPrecision, UnitBetaWithDiagonalInputsPreservesTheFiniteComponent)
+{
+  using Z = complex<double>;
+  auto const inf = numeric_limits<double>::infinity();
+  Tensor<Z, 1> entries(1);
+  entries[0] = Z{2};
+  auto span = make_diagonal_mdspan(dextents<index_type, 2>{1, 1}, std::as_const(entries).mdspan());
+  MdspecTensorView<decltype(span), decltype(span), HostStorage> diagonal{span, span};
+  DenseMatrix<Z> dense(1, 1), out(1, 1);
+  dense[0, 0] = Z{3};
+  auto const backend = linalg::CpuReferenceBackend{};
+  out[0, 0] = Z{5, inf};
+  linalg::contract(backend, out, Z{1}, diagonal, dense, matrix_axes, Z{1});
+  EXPECT_EQ((out[0, 0]), Z(11, inf));
+  out[0, 0] = Z{5, inf};
+  linalg::contract(backend, out, Z{1}, diagonal, diagonal, matrix_axes, Z{1});
+  EXPECT_EQ((out[0, 0]), Z(9, inf));
+
+  Tensor<Z, 1> stored(1);
+  stored[0] = Z{5, inf};
+  auto write = make_diagonal_mdspan(span.extents(), stored.mdspan());
+  auto read = make_diagonal_mdspan(span.extents(), std::as_const(stored).mdspan());
+  MdspecTensorView<decltype(write), decltype(read), HostStorage> compressed{write, read};
+  linalg::contract(backend, compressed, Z{1}, diagonal, diagonal, matrix_axes, Z{1});
+  EXPECT_EQ(stored[0], Z(9, inf));
 }
 
 #if UNI20_HAS_MPREAL
@@ -125,6 +204,46 @@ TEST(ContractionPrecision, DiagonalWithMarkedDenseUsesStoredDigitsOnEitherSide)
 template <class S> class ProductCoefficients : public testing::Test {};
 using RuntimeCoefficients = testing::Types<mpreal, complex<mpreal>>;
 TYPED_TEST_SUITE(ProductCoefficients, RuntimeCoefficients);
+
+TYPED_TEST(ProductCoefficients, ExactUnitBetaRequiresAnExactCoefficient)
+{
+  using S = TypeParam;
+  auto const exact = Precision::exact();
+  S const approximate_one(1, Precision::bits(53));
+  S const initial{exact_rational("1/7")}, sum{exact_rational("10/21")};
+  auto check = [&](char const* name, auto& out, S const& expected, auto update) {
+    SCOPED_TRACE(name);
+    out.data()[0] = initial;
+    EXPECT_THROW(update(approximate_one), std::invalid_argument);
+    out.data()[0] = initial;
+    update(S{1});
+    EXPECT_TRUE(out.data()[0].is_exact());
+    EXPECT_EQ(out.data()[0], expected);
+  };
+
+  DenseMatrix<S> a(1, 1, exact), b(1, 1, exact), c(1, 1, exact);
+  Tensor<S, 1> x(1, exact), y(1, exact);
+  a[0, 0] = S{exact_rational("1/3")};
+  b[0, 0] = x[0] = S{1};
+  check("gemm", c, sum, [&](S const& beta) { linalg::gemm(c, 1, a, b, beta); });
+  check("gemv", y, sum, [&](S const& beta) { linalg::gemv(y, 1, a, x, beta); });
+  check("zero alpha", c, initial, [&](S const& beta) { linalg::gemm(c, 0, a, b, beta); });
+  DenseMatrix<S> empty_left(1, 0, exact), empty_right(0, 1, exact);
+  check("empty dot", c, initial, [&](S const& beta) { linalg::gemm(c, 1, empty_left, empty_right, beta); });
+
+  Tensor<S, 3> left(1, 2, 2, exact), right(2, 2, 1, exact);
+  left[0, 0, 1] = a[0, 0];
+  right[1, 0, 0] = S{1};
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  check("crossed axes", c, sum, [&](S const& beta) { linalg::contract(c, 1, left, right, axes, beta); });
+
+  auto span = make_diagonal_mdspan(dextents<index_type, 2>{1, 1}, std::as_const(x).mdspan());
+  MdspecTensorView<decltype(span), decltype(span), HostStorage> diagonal{span, span,
+                                                                         uni20::detail::descriptor_precision_source(x)};
+  check("one diagonal", c, sum, [&](S const& beta) { linalg::contract(c, 1, diagonal, a, matrix_axes, beta); });
+  check("two diagonals", c, S{exact_rational("8/7")},
+        [&](S const& beta) { linalg::contract(c, 1, diagonal, diagonal, matrix_axes, beta); });
+}
 
 TYPED_TEST(ProductCoefficients, RejectsNarrowCoefficientsBeforePreparingOutput)
 {

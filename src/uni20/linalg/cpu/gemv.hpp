@@ -56,6 +56,7 @@ void gemv(OutputMdspan&& output, Scalar const& alpha_value, MatrixMdspan&& matri
 
   auto const alpha = inner == 0 ? arithmetic.zero() : arithmetic.read(alpha_value);
   auto const beta = arithmetic.read(beta_value);
+  bool const unit_beta = arithmetic.is_unit(beta);
   for (index_type row = 0; row < rows; ++row)
   {
     auto product = arithmetic.zero();
@@ -64,6 +65,8 @@ void gemv(OutputMdspan&& output, Scalar const& alpha_value, MatrixMdspan&& matri
         arithmetic.add_product(product, matrix[row, col], input[col]);
     if (beta == Scalar{})
       output[row] = alpha * product;
+    else if (unit_beta)
+      output[row] = arithmetic.read(output[row]) + alpha * product;
     else
       output[row] = beta * arithmetic.read(output[row]) + alpha * product;
   }

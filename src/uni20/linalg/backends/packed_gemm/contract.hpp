@@ -13,6 +13,7 @@
 #if UNI20_BACKEND_CUBLAS
 #include <uni20/linalg/backends/cublas/gemm.hpp>
 #endif
+#include <utility>
 
 namespace uni20::linalg
 {
@@ -224,8 +225,12 @@ KernelAttempt execute(PackedGemmContractionBackend<Provider, ConjugatedOnly> con
         if constexpr (has_runtime_precision_v<S>)
         {
           auto const p = Precision(precision...);
-          return transform_inplace_op{
-              [p, factor = beta.at(p)](S const& old, S const& value) { return value + factor * old.at(p); }};
+          auto factor = beta.at(p);
+          bool const unit_beta = factor == S{1};
+          return transform_inplace_op{[p, factor = std::move(factor), unit_beta](S const& old, S const& value) {
+            if (unit_beta) return value + old.at(p);
+            return value + factor * old.at(p);
+          }};
         }
         else
           return transform_inplace_op{axpby<S>{S{1}, beta}};

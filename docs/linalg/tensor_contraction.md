@@ -96,9 +96,12 @@ The CPU reference backend supports finite and exact
 products independently of MPLAPACK, including crossed axes and compressed
 diagonal inputs. In finite mode it rounds each participating input, coefficient
 and old output value to the operation precision before multiplying and
-accumulating. Zero `beta` leaves old output values unread. Zero `alpha` or
-an empty contracted extent requires only the output scaling. Exact mode
-retains ordinary scalar arithmetic.
+accumulating. Zero `beta` leaves old output values unread. With `beta == 1`,
+the kernel adds the converted old output directly, including for diagonal
+inputs. Zero `alpha` or an empty contracted extent requires only the output
+scaling. Exact mode retains ordinary scalar arithmetic. Direct addition
+requires an exact one in this mode because multiplying by an approximate
+one gives an approximate result.
 
 ## Dispatch Boundary
 
@@ -347,7 +350,8 @@ MPFR/MPC input copies preserve each element's own precision, including exact
 rationals and mixtures of stored precisions. The provider converts the values
 for GEMM at the operation precision. When scattering a temporary result with
 nonzero beta, the update converts beta and the old output to that same
-precision before multiplying. Exact operations bypass this strategy.
+precision. If the converted beta is one, the scatter adds the converted
+old output directly. Exact operations bypass this strategy.
 
 Packing normally requires at least **256 scalar multiply-accumulates** and
 **four per temporary element**. These bounds come from measurements on
