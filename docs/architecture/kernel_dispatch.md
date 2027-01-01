@@ -86,8 +86,9 @@ storage-placement identities in addition to extents, mapping, and accessor
 state. Normalization never means dense projection, host materialization, or
 storage transfer.
 
-A replaceable output is not a fixed multidimensional descriptor.
-`assign_product_op{}` therefore has a heterogeneous dispatch signature. Its
+Host `assign_product` prepares its output before dispatch and uses the same
+`gemm_op{}` selector as `gemm` and `add_product`. CUDA delegates placement to
+the backend through `assign_product_op{}`. Its
 synchronous output is a mutable tensor object and its async output may be an
 unconstructed `shared_storage<Tensor>`, while its readable fixed inputs are
 normalized before the backend walk. The selected backend chooses and prepares

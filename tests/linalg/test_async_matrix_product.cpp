@@ -146,9 +146,16 @@ TEST(AsyncMatrixProductTest, AssignProductConstructsOutputAndRetainsPendingInput
   uni20::async::DebugScheduler scheduler;
   uni20::async::ScopedScheduler scoped(&scheduler);
 
+  namespace diagnostics = uni20::linalg::dispatch_diagnostics;
+  diagnostics::event selected;
+  diagnostics::scoped_sink capture([&](auto const& event) { selected = event; });
   auto output = schedule_product_from_local_inputs();
 
   expect_matrix_product(output.get_wait(scheduler));
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  EXPECT_EQ(selected.operation, "gemm");
+  EXPECT_TRUE(selected.succeeded());
+#endif
 }
 
 TEST(AsyncMatrixProductTest, ExplicitNativePrecisionCoversOverwriteAndUpdate)
