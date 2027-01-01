@@ -120,11 +120,14 @@ same compile-time policy principle while supplying domain-specific records.
 
 `TwoSiteDmrgPerformanceMeasurements` records inclusive run, sweep, bond, center
 construction, local eigensolver, individual effective-Hamiltonian application,
-block SVD, state selection, selected-factor materialization, and
+block SVD, density eigensolver, state selection, factor materialization, and
 environment-update phases. The detailed alias
 `DetailedTwoSiteDmrgPerformanceMeasurements` also records Krylov vector
-allocation, vector-update, and reduction calls, plus every per-charge block-SVD
-batch:
+allocation, vector-update, and reduction calls, plus per-charge solves in
+`svd_sector_batch` and `density_sector_batch`. A bond that retries with SVD
+records both `block_density` and `block_svd`, two `state_selection` events and
+one `factor_materialization`. The latter includes the directional projection
+when the density solve is accepted.
 
 ```cpp
 DetailedTwoSiteDmrgPerformanceMeasurements measurements;

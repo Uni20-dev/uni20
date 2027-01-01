@@ -287,6 +287,36 @@ TEST(SpinHalfHeisenbergModelTest, ComplexSweepStartsTheReturnTripInAZeroMode)
     EXPECT_NEAR(sweep.terminal_local_energy, 0.0, 1e-12);
 }
 
+TEST(SpinHalfHeisenbergModelTest, InteriorZeroWeightDensityCutsPermitTerminalConvergence)
+{
+  namespace tn = uni20::tensor_network;
+  auto const local = uni20::models::make_spin_half_u1_site();
+  auto mps = uni20::models::make_neel_product_mps(4, local);
+  auto const mpo = uni20::models::make_spin_half_heisenberg_mpo(4, local);
+  tn::MpoEnvironmentCache cache(mps, mpo, 0, 0);
+  tn::TwoSiteDmrgRunOptions<double> options;
+  options.maximum_sweeps = 4;
+  options.bond_options.local_solver.matvec_iterations = 1;
+  options.bond_options.truncation_method = tn::DmrgTruncationMethod::Eigensolver;
+  options.bond_options.truncation.maximum_retained_extent = 2;
+  options.bond_options.truncation.clusters.mode = uni20::linalg::ClusterMode::Split;
+
+  // Keep the product state and grow both end bonds to their full dimension.
+  // The central bond can now discard null states, even though the ends cannot.
+  using enum tn::MpsSweepDirection;
+  static_cast<void>(tn::sweep_two_site_dmrg(mps, mpo, cache, left_to_right, options.bond_options));
+  auto steps = tn::sweep_two_site_dmrg(mps, mpo, cache, right_to_left, options.bond_options);
+  ASSERT_EQ(steps.size(), 3);
+  auto const& cut = steps[1].bond.truncation;
+  EXPECT_GT(cut.available_rank, cut.retained_rank);
+  EXPECT_EQ(cut.discarded_weight, 0.0);
+  EXPECT_EQ(steps[1].truncation_method, tn::DmrgTruncationMethod::Eigensolver);
+  auto result = tn::run_two_site_dmrg(mps, mpo, cache, options);
+  EXPECT_TRUE(result.converged);
+  ASSERT_EQ(result.sweeps.size(), 2);
+  EXPECT_TRUE(result.sweeps.back().terminal_energy_is_global);
+}
+
 TEST(SpinHalfHeisenbergModelTest, InstallsBothSchmidtPartnersAtBondOne)
 {
   auto const local = uni20::models::make_spin_half_u1_site();

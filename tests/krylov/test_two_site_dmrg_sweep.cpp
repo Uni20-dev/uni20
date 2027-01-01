@@ -220,44 +220,87 @@ TEST(TwoSiteDmrgSweepTest, ComposesRectangularSiteAmplitudesInPhysicalOrder)
 TEST(TwoSiteDmrgSweepTest, FindsTheHeisenbergGroundStateAndRefreshesTheCompletedSide)
 {
   HeisenbergSpaces spaces;
-  for (auto const direction : {uni20::tensor_network::MpsSweepDirection::left_to_right,
-                               uni20::tensor_network::MpsSweepDirection::right_to_left})
-  {
-    Mps mps = make_heisenberg_mps(spaces);
-    Mpo mpo = make_heisenberg_mpo(spaces);
-    uni20::tensor_network::MpoEnvironmentCache cache(mps, mpo, 0, 0);
-    auto sparse_center = uni20::contract_adjacent<1>(mps.site(0), mps.site(1));
-    EXPECT_EQ(sparse_center.stored_block_count(), 1);
-    EXPECT_EQ(sparse_center.legal_block_count(), 2);
-
-    auto result = uni20::tensor_network::optimize_two_site_dmrg_bond(mps, mpo, cache, 0, direction);
-    EXPECT_EQ(result.first_site, 0);
-    EXPECT_EQ(result.direction, direction);
-    EXPECT_NEAR(result.local_energy, -0.75, 1.0e-12);
-    EXPECT_LT(result.residual_bound, 1.0e-12);
-    EXPECT_EQ(result.bond.truncation.available_rank, 2);
-    EXPECT_EQ(result.bond.truncation.retained_rank, 2);
-    EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "middle-bond");
-
-    auto center = uni20::contract_adjacent<1>(mps.site(0), mps.site(1));
-    double const up_down = center.block(CenterKey{{0, 0, 1, 0}})[0, 0];
-    double const down_up = center.block(CenterKey{{0, 1, 0, 0}})[0, 0];
-    EXPECT_NEAR(up_down + down_up, 0.0, 1.0e-12);
-    EXPECT_NEAR(std::abs(up_down), std::sqrt(0.5), 1.0e-12);
-
-    EXPECT_TRUE(cache.left_cached(0));
-    EXPECT_TRUE(cache.right_cached(2));
-    if (direction == uni20::tensor_network::MpsSweepDirection::left_to_right)
+  using enum uni20::tensor_network::DmrgTruncationMethod;
+  for (auto method : {Automatic, Eigensolver})
+    for (auto const direction : {uni20::tensor_network::MpsSweepDirection::left_to_right,
+                                 uni20::tensor_network::MpsSweepDirection::right_to_left})
     {
-      EXPECT_TRUE(cache.left_cached(1));
-      EXPECT_FALSE(cache.right_cached(1));
+      Mps mps = make_heisenberg_mps(spaces);
+      Mpo mpo = make_heisenberg_mpo(spaces);
+      uni20::tensor_network::MpoEnvironmentCache cache(mps, mpo, 0, 0);
+      auto sparse_center = uni20::contract_adjacent<1>(mps.site(0), mps.site(1));
+      EXPECT_EQ(sparse_center.stored_block_count(), 1);
+      EXPECT_EQ(sparse_center.legal_block_count(), 2);
+
+      uni20::tensor_network::TwoSiteDmrgOptions<double> options;
+      options.truncation_method = method;
+      uni20::tensor_network::DetailedTwoSiteDmrgPerformanceMeasurements measurements;
+      auto result =
+          uni20::tensor_network::optimize_two_site_dmrg_bond(mps, mpo, cache, 0, direction, options, measurements);
+      using enum uni20::tensor_network::TwoSiteDmrgPerformanceEvent;
+      EXPECT_EQ(measurements[block_density].count, method == Eigensolver ? 1 : 0);
+      EXPECT_EQ(measurements[block_svd].count, method == Eigensolver ? 0 : 1);
+      auto batches = measurements.batches(method == Eigensolver ? density_sector_batch : svd_sector_batch);
+      ASSERT_EQ(batches.size(), 1);
+      EXPECT_EQ(batches.front().completed_items, 2);
+      EXPECT_EQ(result.bond.singular_values.domain().template space<0>(), spaces.middle);
+      EXPECT_EQ(result.first_site, 0);
+      EXPECT_EQ(result.direction, direction);
+      EXPECT_NEAR(result.local_energy, -0.75, 1.0e-12);
+      EXPECT_LT(result.residual_bound, 1.0e-12);
+      EXPECT_EQ(result.bond.truncation.available_rank, 2);
+      EXPECT_EQ(result.bond.truncation.retained_rank, 2);
+      EXPECT_EQ(mps.site(0).domain().template space<0>().label(), "middle-bond");
+
+      auto center = uni20::contract_adjacent<1>(mps.site(0), mps.site(1));
+      double const up_down = center.block(CenterKey{{0, 0, 1, 0}})[0, 0];
+      double const down_up = center.block(CenterKey{{0, 1, 0, 0}})[0, 0];
+      EXPECT_NEAR(up_down + down_up, 0.0, 1.0e-12);
+      EXPECT_NEAR(std::abs(up_down), std::sqrt(0.5), 1.0e-12);
+
+      EXPECT_TRUE(cache.left_cached(0));
+      EXPECT_TRUE(cache.right_cached(2));
+      if (direction == uni20::tensor_network::MpsSweepDirection::left_to_right)
+      {
+        EXPECT_TRUE(cache.left_cached(1));
+        EXPECT_FALSE(cache.right_cached(1));
+      }
+      else
+      {
+        EXPECT_FALSE(cache.left_cached(1));
+        EXPECT_TRUE(cache.right_cached(1));
+      }
     }
-    else
+}
+
+TEST(TwoSiteDmrgSweepTest, RoundedZeroTailDoesNotCertifyATerminalDensityCut)
+{
+  using namespace uni20::tensor_network;
+  using enum DmrgTruncationMethod;
+  HeisenbergSpaces spaces;
+  auto const mpo = make_heisenberg_mpo(spaces);
+  // A single Krylov application leaves the product state unchanged. The
+  // opposite spin pair is a legal second state with exactly zero weight.
+  for (auto method : {Svd, Eigensolver})
+    for (std::size_t cap : {1u, 2u})
     {
-      EXPECT_FALSE(cache.left_cached(1));
-      EXPECT_TRUE(cache.right_cached(1));
+      auto mps = make_heisenberg_mps(spaces);
+      MpoEnvironmentCache cache(mps, mpo, 0, 0);
+      TwoSiteDmrgRunOptions<double> options;
+      options.maximum_sweeps = 3;
+      options.bond_options.local_solver.matvec_iterations = 1;
+      options.bond_options.truncation_method = method;
+      options.bond_options.truncation.maximum_retained_extent = cap;
+      auto result = run_two_site_dmrg(mps, mpo, cache, options);
+      bool const certified = method == Svd || cap == 2;
+      EXPECT_EQ(result.converged, certified);
+      EXPECT_EQ(result.sweeps.size(), certified ? 2 : 3);
+      for (auto const& sweep : result.sweeps)
+      {
+        EXPECT_EQ(sweep.terminal_discarded_weight, 0.0);
+        EXPECT_EQ(sweep.terminal_energy_is_global, certified);
+      }
     }
-  }
 }
 
 TEST(TwoSiteDmrgSweepTest, TraversesEveryBondInBothDirectionsAndPreservesLabels)

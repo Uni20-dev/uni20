@@ -514,23 +514,20 @@ TEST_F(CudaRabcContractionTest, SparseMaterializationPreservesCudaAllocationCont
   expect_cuda_blocks_on_device(widened, operand_device);
 }
 
-TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
+template <class Scalar>
+void check_two_site_update(uni20::tensor_network::DmrgTruncationMethod method,
+                           uni20::tensor_network::MpsSweepDirection direction)
 {
-  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
-  uni20::cuda::ScopedDevice scoped_device(0);
-  uni20::async::DebugScheduler scheduler;
-  uni20::async::ScopedScheduler scoped_scheduler(&scheduler);
-
   using host_site_type =
-      uni20::tensor_network::MpsSite<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
+      uni20::tensor_network::MpsSite<Scalar, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace>;
   using site_storage = uni20::ParallelPackedSparseBlockStorage<uni20::CudaStorage>;
   using site_type =
-      uni20::tensor_network::MpsSite<double, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace, site_storage>;
-  using mpo_site_type = uni20::tensor_network::MpoSite<double, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
+      uni20::tensor_network::MpsSite<Scalar, uni20::BlockSpace, uni20::LocalSpace, uni20::BlockSpace, site_storage>;
+  using mpo_site_type = uni20::tensor_network::MpoSite<Scalar, uni20::LocalSpace, uni20::LocalSpace, uni20::LocalSpace,
                                                        uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
-  using mps_type = uni20::tensor_network::FiniteMps<double, uni20::BlockSpace, uni20::LocalSpace, site_storage>;
+  using mps_type = uni20::tensor_network::FiniteMps<Scalar, uni20::BlockSpace, uni20::LocalSpace, site_storage>;
   using mpo_type =
-      uni20::tensor_network::FiniteMpo<double, uni20::LocalSpace, uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
+      uni20::tensor_network::FiniteMpo<Scalar, uni20::LocalSpace, uni20::LocalSpace, uni20::PackedSparseBlockStorage<>>;
   using site_key = typename site_type::key_type;
   using mpo_key = typename mpo_site_type::key_type;
   using dmrg_center_storage = uni20::ParallelPackedCompleteBlockStorage<uni20::CudaStorage>;
@@ -552,7 +549,10 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
                                  {site_key{{0, 0, 0}}});
   host_site_type host_second_site(symmetry, uni20::Codomain{middle_bond, physical}, uni20::Domain{right_bond},
                                   {site_key{{0, 1, 0}}, site_key{{1, 0, 0}}});
-  host_first_site.block_by_ordinal(0)[0, 0] = 1.0;
+  if constexpr (uni20::Complex<Scalar>)
+    host_first_site.block_by_ordinal(0)[0, 0] = Scalar{0, 1};
+  else
+    host_first_site.block_by_ordinal(0)[0, 0] = 1.0;
   host_second_site.block_by_ordinal(0)[0, 0] = 1.0;
   host_second_site.block_by_ordinal(1)[0, 0] = 1.0;
   auto first_site = uni20::tensor_network::detail::materialize_local_block_tensor<site_storage, false>(host_first_site);
@@ -582,22 +582,66 @@ TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
   mpo_type mpo(std::vector<mpo_site_type>{std::move(first_mpo), std::move(second_mpo)});
 
   uni20::tensor_network::MpoEnvironmentCache<mps_type, mpo_type, environment_storage> cache(mps, mpo, 0, 0);
-  auto result = uni20::tensor_network::optimize_two_site_dmrg_bond(
-      mps, mpo, cache, 0, uni20::tensor_network::MpsSweepDirection::left_to_right,
-      uni20::tensor_network::TwoSiteDmrgOptions<double>{}, dmrg_center_storage{});
+  uni20::tensor_network::TwoSiteDmrgOptions<double> options;
+  options.truncation_method = method;
+  auto result =
+      uni20::tensor_network::optimize_two_site_dmrg_bond(mps, mpo, cache, 0, direction, options, dmrg_center_storage{});
+  using enum uni20::tensor_network::DmrgTruncationMethod;
+  EXPECT_EQ(result.truncation_method, method == Eigensolver ? Eigensolver : Svd);
+  EXPECT_EQ(result.bond.singular_values.domain().template space<0>(), middle_bond);
 
   EXPECT_NEAR(result.local_energy, -0.75, 1.0e-12);
   EXPECT_EQ(result.matvec_count, 2);
   EXPECT_EQ(result.bond.truncation.available_rank, 2);
   EXPECT_EQ(result.bond.truncation.retained_rank, 2);
-  EXPECT_TRUE(cache.left_cached(1));
+  EXPECT_TRUE(direction == uni20::tensor_network::MpsSweepDirection::left_to_right ? cache.left_cached(1)
+                                                                                   : cache.right_cached(1));
   auto device_center = uni20::contract_adjacent<1, dmrg_center_storage>(mps.site(0), mps.site(1));
   auto center = uni20::tensor_network::detail::materialize_local_block_tensor<uni20::PackedSparseBlockStorage<>, false>(
       device_center);
-  double const up_down = center.block(typename decltype(center)::key_type{{0, 0, 1, 0}})[0, 0];
-  double const down_up = center.block(typename decltype(center)::key_type{{0, 1, 0, 0}})[0, 0];
-  EXPECT_NEAR(up_down + down_up, 0.0, 1.0e-12);
+  auto const up_down = center.block(typename decltype(center)::key_type{{0, 0, 1, 0}})[0, 0];
+  auto const down_up = center.block(typename decltype(center)::key_type{{0, 1, 0, 0}})[0, 0];
+  EXPECT_LT(std::abs(up_down + down_up), 1.0e-12);
   EXPECT_NEAR(std::abs(up_down), std::sqrt(0.5), 1.0e-12);
+
+  if (method != Automatic) return;
+  using namespace uni20::tensor_network;
+  using Event = TwoSiteDmrgPerformanceEvent;
+  options.truncation.maximum_retained_extent = 1;
+  options.truncation.clusters.mode = uni20::linalg::ClusterMode::Split;
+  auto check_cut = [&](std::size_t matvecs, double weight, DmrgTruncationMethod expected) {
+    options.local_solver.matvec_iterations = matvecs;
+    TwoSiteDmrgPerformanceMeasurements stats;
+    auto step = optimize_two_site_dmrg_bond(mps, mpo, cache, 0, direction, options, stats, dmrg_center_storage{});
+    EXPECT_EQ(step.truncation_method, expected);
+    EXPECT_EQ(step.bond.truncation.retained_rank, 1);
+    EXPECT_NEAR(step.bond.truncation.discarded_weight, weight, 1.0e-12);
+    EXPECT_EQ(stats[Event::block_density].count, expected == Eigensolver ? 1 : 0);
+    EXPECT_EQ(stats[Event::block_svd].count, expected == Svd ? 1 : 0);
+  };
+  // An unchanged singlet still needs a cut when its old rank exceeds the cap.
+  check_cut(1, 0.5, Eigensolver);
+  // The resulting product state fits. A one-step solve cannot change it,
+  // while a second matvec recovers the singlet and its substantial tail.
+  check_cut(1, 0.0, Svd);
+  check_cut(2, 0.5, Eigensolver);
+}
+
+TEST_F(CudaRabcContractionTest, TwoSiteDmrgStepKeepsStateAndEnvironmentsOnCuda)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
+  uni20::cuda::ScopedDevice scoped_device(0);
+  uni20::async::DebugScheduler scheduler;
+  uni20::async::ScopedScheduler scoped_scheduler(&scheduler);
+
+  using enum uni20::tensor_network::DmrgTruncationMethod;
+  using enum uni20::tensor_network::MpsSweepDirection;
+  for (auto method : {Automatic, Eigensolver})
+    for (auto direction : {left_to_right, right_to_left})
+    {
+      check_two_site_update<double>(method, direction);
+      check_two_site_update<uni20::complex<double>>(method, direction);
+    }
 }
 
 TEST_F(CudaRabcContractionTest, DirectionalDmrgSweepsKeepMpsAndEnvironmentBlocksOnCuda)
