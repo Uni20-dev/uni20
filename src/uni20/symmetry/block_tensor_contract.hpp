@@ -386,15 +386,15 @@ template <class Traits> consteval auto is_async_matrix_product_geometry() -> boo
 template <class Tensor>
 concept AsyncMatrixContractionSource =
     AsyncBlockTensorView<Tensor> &&
-    AsyncLocalBlockStorageFor<
-        typename std::remove_cvref_t<Tensor>::storage_policy, typename std::remove_cvref_t<Tensor>::element_type,
-        std::remove_cvref_t<Tensor>::key_coordinate_count(), std::remove_cvref_t<Tensor>::dense_block_order()>;
+    AsyncLocalBlockStorageFor<typename std::remove_cvref_t<Tensor>::storage_policy, block_tensor_value_t<Tensor>,
+                              std::remove_cvref_t<Tensor>::key_coordinate_count(),
+                              std::remove_cvref_t<Tensor>::dense_block_order()>;
 
 template <class OutputStorage, class LeftTensor, class RightTensor>
 concept AsyncMatrixContractionOutput =
     PairwiseContractionSources<LeftTensor, RightTensor> && SparseBlockStorage<OutputStorage> &&
-    std::same_as<block_tensor_value_t<LeftTensor>, block_tensor_value_t<RightTensor>> &&
-    std::same_as<pairwise_contraction_value_t<LeftTensor, RightTensor>, block_tensor_value_t<LeftTensor>> &&
+    BlockInputFor<pairwise_contraction_value_t<LeftTensor, RightTensor>, LeftTensor> &&
+    BlockInputFor<pairwise_contraction_value_t<LeftTensor, RightTensor>, RightTensor> &&
     AsyncLocalBlockStorageFor<
         OutputStorage, typename PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor>::value_type,
         PairwiseContractionOutputTraits<OutputStorage, LeftTensor, RightTensor>::key_count,
@@ -405,9 +405,12 @@ concept CompatibleFixedPairwiseContractionOutput =
     PairwiseContractionSources<LeftTensor, RightTensor> && PlanarBlockTensor<OutputTensor, LeftTensor> &&
     MutableBlockTensorView<OutputTensor> &&
     (std::same_as<block_tensor_value_t<OutputTensor>, pairwise_contraction_value_t<LeftTensor, RightTensor>> ||
-     (MutableImmediateBlockTensorView<OutputTensor> && ImmediateBlockTensorView<LeftTensor> &&
-      ImmediateBlockTensorView<RightTensor> && FixedFloating<block_tensor_value_t<OutputTensor>> &&
-      FixedFloating<block_tensor_value_t<LeftTensor>> && FixedFloating<block_tensor_value_t<RightTensor>>)) &&
+     (((MutableImmediateBlockTensorView<OutputTensor> && ImmediateBlockTensorView<LeftTensor> &&
+        ImmediateBlockTensorView<RightTensor>) ||
+       (MutableAsyncBlockTensorView<OutputTensor> && AsyncBlockTensorView<LeftTensor> &&
+        AsyncBlockTensorView<RightTensor>)) &&
+      FixedFloating<block_tensor_value_t<OutputTensor>> && FixedFloating<block_tensor_value_t<LeftTensor>> &&
+      FixedFloating<block_tensor_value_t<RightTensor>>)) &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::key_type,
                  typename PairwiseContractionTraits<LeftTensor, RightTensor, ContractedCount>::result_key_type> &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::codomain_type,
@@ -428,18 +431,8 @@ concept LocalFixedPairwiseContractionOutput =
 template <class OutputTensor, class LeftTensor, class RightTensor>
 concept AsyncMatrixFixedPairwiseContractionOutput =
     CompatibleFixedPairwiseContractionOutput<OutputTensor, LeftTensor, RightTensor> &&
-    std::same_as<block_tensor_value_t<LeftTensor>, block_tensor_value_t<RightTensor>> &&
-    std::same_as<pairwise_contraction_value_t<LeftTensor, RightTensor>, block_tensor_value_t<LeftTensor>> &&
-    MutableAsyncBlockTensorView<OutputTensor>;
-
-template <class Lhs, class Rhs> constexpr auto same_pairwise_tensor_object(Lhs const& lhs, Rhs const& rhs) -> bool
-{
-  if constexpr (std::same_as<std::remove_cvref_t<Lhs>, std::remove_cvref_t<Rhs>>)
-  {
-    return std::addressof(lhs) == std::addressof(rhs);
-  }
-  return false;
-}
+    BlockInputFor<block_tensor_value_t<OutputTensor>, LeftTensor> &&
+    BlockInputFor<block_tensor_value_t<OutputTensor>, RightTensor> && MutableAsyncBlockTensorView<OutputTensor>;
 
 template <class Traits, class LeftTensor, class RightTensor, std::size_t... Axis>
 auto pairwise_contracted_spaces_equal(LeftTensor const& left, RightTensor const& right,
@@ -474,7 +467,7 @@ void validate_fixed_pairwise_contraction_output(OutputTensor const& output, Left
                                                 RightTensor const& right,
                                                 std::span<typename Traits::result_key_type const> result_keys)
 {
-  if (same_pairwise_tensor_object(output, left) || same_pairwise_tensor_object(output, right))
+  if (same_block_tensor_object(output, left) || same_block_tensor_object(output, right))
   {
     throw std::invalid_argument("fixed BlockTensor contraction output must not be an input tensor");
   }
@@ -891,8 +884,7 @@ void contract(OutputTensor& output, LeftTensor const& left, RightTensor const& r
 {
   using traits = detail::PairwiseContractionTraits<LeftTensor, RightTensor>;
   detail::validate_pairwise_contraction<traits>(left, right);
-  auto const p = detail::block_operation_precision<detail::pairwise_contraction_value_t<LeftTensor, RightTensor>>(
-      requested, left, right);
+  auto const p = detail::block_operation_precision<block_tensor_value_t<OutputTensor>>(requested, left, right);
   auto bindings = detail::make_pairwise_contraction_worklist<traits>(left, right);
   auto const result_keys = detail::group_pairwise_contraction_worklist(bindings);
   detail::validate_fixed_pairwise_contraction_output<traits>(output, left, right, result_keys);

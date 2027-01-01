@@ -193,7 +193,7 @@ template <AxisPair... Pairs, class Output, detail::LocalPairOperand Left, detail
            }
 void contract_pairs(Output& out, Left const& left, Right const& right, std::optional<Precision> requested = {})
 {
-  if (detail::same_pairwise_tensor_object(out, left) || detail::same_pairwise_tensor_object(out, right))
+  if (detail::same_block_tensor_object(out, left) || detail::same_block_tensor_object(out, right))
     throw std::invalid_argument("fixed BlockTensor contraction output must not be an input tensor");
   contract_adjacent<sizeof...(Pairs)>(out, detail::adjacent_operand<true, Pairs...>(left),
                                       detail::adjacent_operand<false, Pairs...>(right), requested);

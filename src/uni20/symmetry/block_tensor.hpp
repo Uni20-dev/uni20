@@ -909,9 +909,10 @@ class BlockTensor {
 
 /// \brief Copy logical host blocks at precision p, preserving their keys, spaces and storage policy.
 /// \details The scalar type defaults to the input type. A narrower source requires `assume_exact`.
-template <class S = void, ImmediateBlockTensorView Input>
-  requires detail::PrecisionConversion<std::conditional_t<std::is_void_v<S>, block_tensor_value_t<Input>, S>,
-                                       block_tensor_const_block_t<Input>>
+///          Asynchronous storage schedules one conversion per stored block.
+template <class S = void, BlockTensorView Input>
+  requires detail::BlockPrecisionConversion<std::conditional_t<std::is_void_v<S>, block_tensor_value_t<Input>, S>,
+                                            Input>
 [[nodiscard]] auto at_precision(Input const& input, Precision p)
 {
   using Value = std::conditional_t<std::is_void_v<S>, block_tensor_value_t<Input>, S>;
@@ -931,15 +932,26 @@ template <class S = void, ImmediateBlockTensorView Input>
   }();
   for (std::size_t i = 0; i < input.stored_block_count(); ++i)
   {
-    auto output = result.block_by_ordinal(i);
-    detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), input.block_by_ordinal(i), p);
+    if constexpr (AsyncBlockTensorView<Input>)
+    {
+      auto convert = [p](auto& output, auto const& source) {
+        detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), source, p);
+      };
+      async::schedule(detail::co_write_block(convert, p, result.async_block_by_ordinal(i).write(),
+                                             input.async_block_by_ordinal(i).read()));
+    }
+    else
+    {
+      auto output = result.block_by_ordinal(i);
+      detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), input.block_by_ordinal(i), p);
+    }
   }
   return result;
 }
 
 /// \brief Copy a host block tensor at the native precision of the result scalar.
-template <detail::FixedFloating S, ImmediateBlockTensorView Input>
-  requires detail::PrecisionConversion<S, block_tensor_const_block_t<Input>>
+template <detail::FixedFloating S, BlockTensorView Input>
+  requires detail::BlockPrecisionConversion<S, Input>
 [[nodiscard]] auto at_precision(Input const& input)
 {
   return at_precision<S>(input, native_precision<S>());
