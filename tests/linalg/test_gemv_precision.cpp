@@ -188,8 +188,39 @@ TEST(GemvPrecision, UndeclaredMatrixChecksEveryEntryAndMarkedReadsBorrowStorage)
   auto access = acquire_host_read_access_sync(operand);
   auto values = cpu::detail::product_operand<mpreal>(access.mdspan());
   EXPECT_EQ((&values[0, 1]), (&a[0, 1]));
+  auto mixed = cpu::detail::product_operand<complex<mpreal>>(access.mdspan());
+  EXPECT_EQ(precision_of(mixed[0, 1]), high);
   gemv(y, 1, marked, x, 0, high);
   EXPECT_EQ(y[0], 8);
+}
+
+TEST(GemvPrecision, ComplexProductBorrowsMarkedDigitsOnlyForTheInPlaceKernel)
+{
+  using Z = complex<mpreal>;
+  DenseMatrix<Z> a(1, 2, low);
+  Vector<Z> x(2, low), y(1, high);
+  a[0, 0] = Z("2", "3", low);
+  a[0, 1] = Z("1", "-2", low);
+  x[0] = Z("5", "2", low);
+  x[1] = Z("7", "-1", low);
+  auto marked = assume_exact(a);
+  auto operand = uni20::detail::operand_at_precision(marked, high);
+  auto access = acquire_host_read_access_sync(operand);
+  auto values = cpu::detail::product_operand<Z>(access.mdspan());
+  EXPECT_EQ((&values[0, 1]), (&a[0, 1]));
+  EXPECT_EQ(precision_of(values[0, 1]), low);
+
+  auto check = [&](auto... selector) {
+    gemv(selector..., y, 1, marked, assume_exact(x), 0, high);
+    EXPECT_EQ(y[0], Z("9", "4", high));
+    EXPECT_EQ(y[0].precision(), high);
+  };
+  check();
+  check(CpuTilingBackend{});
+  check(CpuReferenceBackend{});
+  gemv(y, 1, conj(marked), assume_exact(x), 0, high);
+  EXPECT_EQ(y[0], Z("25", "2", high));
+  EXPECT_EQ(y[0].precision(), high);
 }
 
 TEST(GemvPrecision, ExactRationalsRemainExact)

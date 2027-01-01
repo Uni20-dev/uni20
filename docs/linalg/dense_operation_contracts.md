@@ -64,11 +64,10 @@ precision is rejected before preparing the output, as described in the
 coverage to other operations. See the [generic precision contract](../tensor/scalar_policy.md#generic-precision),
 [square solves](linear_solve.md#working-precision), [least squares](least_squares.md), and [LU precision policy](lu.md#precision-and-providers).
 
-For real MPFR GEMM and GEMV the direct CPU loop reads stored operands
-in place, rounding wider inputs before the multiply-add. Fusing a term
-with the running sum can change the last bits compared with rounding
-the product separately. Complex GEMV uses element-wise conversion and
-ordinary complex multiplication and addition. See the
+For MPFR and MPC GEMM and GEMV the direct CPU loop reads stored operands
+in place, rounding wider inputs before multiplication. Fusing component
+products with the running sum can change the last bits compared with
+rounding the product separately. See the
 [vector residual example](../tensor/precision_policy.md#matrix-products).
 
 `lu_rcond` always uses its owning LU factors' precision and retained original

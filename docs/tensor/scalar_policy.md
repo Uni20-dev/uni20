@@ -126,8 +126,10 @@ For finite `gemm`, `gemv`, `assign_product` and `contract`, the CPU reference ba
 rounds participating elements and coefficients to the requested precision
 before multiplying, then accumulates at that precision. This also applies when
 MPLAPACK is disabled. The real MPFR loop fuses multiplication and
-accumulation for approximate operands. This can change the final bits
-compared with two roundings. Exact mode uses ordinary scalar arithmetic.
+accumulation for approximate operands. The [in-place complex loop](../linalg/mplapack_mpfr.md)
+fuses each real component product with its running sum. The complex
+reference loop rounds the product and sum separately. Exact mode uses
+ordinary scalar arithmetic.
 
 BlockTensor pairwise contractions resolve one operation precision from the
 precisions of their inputs and pass it to every dense contribution. The planar

@@ -368,6 +368,30 @@ namespace detail
 {
 struct mpcomplex_access
 {
+    // Only the in-place product calls this after validating the source or
+    // accepting its stored digits. A narrower significand already fits.
+    static mpcomplex const& product_factor(mpcomplex const& value, mpcomplex& scratch)
+    {
+      auto const source = value.native_handle();
+      auto rounded = scratch.approximate();
+      if (mpc_get_prec(source) <= mpc_get_prec(rounded)) return value;
+      mpc_set(rounded, source, MPC_RNDNN);
+      return scratch;
+    }
+
+    static void add_product(mpcomplex& sum, mpcomplex const& a, mpcomplex const& b)
+    {
+      auto dest = sum.approximate();
+      auto x = a.native_handle(), y = b.native_handle();
+      auto re = mpc_realref(dest), im = mpc_imagref(dest);
+      // Two fused subtractions form ar*br - (ai*bi - re) without
+      // negating either borrowed input or allocating a temporary.
+      mpfr_fms(re, mpc_imagref(x), mpc_imagref(y), re, MPFR_RNDN);
+      mpfr_fms(re, mpc_realref(x), mpc_realref(y), re, MPFR_RNDN);
+      mpfr_fma(im, mpc_realref(x), mpc_imagref(y), im, MPFR_RNDN);
+      mpfr_fma(im, mpc_imagref(x), mpc_realref(y), im, MPFR_RNDN);
+    }
+
     template <auto Operation> static mpcomplex unary(mpcomplex const& x, Precision p)
     {
       (void)p.bit_count();
