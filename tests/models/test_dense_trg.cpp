@@ -147,6 +147,65 @@ TYPED_TEST(DenseTrg, TruncatedCutKeepsTheLeadingValues)
   }
 }
 
+TYPED_TEST(DenseTrg, RandomizedCutMeasuresErrorAgainstTheWholeTensor)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  auto const [a, b] = chessboard_pair<C>();
+  trg::cut_options const options{
+      .method = trg::split_method::rsvd, .seed = 17, .oversampling = 1, .power_iterations = 1};
+  // A and B have different rectangular cuts. Both sketches leave a tail outside the projected spectrum.
+  auto check = [&](auto const& t, diagonal along) {
+    SCOPED_TRACE(name_of(along));
+    auto const cut = trg::split(t, along, 2, options);
+    ASSERT_EQ(cut.S.size(), 2u);
+    auto const error = reference::cut_against_the_tensor(t, cut.upper, cut.lower, along);
+    expect_within(std::string("sketch_error_") + name_of(along), cut.discarded, R(error.squared / error.total), 128,
+                  C::epsilon());
+    EXPECT_EQ(precision_of(cut.upper), C::precision());
+    EXPECT_EQ(precision_of(cut.lower), C::precision());
+    C::expect_precision(cut.S.front());
+    C::expect_precision(cut.discarded);
+    C::expect_precision(cut.gap);
+  };
+  check(a, diagonal::main);
+  check(b, diagonal::anti);
+}
+
+TYPED_TEST(DenseTrg, RandomizedCutNeedsTheEndOfTheCluster)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  trg::tensor4<R> t(3, 3, 3, 3, C::precision());
+  auto matrix = reshape_view(t, 9, 9);
+  matrix[0, 0] = C::real(5);
+  matrix[1, 1] = matrix[2, 2] = C::real(3);
+  trg::cut_options options{.method = trg::split_method::rsvd, .oversampling = 1, .power_iterations = 1};
+  auto const cluster = trg::split(t, diagonal::main, 2, options);
+  ASSERT_EQ(cluster.S.size(), 3u);
+  expect_within("cluster_gap", cluster.gap, C::real(1), 128, C::epsilon());
+  expect_within("cluster_tail", cluster.discarded, C::real(0), 128, C::epsilon());
+  options.oversampling = 0;
+  expect_rejected([&] { (void)trg::split(t, diagonal::main, 2, options); }, "end of the sketch");
+
+  // At full width a cluster may legitimately run to the last value.
+  for (idx i = 0; i < 9; ++i)
+    matrix[i, i] = C::real(1);
+  options.oversampling = 6;
+  auto const full = trg::split(t, diagonal::main, 2, options);
+  ASSERT_EQ(full.S.size(), 9u);
+  expect_equal(full.discarded, C::real(0));
+  expect_equal(full.gap, C::real(1));
+
+  // 0.35 times the input norm sqrt(12) exceeds 1. Using the projected
+  // norm (at most sqrt(7)) would instead cut inside the repeated ones.
+  matrix[0, 0] = C::real(2);
+  options.relative_cutoff = 0.35;
+  options.oversampling = 1;
+  auto const threshold = trg::split(t, diagonal::main, 2, options);
+  EXPECT_EQ(threshold.S.size(), 1u);
+}
+
 TYPED_TEST(DenseTrg, GlueIsThePlaquetteTermByTerm)
 {
   using C = TypeParam;
@@ -460,7 +519,7 @@ TYPED_TEST(DenseTrg, UntruncatedFlowMatchesEnumeratedTori)
     // With no bond limit only the relative cutoff decides what a cut keeps.  The bond is not
     // asserted: where the cutoff falls among the small singular values depends on the precision.
     auto const record =
-        trg::flow(r.vertex, trg::no_truncation, r.steps, nullptr, trg::split_method::svd, trg::null_space_cutoff<R>(p));
+        trg::flow(r.vertex, trg::no_truncation, r.steps, nullptr, {.relative_cutoff = trg::null_space_cutoff<R>(p)});
     ASSERT_EQ(record.lnz.size(), static_cast<std::size_t>(r.steps));
     for (int k = 1; k <= r.steps; ++k)
       EXPECT_EQ(record.log2_sites[static_cast<std::size_t>(k - 1)], k);
@@ -523,7 +582,7 @@ TYPED_TEST(DenseTrg, ExactStripUsesAllAvailableDigits)
           expect_within(std::format("imaginary_{}_sites_{}_fifths", 1 << (k / 2), numerator), spectrum.imaginary,
                         C::real(0), 16, C::epsilon());
         },
-        trg::split_method::svd, trg::null_space_cutoff<R>(p));
+        {.relative_cutoff = trg::null_space_cutoff<R>(p)});
     EXPECT_EQ(upright, 2);
     EXPECT_EQ(record.log2_sites.back(), 4);
   }
@@ -537,13 +596,14 @@ TYPED_TEST(DenseTrg, DivideAndConquerCutKeepsTheSvdCut)
   if constexpr (!trg::tensors::divide_and_conquer_supported<R>)
   {
     // binary80 and MPFR have only the default driver.
-    EXPECT_THROW((void)trg::flow(clock_model::charge_vertex(2, Kc), 8, 1, nullptr, trg::split_method::dc_svd),
-                 std::invalid_argument);
+    EXPECT_THROW(
+        (void)trg::flow(clock_model::charge_vertex(2, Kc), 8, 1, nullptr, {.method = trg::split_method::dc_svd}),
+        std::invalid_argument);
   }
   else
   {
-    auto const svd = trg::flow(clock_model::charge_vertex(2, Kc), 8, 8);
-    auto const dc = trg::flow(clock_model::charge_vertex(2, Kc), 8, 8, nullptr, trg::split_method::dc_svd);
+    auto const svd = trg::flow(clock_model::charge_vertex(2, Kc), 8, 8, nullptr, {.method = trg::split_method::svd});
+    auto const dc = trg::flow(clock_model::charge_vertex(2, Kc), 8, 8);
     ASSERT_EQ(dc.lnz.size(), svd.lnz.size());
     EXPECT_EQ(dc.bond_y, svd.bond_y);
     EXPECT_EQ(dc.bond_x, svd.bond_x);
@@ -655,8 +715,8 @@ TYPED_TEST(DenseTrg, InvalidInputIsRejected)
 
   // The bond dimension, the cutoff and the number of steps.
   EXPECT_THROW((void)trg::split(t, diagonal::main, 0), std::invalid_argument);
-  EXPECT_THROW((void)trg::split(t, diagonal::main, 3, trg::split_method::svd, -0.5), std::invalid_argument);
-  EXPECT_THROW((void)trg::split(t, diagonal::main, 3, trg::split_method::svd, 1.0), std::invalid_argument);
+  EXPECT_THROW((void)trg::split(t, diagonal::main, 3, {.relative_cutoff = -0.5}), std::invalid_argument);
+  EXPECT_THROW((void)trg::split(t, diagonal::main, 3, {.relative_cutoff = 1.0}), std::invalid_argument);
   EXPECT_THROW((void)trg::flow(ising(), 0, 1), std::invalid_argument);
   EXPECT_THROW((void)trg::flow(ising(), 4, -1), std::invalid_argument);
 

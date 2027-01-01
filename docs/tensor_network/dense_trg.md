@@ -23,7 +23,7 @@ neither.
 ## One step
 
 The sites are coloured like a chessboard. `split` cuts a site tensor in two
-along a diagonal by `linalg::truncated_svd` of the regrouped tensor, and
+along a diagonal by a truncated SVD of the regrouped tensor, and
 `linalg::scale_columns` then puts the square roots of the kept singular values
 on the columns of `U` and on the rows of `V^T`:
 
@@ -74,8 +74,8 @@ HOTRG example's largest positive entry does not serve here. `step(t, D)` is
 
 ## What a cut keeps
 
-A cut targets `D` singular values from one descending list. Both SVD
-drivers [keep the boundary cluster](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
+A cut targets `D` singular values from one descending list. All three
+methods [keep the boundary cluster](../tensor/operations.md#svd-truncation-and-degenerate-clusters).
 The pieces use the actual retained rank, which can exceed `D`. For example,
 at low temperature the Ising doublet survives even with `D = 1`.
 Each cut reports two numbers. A step keeps those of both cuts and also reports
@@ -90,8 +90,8 @@ The gap describes the adjusted cut. Inside the null space of a rank-deficient
 tensor the gap is a ratio of two rounding errors and carries no information.
 
 A positive `relative_cutoff` sets the initial threshold at that fraction of
-the Frobenius norm before resolving ties. It is the square root of the
-truncation policy's `normalized_squared_singular_value_cutoff`. An untruncated
+the Frobenius norm before resolving ties. Exact cuts pass its square as
+the truncation policy's `normalized_squared_singular_value_cutoff`. An untruncated
 flow asks for the bond `no_truncation` and the cutoff
 `null_space_cutoff<R>(p)`, which is 512 epsilon at the working precision. The
 cutoff is needed because the cut of a block has a null space: a
@@ -100,6 +100,29 @@ and the SVD returns the rest as singular values of the order of epsilon.
 Carrying them would square the bond at every step. In `fp32` the cutoff is
 `6e-5` and also drops genuine small singular values, so a test must not assert
 the bond dimension of an untruncated flow.
+
+### Randomized cuts
+
+`--svd=rsvd` uses `linalg::randomized_truncated_svd` with one Gaussian
+sketch per diagonal per step. Each derives its random identity from
+`--seed` (default 1), the zero-based step and the diagonal. The sketch
+has `D + 1 + oversampling` columns, capped at the smaller matrix dimension.
+One extra triplet supplies the gap at rank `D`. The other columns help
+resolve the leading subspace and any cluster crossing the cut.
+`--oversampling` defaults to 8 and `--power-iterations` to 3.
+
+The cut applies the usual cluster rule to **all** projected singular
+values. If it would keep the last one and the sketch covers only part
+of the spectrum, the run stops with a request to enlarge the sketch or
+use an exact SVD. A complete spectrum can be kept in full. Gaps and
+ties in a partial sketch are estimates and can change with the seed.
+
+The relative cutoff uses the Frobenius norm of the **original** tensor.
+For a sketch the unknown tail cannot be summed directly, so the reported
+discarded fraction is `1 - sum((s_i / ||T||_F)^2)` over retained values,
+clamped to zero for negative roundoff. This includes weight outside the
+sketch, but subtraction can lose significant digits near zero. The exact
+cuts continue to sum the discarded tail directly.
 
 ## Scales and lattice geometry
 
@@ -166,10 +189,10 @@ eigensolver and the contractions. Wall-clock timings use `double`.
 | `mpreal --bits=N` | N binary digits (default 128) | MPLAPACK MPFR |
 
 Unavailable choices are rejected, and `--bits` is valid only with `mpreal`.
-`--svd=svd` is `truncated_svd` with the default driver and works at every
-precision. `--svd=dc-svd` uses LAPACK divide and conquer, which covers `fp32`,
-`fp64` and `fp128`. The `fp80` and `mpreal` paths reject it. Both drivers
-use the same [grouped cut](../tensor/operations.md#ordered-tensor-cuts)
+`--svd=dc-svd` uses LAPACK divide and conquer and is the host default
+for `fp32`, `fp64` and `fp128`. The `fp80`, `mpreal` and CUDA paths reject
+it and default to `--svd=svd`, which uses `gesvd` at every precision.
+Both exact drivers use the same [grouped cut](../tensor/operations.md#ordered-tensor-cuts)
 and truncation policy. Only `SvdOptions::driver` changes.
 `--temperature` is decimal `T/Tc`, parsed at the selected precision, and the
 critical coupling is evaluated at that precision.
@@ -185,7 +208,7 @@ What differs on a device:
 
 | Host | CUDA tensor |
 | --- | --- |
-| the kept singular values are read in place | the retained singular values are read on the host for the record and for their square roots, which are uploaded as one vector |
+| the singular values are read in place | the host reads the exact or projected spectrum and uploads the retained square roots as one vector |
 | the largest modulus, by a loop over the storage | the square root of `maximum_host` of the squared tensor |
 | `--svd=dc-svd` | refused: the divide-and-conquer driver is LAPACK's |
 
@@ -203,6 +226,10 @@ writes three typed tables:
 | `flow` (main result) | `log2_sites`, `bond`, `discarded`, `lnz_per_site`, `onsager_relative_error`, `x1`, `exact_x1`, `x2`, `exact_x2`, `imaginary`; summary `unit_lnz`, `onsager_lnz` |
 | `cuts` | `log2_sites`, `bond_y`, `bond_x`, `discarded`, `gap`, `log_norm` |
 | `timing` | seconds in total, in the contractions, in the axis regroupings and in the SVDs of the cuts |
+
+The cut timer includes rank selection and scaling the two factors.
+The exact grouped SVD includes the input regrouping in this time.
+Randomized cuts regroup the input separately under `axis regroupings`.
 
 `--check` writes `checks` (`check`, `passed`, `value`) as its main result,
 followed by `strip_readings` and `dispatch`. CSV, TSV and single-table JSON
@@ -246,7 +273,8 @@ weights of the 16-site torus is off by more than 100 epsilon, far more than the
 flow. The transfer-matrix levels of untruncated flows are compared with the
 exactly solved strips of 2 and 4 sites at `T = Tc` and `T = 1.2 Tc`, with the
 bound `epsilon * exp(2*pi*X)` that accounts for eigenvalue conditioning.
-Further tests cover the divide-and-conquer driver against the default one, a
+Further tests compare divide and conquer with `gesvd` and check randomized
+cuts against the reconstruction error and known clusters. They also cover a
 128-step flow that keeps a log scale of 128 epsilon, normalization before a
 plaquette that would overflow, the low-temperature limit, a cut inside the null
 space, and rejected input.
@@ -279,4 +307,4 @@ the CSV and named-JSON tables of the built executable.
   and B sites carry the same tensor. There are no impurity tensors, so the only
   results are `ln Z` and the transfer-matrix levels.
 - Real scalars and the square lattice only.
-- On CUDA only `fp32` and `fp64`, the default SVD driver and one device.
+- On CUDA only `fp32` and `fp64`, `svd` and `rsvd`, and one device.

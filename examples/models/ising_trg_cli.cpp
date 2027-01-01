@@ -33,8 +33,14 @@ int main(int argc, char** argv)
       ->capture_default_str();
   flow->add_option("--temperature", o.temperature, "Positive T/Tc, parsed at the selected precision")
       ->capture_default_str();
-  flow->add_option("--svd", o.svd, "Driver of the two cuts of a step; dc-svd runs on the host only")
-      ->check(CLI::IsMember({"svd", "dc-svd"}))
+  flow->add_option("--svd", o.svd, "Cut method (default dc-svd for host fp32, fp64 and fp128, svd otherwise)")
+      ->check(CLI::IsMember({"svd", "dc-svd", "rsvd"}));
+  cli::add_count_option(*flow, "--seed", o.seed, "Seed for the randomized SVD cuts")->capture_default_str();
+  flow->add_option("--oversampling", o.oversampling, "Extra Gaussian columns beyond the bond and one gap value")
+      ->check(CLI::NonNegativeNumber)
+      ->capture_default_str();
+  flow->add_option("--power-iterations", o.power_iterations, "Stabilized power steps for rsvd")
+      ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
   flow->add_option("--onsager-points", o.onsager_points, "Midpoint samples of Onsager's free energy")
       ->check(CLI::PositiveNumber)
@@ -73,6 +79,10 @@ int main(int argc, char** argv)
   }
   try
   {
+    if (o.svd.empty())
+      o.svd = o.execution == "cpu" && (o.precision == "fp32" || o.precision == "fp64" || o.precision == "fp128")
+                  ? "dc-svd"
+                  : "svd";
     trg::validate(o);
     return trg::with_execution(o, [&] {
       uni20::run_context run(program, {.invocation = {argv, argv + argc}});
@@ -86,6 +96,12 @@ int main(int argc, char** argv)
         metadata.add("model", "bond", o.bond);
         metadata.add("model", "steps", o.steps);
         metadata.add("model", "svd", o.svd);
+        if (o.svd == "rsvd")
+        {
+          metadata.add("model", "seed", o.seed);
+          metadata.add("model", "oversampling", o.oversampling);
+          metadata.add("model", "power_iterations", o.power_iterations);
+        }
         metadata.add("model", "precision", o.precision);
         if (o.precision == "mpreal") metadata.add("model", "bits", o.bits.value_or(128));
         metadata.add("model", "onsager_points", o.onsager_points);
