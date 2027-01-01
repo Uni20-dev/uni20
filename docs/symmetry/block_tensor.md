@@ -705,12 +705,19 @@ the [HOTRG update](../tensor_network/abelian_hotrg.md#update-in-pieces)
 can keep at most eight states of that leg in each intermediate.
 
 ```cpp
+auto top = repartition<MorphismSide::Domain, BoundaryEnd::Left>(
+    repartition<MorphismSide::Codomain, BoundaryEnd::Right>(upper));
+auto bottom = repartition<MorphismSide::Domain, BoundaryEnd::Left, 2>(lower);
 auto next = contract_in_pieces(w, 8, [&](auto const& piece) {
-  auto x = contract_adjacent<1>(upper, piece);
-  auto y = contract_adjacent<2, BoundaryEnd::Left>(lower, x);
-  return contract_adjacent<2>(adjoint(w), y);
+  auto right = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(piece);
+  auto x = contract_adjacent<1, BoundaryEnd::Left>(top, right);
+  auto y = contract_adjacent<2>(x, bottom);
+  return contract_adjacent<2>(adjoint(w), repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y));
 });
 ```
+
+These bends are views. The HOTRG example copies `top` and `bottom` into
+the new order once per update and `right` once per piece.
 
 `contract_in_pieces(input, width, f)` splits each sector of the last
 `BlockSpace` input into consecutive groups of at most `width` states.

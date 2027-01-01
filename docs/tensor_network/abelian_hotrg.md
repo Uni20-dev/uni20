@@ -492,6 +492,14 @@ Both intermediates now contain that bond. For a piece of `n` states, each
 has `n D⁴` elements in the same one-sector example. The coarse tensor
 still has `D⁴` elements, and all its pieces are collected before joining.
 
+The two sites are put in contraction order once per update. Each piece
+of `W` gives a first intermediate with axes `[ū, l1, k1, r̄2, s̄]`.
+The last two axes meet the first two of the lower site, ordered
+`[r̄2, s̄, l2, d]`. For each matching block pair the middle contraction
+can use one matrix product with `(ū, l1, k1)` as rows and `(l2, d)` as
+columns. This avoids packing the lower block repeatedly for different
+values of `u` and `k1`. The last contraction applies `W†` to `l1` and `l2`.
+
 The choice applies to both axes and to replay, including impurities.
 It leaves the Gram, cut and ring calculations unchanged. Reordering the
 products can change rounding. Smaller pieces require more contractions
@@ -721,7 +729,7 @@ precision.
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_zn_hotrg.cpp` | `ClockPottsRun` | 2 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3); the example's ring reader on parallel block storage |
 | `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals; one round in both bases against the exact torus |
-| `test_abelian_hotrg_pieces.cpp` | `HotrgPieces` | 3 | values and stored keys for trivial, Z(3) and U(1) symmetry, missing blocks, empty input and the size of both intermediates |
+| `test_abelian_hotrg_pieces.cpp` | `HotrgPieces` | 4 | values and stored keys for trivial, Z(3) and U(1) symmetry, unequal leg dimensions, missing blocks, empty input and the size of both intermediates |
 | `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 17 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field and in a field, the derivative with the isometries held fixed in both, the spin and charge bases in a field, stored flows in a field without symmetry |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 12 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |

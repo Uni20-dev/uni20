@@ -16,10 +16,11 @@ using Storage = PackedSparseBlockStorage<>;
 using Site = hotrg::site_tensor<double, Storage>;
 using Isometry = BlockTensor<double, Codomain<BlockSpace, BlockSpace>, Domain<BlockSpace>, Storage>;
 
-template <class T> T filled(BlockSpace const& b, typename T::domain_type domain, int seed)
+template <class T> T filled(typename T::codomain_type codomain, typename T::domain_type domain, int seed)
 {
-  T empty(b.symmetry(), Codomain{b, b}, domain, std::vector<typename T::key_type>{});
-  T result(b.symmetry(), empty.codomain(), domain, empty.legal_block_keys());
+  auto const& sym = codomain.template space<0>().symmetry();
+  T empty(sym, codomain, domain, std::vector<typename T::key_type>{});
+  T result(sym, codomain, domain, empty.legal_block_keys());
   for (auto& entry : result.storage().buffer())
   {
     seed = (seed * 17 + 7) % 97;
@@ -28,11 +29,8 @@ template <class T> T filled(BlockSpace const& b, typename T::domain_type domain,
   return result;
 }
 
-void check_update(BlockSpace const& b, Isometry const& w)
+void check_update(Site const& upper, Site const& lower, Isometry const& w)
 {
-  auto const upper = filled<Site>(b, Domain{b, b}, 1);
-  auto const lower = filled<Site>(b, Domain{b, b}, 13);
-
   auto const expected = hotrg::apply_isometry(upper, lower, w);
   for (index_type width : {1, 2, 8})
   {
@@ -49,27 +47,50 @@ void check_update(BlockSpace const& b, Isometry const& w)
   }
 }
 
-void check_update(BlockSpace const& b) { check_update(b, filled<Isometry>(b, Domain{b}, 31)); }
+void check_update(BlockSpace const& b, Isometry const& w)
+{
+  check_update(filled<Site>(Codomain{b, b}, Domain{b, b}, 1), filled<Site>(Codomain{b, b}, Domain{b, b}, 13), w);
+}
+
+void check_update(BlockSpace const& b) { check_update(b, filled<Isometry>(Codomain{b, b}, Domain{b}, 31)); }
 
 TEST(HotrgPieces, TrivialSymmetryAndIntermediateSizes)
 {
   auto sym = Symmetry::trivial();
   BlockSpace b(sym, {{QNum::identity(sym), 5}});
   check_update(b);
-  auto const t = filled<Site>(b, Domain{b, b}, 7);
-  auto const w = filled<Isometry>(b, Domain{b}, 11);
+  auto const t = filled<Site>(Codomain{b, b}, Domain{b, b}, 7);
+  auto const w = filled<Isometry>(Codomain{b, b}, Domain{b}, 11);
+  auto const top =
+      repartition<MorphismSide::Domain, BoundaryEnd::Left>(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(t));
+  auto const bottom = repartition<MorphismSide::Domain, BoundaryEnd::Left, 2>(t);
   for (index_type width : {1, 2, 8})
   {
     std::size_t largest = 0;
     auto result = contract_in_pieces(w, width, [&](auto const& piece) {
-      auto const x = contract_adjacent<1>(t, piece);
-      auto const y = contract_adjacent<2, BoundaryEnd::Left>(t, x);
+      auto const right = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(piece);
+      auto const x = contract_adjacent<1, BoundaryEnd::Left>(top, right);
+      auto const y = contract_adjacent<2>(x, bottom);
       largest = std::max({largest, x.storage().buffer().size(), y.storage().buffer().size()});
-      return contract_adjacent<2>(adjoint(w), y);
+      return contract_adjacent<2>(adjoint(w), repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y));
     });
     EXPECT_EQ(result.storage().buffer().size(), 625u);
     EXPECT_EQ(largest, 625u * std::min<index_type>(width, 5));
   }
+}
+
+TEST(HotrgPieces, DistinctVerticalLegsAndUnequalHorizontalDimensions)
+{
+  Symmetry sym{"N:U(1)"};
+  auto q = [&](int i) { return make_qnum(sym, {{"N", i}}); };
+  BlockSpace const u(sym, {{q(0), 1}, {q(1), 2}}, "u");
+  BlockSpace const s(sym, {{q(-1), 1}, {q(0), 3}, {q(1), 2}}, "s");
+  BlockSpace const d(sym, {{q(0), 2}, {q(1), 2}}, "d");
+  BlockSpace const a(sym, {{q(-1), 1}, {q(0), 1}}, "upper");
+  BlockSpace const b(sym, {{q(0), 2}, {q(1), 3}}, "lower");
+  BlockSpace const k(sym, {{q(-1), 1}, {q(0), 3}, {q(1), 1}}, "kept");
+  check_update(filled<Site>(Codomain{a, s}, Domain{u, a}, 1), filled<Site>(Codomain{b, d}, Domain{s, b}, 13),
+               filled<Isometry>(Codomain{a, b}, Domain{k}, 31));
 }
 
 TEST(HotrgPieces, CyclicCharges)

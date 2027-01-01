@@ -556,11 +556,26 @@ template <uni20::Real R, class Storage, class Isometry>
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
   uni20::BorrowedBlockTensorView auto const w_adjoint = uni20::adjoint(w);
   if (piece_size)
+  {
+    using uni20::MorphismSide;
+    using uni20::repartition;
+
+    // Put the two contracted legs last in x and first in the lower tensor. Each block pair
+    // then gives one wide matrix product over (r̄2,s̄) per piece, with (ū,l1,k1) as rows.
+    auto const s_bent = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(upper);
+    auto const top = owned(repartition<MorphismSide::Domain, BoundaryEnd::Left>(s_bent),
+                           detail::precision_of(upper)); // (ū,l1) <- (r1,s̄)
+    auto const bottom = owned(repartition<MorphismSide::Domain, BoundaryEnd::Left, 2>(lower),
+                              detail::precision_of(lower)); // (r̄2,s̄,l2,d) <- ()
     return uni20::contract_in_pieces(w, *piece_size, [&](auto const& piece) {
-      auto const x = uni20::contract_adjacent<1, Storage>(upper, piece);                // (l1,s,r2) <- (u,k1)
-      auto const y = uni20::contract_adjacent<2, BoundaryEnd::Left, Storage>(lower, x); // (l1,l2,d) <- (u,k1)
-      return uni20::contract_adjacent<2, Storage>(w_adjoint, y);                        // (k2,d) <- (u,k1)
+      auto const right = owned(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(piece),
+                               detail::precision_of(piece));                              // (r1) <- (k1,r̄2)
+      auto const x = uni20::contract_adjacent<1, BoundaryEnd::Left, Storage>(top, right); // (ū,l1) <- (k1,r̄2,s̄)
+      auto const y = uni20::contract_adjacent<2, Storage>(x, bottom);                     // (ū,l1,l2,d) <- (k1)
+      auto const open = repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y);        // (l1,l2,d) <- (u,k1)
+      return uni20::contract_adjacent<2, Storage>(w_adjoint, open);                       // (k2,d) <- (u,k1)
     });
+  }
 
   // upper consumes r1 from W: (l1,s,r2) <- (u,k1).
   auto const upper_projected = uni20::contract_adjacent<1, Storage>(upper, w);
