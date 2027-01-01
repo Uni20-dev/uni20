@@ -95,7 +95,7 @@ TEST_F(CudaTwoSiteDensity, AutomaticUsesTheMeasuredOrRequestedWeight)
   EXPECT_GT(large.bond.truncation.discarded_weight, 1.5e-3f);
 }
 
-TEST_F(CudaTwoSiteDensity, SmallCorrectionOnlyExcludesRankOnlyTrials)
+TEST_F(CudaTwoSiteDensity, SmallCorrectionExcludesRankOnlyAndTightBudgetTrials)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
   uni20::cuda::ScopedDevice guard(0);
@@ -117,6 +117,17 @@ TEST_F(CudaTwoSiteDensity, SmallCorrectionOnlyExcludesRankOnlyTrials)
   EXPECT_EQ(direct.bond.truncation.discarded_weight, trial.bond.truncation.discarded_weight);
 
   options.truncation.clusters.mode = linalg::ClusterMode::Keep;
+  options.truncation.maximum_discarded_weight = 1e-14;
+  auto tight = c.solve(input, left_to_right, options, correction);
+  EXPECT_EQ(tight.densities, 0);
+  EXPECT_EQ(tight.svds, 1);
+  EXPECT_GT(tight.bond.truncation.discarded_weight, 1e-14);
+  EXPECT_EQ(tight.bond.truncation.discarded_weight, direct.bond.truncation.discarded_weight);
+  auto uncertain = c.solve(input, left_to_right, options, 1.0);
+  EXPECT_EQ(uncertain.densities, 1);
+  EXPECT_EQ(uncertain.svds, 1);
+  EXPECT_EQ(uncertain.bond.truncation.discarded_weight, tight.bond.truncation.discarded_weight);
+
   options.truncation.maximum_discarded_weight = 1e-12;
   auto accepted = c.solve(input, left_to_right, options, correction);
   EXPECT_EQ(accepted.densities, 1);

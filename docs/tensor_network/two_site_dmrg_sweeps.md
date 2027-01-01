@@ -84,12 +84,14 @@ working precision. The decision is local to each bond update.
    `truncation.maximum_discarded_weight` is below the threshold and the rank
    cap cannot bind. The available rank is the sum of the smaller dimensions
    of the paired charge sectors.
-2. With only extent limits, the initial center fits the old bond. If the
-   rank cap covers that bond and the cluster rule cannot reduce the rank,
-   the best retained approximation is at least as accurate as a multiple
-   of the initial center. Use SVD directly when four times the squared
-   [Lanczos distance bound](../krylov/algorithms.md#dmrg-fixed-step-lanczos)
-   lies below the threshold. The factor of four leaves room for rounding.
+2. With only extent limits or with a requested weight below the threshold,
+   check whether the cap covers the old bond and the cluster mode is
+   `Keep` or `Split`. The old center then fits the cap, so the best
+   approximation at the cap is at least as accurate as a multiple of the
+   old center. A smaller rank selected under a weight budget meets that
+   budget. Use SVD directly when four times the squared [Lanczos distance
+   bound](../krylov/algorithms.md#dmrg-fixed-step-lanczos) lies below the
+   threshold. The factor of four leaves room for rounding.
 3. Otherwise diagonalize and select states. Accept the projection if **either**
    the requested maximum discarded weight **or** the selected relative
    discarded weight reaches the threshold. For example, an fp64 budget of
@@ -97,7 +99,8 @@ working precision. The decision is local to each bond update.
    the measured tail decides.
 4. If neither condition holds, release the eigensystems and repeat the split
    by SVD on the original center. Only the accepted split changes the MPS.
-   Request `Svd` to avoid paying for both solves on low-loss fixed-rank runs.
+   Use `Svd` to avoid a second solve with very small singular-value or
+   normalized squared singular-value cutoffs.
 
 The reported weight sums the discarded squared singular values of the
 accepted spectrum and divides by its total squared norm. A density matrix

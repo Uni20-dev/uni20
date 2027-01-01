@@ -473,11 +473,13 @@ bool should_try_density(TwoSiteDmrgOptions<R> const& options, std::size_t old_ex
   if (options.svd_driver || ImmediateBlockTensorView<Center>) return false;
 
   // The initial center fits the old bond, so the best rank-capped approximation
-  // can do at least as well as its closest multiple. Leave a factor of four in
-  // weight for rounding. A cutoff or Drop can select fewer than old_extent.
+  // can do at least as well as its closest multiple. A smaller rank chosen with
+  // a weight budget meets that budget unless Drop removes part of the spectrum.
   auto const& policy = options.truncation;
-  if (old_extent <= policy.maximum_retained_extent && !linalg::detail::svd_rank_needs_values(policy) &&
-      policy.clusters.mode != linalg::ClusterMode::Drop && R{4} * distance_bound * distance_bound < limit)
+  bool const tight_budget = policy.maximum_discarded_weight && *policy.maximum_discarded_weight < limit;
+  if (old_extent <= policy.maximum_retained_extent && policy.clusters.mode != linalg::ClusterMode::Drop &&
+      (tight_budget || !linalg::detail::svd_rank_needs_values(policy)) &&
+      R{4} * distance_bound * distance_bound < limit)
     return false;
   return true;
 }
