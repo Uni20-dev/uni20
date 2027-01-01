@@ -37,6 +37,9 @@ of projected LAPACK availability. See [the full operation contract](gmres_refine
 for callback precision, failure/publication rules, and the distinction between
 relative residual and backward error.
 
+When no norm callback is supplied, a significantly negative self-product
+raises `std::invalid_argument` at both fixed and runtime precision.
+
 GMRES defaults to a restart length of 30, 1000 Arnoldi steps, a relative target
 of `sqrt(epsilon)` and zero absolute tolerance. Refinement defaults to ten
 corrections and a relative target of working-precision epsilon. Both require a
@@ -71,7 +74,7 @@ A backend can supply a scaled `norm(x)` to avoid squaring extreme
 magnitudes. Otherwise the solver measures `inner_product(x, x)`. For
 fixed-precision types, the solver retries up to twice on a copy scaled
 by powers of two. It scales down for a nonfinite square and up for a
-finite square with a nonpositive or subnormal real part. Both cases can
+finite square with a zero or subnormal real part. Both cases can
 occur with a positive definite mass matrix. Terms of opposite signs in
 `x* B x` can overflow and sum to NaN, or round in the subnormal range
 and leave a zero or negative sum. The solver undoes the scale after
@@ -152,6 +155,27 @@ For a singular mass matrix, a residual in the null space of `B` has zero
 metric norm even if its entries are large. If scaling up the copy produces
 a nonfinite product, the solver keeps the last finite square and its scale.
 
+A significantly negative real self-product raises `std::invalid_argument`.
+The test follows any subnormal retries. For generalized Lanczos, the sum of
+the absolute dot-product terms is at most $\|x\|\,\|Bx\|$. Near a null
+direction, cancellation in the application of $B$ can matter more than
+rounding in the dot product. Even $y=Bx$ can consist of rounding noise
+pointing almost along the null space. Starting with $y$, the solver
+estimates the scale of $B$ with up to three normalized products.
+It treats a negative square as zero as soon as its magnitude is within
+
+$$
+16 n \epsilon \max\left(\|x\|\,\|y\|,\;\|x\|^2 \|Bv\|\right),
+\qquad v = y / \|y\|.
+$$
+
+If necessary the next direction is $Bv / \|Bv\|$. A zero image leaves
+the scale unresolved. Here $n$ is the problem dimension. Extra products
+occur only on a negative square. Even a fused metric backend must supply the matching
+action of $B$ for this check. If the scale cannot be resolved, the solver
+keeps the zero norm. This diagnostic catches many invalid metrics. It
+cannot certify definiteness from the directions visited by the solver.
+
 The matrix-free boundary does not remove the local dense projected problem.
 Active projected eigensystem and Schur entry points use matrix-level linalg
 operations backed by `LapackBackend`; projected exponentials use the same
@@ -217,12 +241,28 @@ The DMRG solver therefore:
 - performs at most `DmrgLanczosOptions::matvec_iterations` Hamiltonian
   applications, with a default of four;
 - uses the Hermitian three-term recurrence without full reorthogonalization;
-- stops early only on invariant-subspace breakdown or when the local problem
+- stops early only on numerical breakdown or when the local problem
   dimension is smaller than the requested work;
 - solves the resulting small real tridiagonal problem and returns its smallest
   Ritz vector unconditionally;
 - reports a residual estimate for diagnostics, not as an acceptance criterion;
 - never restarts and does not accept a local convergence tolerance.
+
+The solver stops before normalizing a residual of norm at most
+$10\epsilon s$, where $s$ is the largest magnitude of the diagonal and
+subdiagonal entries so far. For complex vectors the running scale also
+includes the norms of $Hq_j-\beta_{j-1}q_{j-1}$ before removal of the
+diagonal term. The breakdown threshold scales with the Hamiltonian even
+below unit scale.
+
+At a zero-energy eigenvector the first product can consist entirely of
+rounding noise. Later products may reveal the size of the cancelling
+terms. After the recurrence a complex solve raises `std::runtime_error`
+if any projected diagonal has imaginary part larger in magnitude than
+$100\epsilon\max(1,s)$ using the final scale. A one-step solve or an
+operator that cancels in every direction may never expose that scale.
+The unit floor allows absolute imaginary errors up to $100\epsilon$,
+so this diagnostic can miss non-Hermiticity below that threshold.
 
 The local solver uses the same scalar domain as symmetric Lanczos.
 For runtime scalars call `dmrg_lanczos_ground_state<S>(ops, initial, options, p)`.
@@ -359,6 +399,14 @@ auto result = uni20::krylov::taylor_exponential_action<uni20::mpreal>(
 
 This path uses matrix-vector products and vector algebra. It needs no
 projected eigensolver or matrix exponential.
+
+The Hermitian and Arnoldi actions check the projected coefficients, the
+norm of the reconstructed action and the selected error estimate in both
+fixed and adaptive modes. A nonfinite value raises `std::runtime_error` by
+default. With `throw_on_nonconvergence = false`, the result and retained
+diagnostics have `converged = false` and an infinite `error_estimate`.
+Even at exact breakdown a zero defect says nothing about overflow in
+the exponential. A zero input returns zero directly without a projection.
 
 For adaptive Hermitian actions, automatic unitary acceptance requires an
 exactly zero real part of the time coefficient. Other times require the
@@ -550,7 +598,7 @@ Algebraic and both-ends selectors are symmetric-only.
 | `estimate_safety_factor` | `1` | Hermitian adaptive exponential action | Multiplier applied to the direct defect-integral estimate before comparing with `relative_tolerance * ||v||`. |
 | `breakdown_tolerance` | `0` | Hermitian and nonsymmetric exponential actions | Absolute Hermitian threshold or the threshold passed to `arnoldi_factorize`. Zero selects `10 * epsilon`. |
 | `assume_nonexpansive` | `false` | Hermitian adaptive exponential action | Allows adaptive acceptance when the caller has verified nonexpansiveness but the time coefficient is not automatically recognized as unitary. |
-| `throw_on_nonconvergence` | `true` | Hermitian adaptive exponential action | Throw if the adaptive cap is reached before satisfying `relative_tolerance`. |
+| `throw_on_nonconvergence` | `true` | Hermitian and nonsymmetric exponential actions | Throw for a nonfinite action or estimate, or an unmet adaptive Hermitian tolerance. |
 | `diagnostics` | `None` | Hermitian and nonsymmetric exponential actions | Optional projected-dimension, residual, and matvec diagnostics. |
 
 ### TaylorExponentialParams<Scalar>

@@ -132,6 +132,96 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, OppositeSignsInMetricSquare, KrylovCases::
   expect_error_at_most(result.eigenvalues.at(0) / s, (R{4} + uni20::math::sqrt(R{7})) / R{3}, R{64} * C::epsilon());
 }
 
+UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsNegativeMetricResidual, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  // B OP is symmetric, but OP maps the positive start onto a negative direction.
+  V const start{{C::scalar(1), C::scalar(0)}};
+  DenseHostVectorOps<S> op(2, {C::scalar(0), C::scalar(1), C::scalar(-1), C::scalar(0)});
+  DotOnly<S> dot(2, {C::scalar(0), C::scalar(1), C::scalar(-1), C::scalar(0)});
+  for (R scale : {C::real(1) / C::real(1000000), C::real(1), C::real(1000000)})
+  {
+    S const b = C::scalar(scale, C::real(0));
+    DenseHostVectorOps<S> metric(2, {b, C::scalar(0), C::scalar(0), -b});
+    struct Fused
+    {
+        S b;
+        S metric_inner_product(V const& x, V const& y)
+        {
+          return b * (uni20::math::conj(x.values[0]) * y.values[0] - uni20::math::conj(x.values[1]) * y.values[1]);
+        }
+    } fused{b};
+    auto check = [&](auto& action, auto& product) {
+      EXPECT_THROW(symmetric_lanczos_restarted_generalized_transformed<S>(action, metric, product, start, {}, {},
+                                                                          C::precision()),
+                   std::invalid_argument);
+    };
+    check(op, metric);
+    check(dot, metric);
+    check(op, fused);
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, DenseRankOneMetricAllowsRoundoff, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  using Ops = DenseHostVectorOps<S>;
+  // B = u u*, u = (1,3). For x = (3+2 eps,-1), Bx rounds to
+  // (2 eps,8 eps), so the computed square is negative even though
+  // the true value is 4 eps^2. Scaling B by powers of two preserves it.
+  V const v{{C::scalar(C::real(3) + C::real(2) * C::epsilon(), C::real(0)), C::scalar(-1)}};
+  for (R scale : {C::power_of_two(-20), C::real(1), C::power_of_two(20)})
+  {
+    S const b = C::scalar(scale, C::real(0));
+    Ops op(2, {b, C::scalar(3) * b, C::scalar(3) * b, C::scalar(9) * b});
+    detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(op, op, op);
+    ASSERT_LT(uni20::math::real(metric.inner_product(v, v)), C::real(0));
+    expect_equal(norm_or_inner_product<S>(metric, v), C::real(0));
+    // A rounded negative square supplies no positive norm for GMRES.
+    EXPECT_FALSE(gmres_detail::norm<S>(metric, v, C::precision()));
+  }
+}
+
+TEST(KrylovRange, RoundedRankOneMetricWithNearlyNullImage)
+{
+  using V = DenseHostVector<double>;
+  using Ops = DenseHostVectorOps<double>;
+  // Store the rounded outer product and its null direction verbatim.
+  Ops b(2, {0x1.0000301f8dac1p+1, -0x1.0455c61d55067p+1, -0x1.0455c61d55067p+1, 0x1.08be256474f4dp+1});
+  V const v{{-0x1.0b41c624460a5p-5, -0x1.06ceafa0c0253p-5}};
+  detail::SymmetricBMetricOps<double, V, Ops, Ops, Ops> metric(b, b, b);
+  expect_equal(norm_or_inner_product<double>(metric, v), 0.0);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, MetricImageCanPointBackIntoTheKernel, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  using V = DenseHostVector<S>;
+  using Ops = DenseHostVectorOps<S>;
+  // B is the rounded outer product of (1+d, -1+d). Choose d^2 between
+  // epsilon/6 and epsilon/4, so the d^2 terms disappear from B. With
+  // separate products Bx rounds to (-epsilon, -epsilon), almost parallel
+  // to x. The first normalized product then misses the scale of B.
+  constexpr int exponent = C::digits() - 1;
+  R const d = C::real(exponent % 2 ? 5 : 7) * C::power_of_two(-exponent / 2 - 4);
+  S const a = C::scalar(1);
+  S const delta = C::scalar(d, C::real(0));
+  R const scale = C::real(3) / C::real(2);
+  V const v{{(a - delta) * scale, (a + delta) * scale}};
+  Ops b(2, {a + delta + delta, -a, -a, a - delta - delta});
+  detail::SymmetricBMetricOps<S, V, Ops, Ops, Ops> metric(b, b, b);
+  ASSERT_LT(uni20::math::real(metric.inner_product(v, v)), C::real(0));
+  expect_equal(norm_or_inner_product<S>(metric, v), C::real(0));
+}
+
 UNI20_PRECISION_TEST_FOR(KrylovRange, RoundedMetricSquareCanBeNegative, KrylovCases::Fixed)
 {
   using C = TypeParam;
@@ -263,6 +353,78 @@ UNI20_PRECISION_TEST_FOR(KrylovRange, RejectsUnrepresentableNorm, KrylovCases::P
   reject(ops, quiet_nan<C>());
   reject(dot, uni20::numeric_limits<R>::max());
   reject(dot, quiet_nan<C>());
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, ProjectedNonfiniteResultsRespectThrowOption, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using S = typename C::scalar_type;
+  using R = typename C::real_type;
+  auto check = [&](auto& op, DenseHostVector<S> const& initial, R time, bool finite_action, int dimension = 1) {
+    for (bool hermitian : {true, false})
+    {
+      KrylovExponentialParams<R> options{.krylov_dimension = dimension, .diagnostics = KrylovDiagnosticsLevel::Summary};
+      auto action = [&] {
+        return hermitian ? hermitian_krylov_exponential_action<S>(op, initial, time, options)
+                         : nonsymmetric_krylov_exponential_action<S>(op, initial, time, options);
+      };
+      EXPECT_THROW(action(), std::runtime_error);
+      options.throw_on_nonconvergence = false;
+      auto result = action();
+      EXPECT_FALSE(result.converged);
+      if (dimension == 1)
+      {
+        EXPECT_EQ(result.happy_breakdown, !finite_action);
+      }
+      EXPECT_TRUE(uni20::math::isinf(result.error_estimate));
+      ASSERT_TRUE(result.diagnostics);
+      EXPECT_FALSE(result.diagnostics->converged);
+      EXPECT_TRUE(uni20::math::isinf(result.diagnostics->error_estimate));
+      EXPECT_EQ(uni20::isfinite(result.action.values[0]), finite_action);
+    }
+  };
+
+  // exp(a) overflows even though the one-dimensional projection has zero residual.
+  R const a = uni20::math::log(uni20::numeric_limits<R>::max()) + R{10};
+  for (R scale : {R{1} / R{1000000}, R{1}, R{1000000}})
+  {
+    DenseHostVectorOps<S> op(1, {S(scale)});
+    DotOnly<S> dot(1, {S(scale)});
+    check(op, {{S{1}}}, a / scale, false);
+    check(dot, {{S{1}}}, a / scale, false);
+  }
+
+  // T = [0]. The action fits, but both the phi_1(0) and endpoint estimates
+  // contain the product of the initial norm and the residual norm.
+  R const big = large_scale<C>();
+  DenseHostVectorOps<S> op(2, {0, S(big), S(big), 0});
+  DotOnly<S> dot(2, {0, S(big), S(big), 0});
+  check(op, {{S(big), S{0}}}, R{1}, true);
+  check(dot, {{S(big), S{0}}}, R{1}, true);
+
+  // For v = (x,x), the coefficients are sqrt(2) x times cosh(1) and
+  // sinh(1). Both fit, but their first component sums to e x > max.
+  S const x = S((uni20::numeric_limits<R>::max() / R{8}) * R{3});
+  DenseHostVectorOps<S> diagonal(2, {1, 0, 0, -1});
+  DotOnly<S> diagonal_dot(2, {1, 0, 0, -1});
+  check(diagonal, {{x, x}}, R{1}, false, 2);
+  check(diagonal_dot, {{x, x}}, R{1}, false, 2);
+}
+
+UNI20_PRECISION_TEST_FOR(KrylovRange, ProjectedZeroActionsStayFinite, KrylovCases::Projected)
+{
+  using S = typename TypeParam::scalar_type;
+  using R = typename TypeParam::real_type;
+  DenseHostVectorOps<S> op(1, {S{1}});
+  DenseHostVector<S> zero{{S{0}}};
+  for (auto const& result : {hermitian_krylov_exponential_action<S>(op, zero, R{1}),
+                             nonsymmetric_krylov_exponential_action<S>(op, zero, R{1})})
+  {
+    EXPECT_TRUE(result.converged);
+    EXPECT_EQ(result.matvec_count, 0);
+    expect_equal(result.error_estimate, R{0});
+    expect_equal(result.action.values[0], S{0});
+  }
 }
 
 UNI20_PRECISION_TEST_FOR(KrylovRange, TaylorNonfiniteIteratesRespectThrowOption, KrylovCases::All)

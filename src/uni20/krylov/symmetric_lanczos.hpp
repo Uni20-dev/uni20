@@ -126,6 +126,47 @@ class SymmetricBMetricOps {
 
     void matvec(Vector& y, Vector const& x) { op_ops_.matvec(y, x); }
 
+    // Only a negative square needs extra products. The absolute sum of
+    // the dot-product terms is bounded by ||x|| ||Bx||. Near the kernel
+    // of B, cancellation in Bx itself can dominate that bound. Even
+    // the rounding noise in Bx can point almost along the kernel, so
+    // allow a few power iterations to reveal the scale of B.
+    bool negative_square_is_roundoff(Vector const& x, make_real_t<Scalar> const& square)
+    {
+      using R = make_real_t<Scalar>;
+      auto length = [&](Vector const& v) {
+        return inner_product_norm<Scalar>(op_ops_, v, op_ops_.inner_product(v, v));
+      };
+      auto const nx = length(x);
+      if (!nx || *nx == 0) return true;
+
+      // The fallback has just formed Bx in scratch. A fused product
+      // needs an explicit application only on this diagnostic path.
+      if constexpr (MetricInnerProductOps<MetricOps, Vector, Scalar>) b_ops_.matvec(*scratch_, x);
+      auto const ny = length(*scratch_);
+      if (!ny || *ny == 0) return true;
+
+      // Compare square roots to avoid forming ||x||^2 or ||x|| ||Bx||.
+      R const relative = R{16} * static_cast<R>(this->problem_dimension()) * numeric_limits<R>::epsilon(square);
+      R const threshold = math::sqrt(relative);
+      R const negative = math::sqrt(-square) / *nx;
+      if (negative <= threshold * (math::sqrt(*ny) / math::sqrt(*nx))) return true;
+
+      Vector image = b_ops_.allocate_like(x);
+      Vector* direction = &*scratch_;
+      Vector* output = &image;
+      auto scale = ny;
+      for (int i = 0; i < 3; ++i)
+      {
+        normalize<Scalar>(op_ops_, *direction, *scale);
+        b_ops_.matvec(*output, *direction);
+        scale = length(*output);
+        if (!scale || *scale == 0 || negative <= threshold * math::sqrt(*scale)) return true;
+        std::swap(direction, output);
+      }
+      return false;
+    }
+
     void normalize_start(Vector& start, Precision p)
     {
       // The metric norm may fit even when the Euclidean norm overflows.

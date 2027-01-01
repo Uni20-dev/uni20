@@ -90,9 +90,13 @@ preconditioner applications (including the combined correction).
 Statuses distinguish convergence, iteration limit, stagnation (an update cannot
 change the working iterate), breakdown, nonfinite input and nonfinite results.
 A later numerical failure leaves the last published iterate and its diagnostic
-intact. Invalid configuration throws before numerical work; application callback
-exceptions propagate. These are recoverable numerical interfaces; applications
-choose how to report unsuccessful results.
+intact. Invalid configuration throws before numerical work. Callback
+exceptions propagate. When GMRES derives a norm from an inner product,
+a significantly negative real self-product raises `std::invalid_argument`
+at both fixed and runtime precision. The [norm fallback](algorithms.md)
+first retries subnormal squares in fixed formats. If a negative square
+is consistent with rounding but no positive norm can be recovered,
+GMRES reports the same status as for an unavailable norm.
 
 ## Optional operator information and error estimates
 

@@ -37,7 +37,7 @@ template <uni20::Real Scalar> struct KrylovExponentialParams
     Scalar breakdown_tolerance = Scalar{};
     /// \brief Permit adaptive acceptance for Hermitian actions not known automatically to be unitary.
     bool assume_nonexpansive = false;
-    /// \brief Throw if adaptive Hermitian acceptance does not reach the requested tolerance.
+    /// \brief Throw for a nonfinite projected action or estimate, or an unmet adaptive tolerance.
     bool throw_on_nonconvergence = true;
     /// \brief Optional diagnostic retention level.
     KrylovDiagnosticsLevel diagnostics = KrylovDiagnosticsLevel::None;
@@ -607,6 +607,28 @@ uni20::DenseMatrix<OutputScalar> projected_exponential(uni20::DenseMatrix<InputS
   return result;
 }
 
+// A zero residual can hide overflow in exp(t H)e_1. Check the reconstruction
+// too, since even finite coefficients can overflow when combined in the basis.
+template <class Scalar, class Vector, class Ops>
+make_real_t<Scalar> projected_action_error(Ops& ops, Vector const& action, std::vector<Scalar> const& coefficients,
+                                           make_real_t<Scalar> estimate,
+                                           KrylovExponentialParams<make_real_t<Scalar>> const& params)
+{
+  using Real = make_real_t<Scalar>;
+  if (uni20::isfinite(estimate) && std::ranges::all_of(coefficients, [](Scalar x) { return uni20::isfinite(x); }))
+  {
+    if constexpr (KrylovNorm<Ops, Vector, Scalar>)
+    {
+      if (uni20::isfinite(static_cast<Real>(ops.norm(action)))) return estimate;
+    }
+    else if (inner_product_norm<Scalar>(ops, action, ops.inner_product(action, action)))
+      return estimate;
+  }
+  if (params.throw_on_nonconvergence)
+    throw std::runtime_error("Krylov exponential produced a nonfinite action or error estimate");
+  return numeric_limits<Real>::infinity();
+}
+
 template <uni20::RealOrComplex Scalar, typename Vector>
 KrylovExponentialDiagnostics<uni20::make_real_t<Scalar>>
 make_exponential_diagnostics(KrylovExponentialResult<Scalar, Vector> const& result)
@@ -663,10 +685,11 @@ make_hermitian_exponential_result(Ops& ops, Vector const& initial,
                           : hermitian_projected_defect_integral_estimate(projection.projected, projection.initial_norm,
                                                                          projection.residual_norm, time);
   Real const target_error = hermitian_exponential_target_error(params, projection.initial_norm);
-  bool const converged = exponential_estimate_satisfies_target(defect_integral, target_error, params);
+  Real const error = projected_action_error(ops, action, coefficients, defect_integral, params);
+  bool const converged = uni20::isfinite(error) && exponential_estimate_satisfies_target(error, target_error, params);
 
   KrylovExponentialResult<Scalar, Vector> result{.action = std::move(action),
-                                                 .error_estimate = defect_integral,
+                                                 .error_estimate = error,
                                                  .endpoint_defect_estimate = endpoint_defect,
                                                  .defect_integral_estimate = defect_integral,
                                                  .initial_norm = projection.initial_norm,
@@ -835,16 +858,17 @@ nonsymmetric_krylov_exponential_action(Ops& ops, Vector const& initial, TimeScal
   Vector action =
       detail::combine_exponential_basis<Scalar>(ops, initial, factorization.basis, coefficients, coefficients.size());
   Real const endpoint_defect = detail::endpoint_defect_estimate<Scalar>(factorization.residual_norm, coefficients);
+  Real const error = detail::projected_action_error(ops, action, coefficients, endpoint_defect, params);
 
   KrylovExponentialResult<Scalar, Vector> result{.action = std::move(action),
-                                                 .error_estimate = endpoint_defect,
+                                                 .error_estimate = error,
                                                  .endpoint_defect_estimate = endpoint_defect,
                                                  .initial_norm = initial_norm,
                                                  .final_residual_norm = factorization.residual_norm,
                                                  .target_error = Real{},
                                                  .projected_dimension = factorization.step_count,
                                                  .matvec_count = factorization.op_count,
-                                                 .converged = true,
+                                                 .converged = uni20::isfinite(error),
                                                  .happy_breakdown = factorization.happy_breakdown,
                                                  .diagnostics = std::nullopt};
   detail::attach_exponential_diagnostics(result, params.diagnostics);
