@@ -21,8 +21,10 @@ if (result.info.succeeded()) {
 ```
 
 This factors a converted copy of A in `float`, solves corrections with those
-factors, and accumulates the solution in `double`. Residuals and backward errors
-are evaluated in `long double` against a separate copy of the original A and B.
+factors, and accumulates the solution in `double`. Each residual evaluation
+reads the original A in place and converts its entries to `long double`.
+The converted right-hand sides are kept for the initial solve and subsequent
+residuals.
 On platforms where long double has the same precision as double, these two
 roles have the same arithmetic. No higher precision is emulated implicitly.
 
@@ -107,6 +109,19 @@ No factor precision increase, backend retry after numerical failure, equilibrati
 or GMRES correction is performed automatically.
 
 ## Diagnostics and stopping
+
+Refinement and standalone diagnostics compute the infinity norm of A once
+while checking the entries at residual precision. Each evaluation then
+reads A through its logical host accessor, following the smaller stride
+for a strided matrix. It uses each converted entry and its magnitude for
+all right-hand sides, accumulating the residual and the componentwise
+denominator together. The work arrays scale with the number of rows and
+right-hand sides. There is no residual-precision copy of A.
+
+MPFR and MPC use fused multiply-add operations on the real components at
+residual precision. Rounding a multiply and add together can change the
+last bits of a backward error or retain a small residual that would vanish
+if the product were rounded separately.
 
 For each column, `SolveError<ResidualReal>` reports the infinity norm of
 `r = b - A*x` and the following evaluated errors, using mathematical complex
