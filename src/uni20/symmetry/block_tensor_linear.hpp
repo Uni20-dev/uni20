@@ -141,6 +141,21 @@ template <class S, TensorView Block> decltype(auto) linear_operand(Block const& 
   }
 }
 
+// Choose once per read epoch, as for an immediate batch. Even an identity
+// transform would copy every MPFR or MPC value out of its source.
+template <class S, class Operation, TensorView... Inputs>
+auto with_linear_operands(std::optional<Precision> p, Operation operation, Inputs const&... inputs)
+{
+  if constexpr (((std::same_as<S, tensor_element_t<Inputs>> && !AssumedExactTensor<Inputs>) && ...))
+  {
+    if constexpr (!has_runtime_precision_v<S>)
+      return operation(inputs...);
+    else if (!p || ((common_precision_label(inputs) == p) && ...))
+      return operation(inputs...);
+  }
+  return operation(linear_operand<S>(inputs, p)...);
+}
+
 // The read buffers keep the source tensors alive until the transform completes.
 // Round before arithmetic, including when a fixed output selects fewer bits.
 template <bool Inplace = false, class Output, class Function, class... Inputs>
@@ -148,13 +163,19 @@ void schedule_linear_block(async::Async<Output>& output, std::optional<Precision
                            async::Async<Inputs> const&... inputs)
 {
   using S = tensor_element_t<Output>;
+  validate_async_transform_aliasing(output, inputs...);
   auto apply = [p, function = std::move(function)](Output& out, auto const&... values) {
-    if constexpr (Inplace)
-      uni20::transform_inplace(out, function, linear_operand<S>(values, p)...);
-    else
-      uni20::assign_transform(out, function, linear_operand<S>(values, p)...);
+    auto transform = [&](auto const&... operands) {
+      if constexpr (Inplace)
+        uni20::transform_inplace(out, function, operands...);
+      else
+        uni20::assign_transform(out, function, operands...);
+    };
+    with_linear_operands<S>(p, transform, values...);
   };
-  async::schedule(co_write_block(std::move(apply), p, output.write(), inputs.read()...));
+  auto task = co_write_block(std::move(apply), p, output.write(), inputs.read()...);
+  task.debug_name(Inplace ? "transform_inplace" : "assign_transform");
+  async::schedule(std::move(task));
 }
 
 template <class Output, class V> auto linear_factor(Output const& output, V const& value)
@@ -1027,8 +1048,8 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
         detail::require_tensor_precision(left, *p);
         detail::require_tensor_precision(right, *p);
       }
-      partials[index] = detail::inner_product_block_host(detail::linear_operand<value_type>(left, p),
-                                                         detail::linear_operand<value_type>(right, p));
+      partials[index] = detail::with_linear_operands<value_type>(
+          p, [](auto const& a, auto const& b) { return detail::inner_product_block_host(a, b); }, left, right);
     }
   }
 

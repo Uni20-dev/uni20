@@ -948,8 +948,10 @@ template <class S = void, BlockTensorView Input>
         auto convert = [p](auto& output, auto const& source) {
           detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), source, p);
         };
-        async::schedule(detail::co_write_block(convert, p, result.async_block_by_ordinal(i).write(),
-                                               input.async_block_by_ordinal(i).read()));
+        auto task = detail::co_write_block(convert, p, result.async_block_by_ordinal(i).write(),
+                                           input.async_block_by_ordinal(i).read());
+        task.debug_name("at_precision");
+        async::schedule(std::move(task));
       }
       else
       {
