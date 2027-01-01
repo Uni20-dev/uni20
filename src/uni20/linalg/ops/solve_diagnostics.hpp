@@ -6,9 +6,13 @@
  */
 
 #include <algorithm>
+#include <type_traits>
 #include <uni20/core/math.hpp>
+#include <uni20/linalg/cpu/product_arithmetic.hpp>
 #include <uni20/linalg/refinement_info.hpp>
 #include <uni20/tensor/access.hpp>
+#include <uni20/tensor/precision.hpp>
+#include <uni20/tensor/reshape.hpp>
 #include <uni20/tensor/tensor.hpp>
 #include <vector>
 
@@ -32,99 +36,160 @@ template <RealOrComplex To, RealOrComplex From>
   requires(Complex<To> == Complex<From>)
 To convert(From const& value, Precision p)
 {
-  if constexpr (Complex<To>)
-  {
-    using R = make_real_t<To>;
-    return To(convert<R>(value.real(), p), convert<R>(value.imag(), p));
-  }
-  else if constexpr (has_runtime_precision_v<To>)
-    return scalar_at_precision<To>(assume_exact(value), p);
-  else
-  {
-    require_precision<To>(p);
-    return static_cast<To>(value);
-  }
+  // Each role rounds directly from the stored digits, including both
+  // components when crossing between native complex and MPC.
+  return uni20::detail::convert_tensor_element<To, From, true>{p}(value);
 }
 
-// Conversion is an explicit algorithm workspace boundary. Observe logical
-// accessor values while the host access lease is held, never raw storage.
-template <RealOrComplex To, HostMatrix A>
+// Visit logical entries under a host lease, in increasing column order
+// within each row. Check stored and converted values on the first pass.
+template <RealOrComplex To, HostMatrix A, class Visit>
   requires(Complex<To> == Complex<tensor_element_t<A>>)
-std::optional<DenseMatrix<To>> pack(A const& input, Precision p, SolveInfo& info)
+void visit_converted(A const& input, Precision p, Visit&& visit, SolveInfo* info = nullptr)
 {
   using From = tensor_element_t<A>;
   auto descriptor = mdspec_of(input);
   auto access = acquire_host_read_access_sync(descriptor);
   auto values = access.mdspan();
-  DenseMatrix<To> output(uninitialized, input.extent(0), input.extent(1), p);
-  for (std::size_t j = 0; j < std::size_t(input.extent(1)); ++j)
-    for (std::size_t i = 0; i < std::size_t(input.extent(0)); ++i)
+  // Borrow ordinary scalar references. A proxy can require explicit conversion.
+  using Read = std::conditional_t<std::same_as<typename decltype(values)::reference, From const&>, From const&, From>;
+  auto entry = [&](std::size_t i, std::size_t j) {
+    Read value(values[i, j]);
+    if (info && !uni20::isfinite(value))
     {
-      From value(values[i, j]);
-      if (!uni20::isfinite(value))
-      {
-        info.status = SolveStatus::nonfinite_input;
-        return {};
-      }
-      auto converted = convert<To>(value, p);
-      if (!uni20::isfinite(converted))
-      {
-        info.status = SolveStatus::nonfinite_result;
-        return {};
-      }
-      output[i, j] = std::move(converted);
+      info->status = SolveStatus::nonfinite_input;
+      return false;
     }
+    auto converted = convert<To>(value, p);
+    if (info && !uni20::isfinite(converted))
+    {
+      info->status = SolveStatus::nonfinite_result;
+      return false;
+    }
+    visit(i, j, std::move(converted));
+    return true;
+  };
+  std::size_t const rows = input.extent(0);
+  std::size_t columns = input.extent(1);
+  bool rows_inner = true;
+  if constexpr (AffineMdspanLike<decltype(values)>)
+  {
+    auto magnitude = [](typename decltype(values)::index_type stride) {
+      auto const steps = static_cast<std::size_t>(stride);
+      return stride < 0 ? std::size_t{0} - steps : steps;
+    };
+    rows_inner = magnitude(values.stride(0)) <= magnitude(values.stride(1));
+  }
+  if (rows_inner)
+  {
+    for (std::size_t j = 0; j < columns; ++j)
+      for (std::size_t i = 0; i < rows; ++i)
+        if (!entry(i, j)) return;
+  }
+  else
+  {
+    // Preserve the first error in column-major order. Only an earlier
+    // column in a later row can take precedence over a failed entry.
+    for (std::size_t i = 0; i < rows; ++i)
+      for (std::size_t j = 0; j < columns; ++j)
+        if (!entry(i, j))
+        {
+          columns = j;
+          break;
+        }
+  }
+}
+
+template <RealOrComplex To, HostMatrix A>
+  requires(Complex<To> == Complex<tensor_element_t<A>>)
+std::optional<DenseMatrix<To>> pack(A const& input, Precision p, SolveInfo& info)
+{
+  DenseMatrix<To> output(uninitialized, input.extent(0), input.extent(1), p);
+  visit_converted<To>(
+      input, p, [&](std::size_t i, std::size_t j, To&& value) { output[i, j] = std::move(value); }, &info);
+  if (!info.succeeded()) return {};
   return output;
 }
 
-template <RealOrComplex S>
-SolveDiagnosticsResult<S> evaluate(DenseMatrix<S> const& a, DenseMatrix<S> const& b, DenseMatrix<S> const& x,
-                                   Precision p)
+// Store -x transposed so that all right-hand sides of a row are contiguous.
+// Its allocation becomes the column-major residual once the products finish.
+template <RealOrComplex S, HostMatrix X>
+std::optional<DenseMatrix<S>> pack_negative_transpose(X const& x, Precision p, SolveInfo& info)
+{
+  DenseMatrix<S> output(uninitialized, x.extent(1), x.extent(0), p);
+  visit_converted<S>(x, p, [&](std::size_t i, std::size_t j, S const& value) { output[j, i] = -value; }, &info);
+  if (!info.succeeded()) return {};
+  return output;
+}
+
+// Validate A before the RHS and factor conversions. Norm overflow remains
+// a diagnostic failure, checked only after all conversions and the solve.
+template <RealOrComplex S, HostMatrix A> make_real_t<S> coefficient_norm(A const& a, Precision p, SolveInfo& info)
+{
+  using R = make_real_t<S>;
+  std::vector<R> sums(a.extent(0), scalar_at_precision<R>(0, p));
+  visit_converted<S>(a, p, [&](std::size_t i, std::size_t, S const& value) { sums[i] += math::abs(value); }, &info);
+  return *std::max_element(sums.begin(), sums.end());
+}
+
+template <RealOrComplex S> auto product_arithmetic(Precision p)
+{
+  using Arithmetic = cpu::detail::ProductArithmetic<S, true>;
+  if constexpr (has_runtime_precision_v<S>)
+    return Arithmetic{p};
+  else
+    return Arithmetic{};
+}
+
+template <RealOrComplex S, HostMatrix A>
+SolveDiagnosticsResult<S> evaluate(A const& a, make_real_t<S> const& a_norm, DenseMatrix<S> const& b,
+                                   DenseMatrix<S> negative_xt, Precision p)
 {
   using R = make_real_t<S>;
   auto const zero = scalar_at_precision<R>(0, p);
   auto const szero = scalar_at_precision<S>(0, p);
   std::size_t const n = a.extent(0), count = b.extent(1);
   SolveDiagnosticsResult<S> result;
-  DenseMatrix<S> residual(n, count, p);
-  std::vector<R> row_sums(n, zero);
-  R a_norm = zero;
-  for (std::size_t k = 0; k < n; ++k)
-    for (std::size_t i = 0; i < n; ++i)
-      row_sums[i] += math::abs(a[i, k]);
-  for (auto const& sum : row_sums)
-    a_norm = std::max(a_norm, sum);
   if (!uni20::isfinite(a_norm))
   {
     result.info.status = SolveStatus::nonfinite_result;
     return result;
   }
-  for (std::size_t j = 0; j < count; ++j)
-  {
-    R x_norm = zero, b_norm = zero, r_norm = zero, componentwise = zero;
-    std::vector<R> denominator(n, zero);
-    for (std::size_t i = 0; i < n; ++i)
+  DenseMatrix<S, RowMajor> residual(uninitialized, n, count, p);
+  DenseMatrix<R, RowMajor> denominator(uninitialized, n, count, p), x_abs(uninitialized, n, count, p);
+  std::vector<R> b_norm(count, zero), x_norm(count, zero);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < count; ++j)
     {
       residual[i, j] = b[i, j];
-      denominator[i] = math::abs(b[i, j]);
-      b_norm = std::max(b_norm, denominator[i]);
-      x_norm = std::max(x_norm, R(math::abs(x[i, j])));
+      denominator[i, j] = math::abs(b[i, j]);
+      b_norm[j] = std::max(b_norm[j], denominator[i, j]);
+      x_abs[i, j] = math::abs(negative_xt[j, i]);
+      x_norm[j] = std::max(x_norm[j], x_abs[i, j]);
     }
-    // Column traversal follows the packed matrix layout. All products and
-    // sums are at residual precision, including the converted iterate.
-    for (std::size_t k = 0; k < n; ++k)
+
+  // Share each coefficient and its magnitude across all right-hand sides.
+  auto product = product_arithmetic<S>(p);
+  auto scale = product_arithmetic<R>(p);
+  visit_converted<S>(a, p, [&](std::size_t i, std::size_t k, S const& value) {
+    R const magnitude = math::abs(value);
+    for (std::size_t j = 0; j < count; ++j)
     {
-      R x_magnitude = math::abs(x[k, j]);
-      for (std::size_t i = 0; i < n; ++i)
-      {
-        residual[i, j] -= a[i, k] * x[k, j];
-        denominator[i] += math::abs(a[i, k]) * x_magnitude;
-      }
+      product.add_product(residual[i, j], value, negative_xt[j, k]);
+      scale.add_product(denominator[i, j], magnitude, x_abs[k, j]);
     }
+  });
+
+  auto output = std::move(negative_xt);
+  reshape_inplace(output, n, count);
+  for (std::size_t j = 0; j < count; ++j)
+  {
+    R r_norm = zero, componentwise = zero;
     for (std::size_t i = 0; i < n; ++i)
     {
+      product.finish_dot(residual[i, j]);
       R magnitude = math::abs(residual[i, j]);
-      if (!uni20::isfinite(magnitude) || !uni20::isfinite(denominator[i]))
+      if (!uni20::isfinite(magnitude) || !uni20::isfinite(denominator[i, j]))
       {
         result.info.status = SolveStatus::nonfinite_result;
         return result;
@@ -132,15 +197,16 @@ SolveDiagnosticsResult<S> evaluate(DenseMatrix<S> const& a, DenseMatrix<S> const
       r_norm = std::max(r_norm, magnitude);
       // A zero denominator means an identically zero row contribution, so its
       // residual is zero as well. Define that 0/0 contribution to be zero.
-      R ratio = denominator[i] == 0 ? zero : R(magnitude / denominator[i]);
-      if (denominator[i] == 0 && residual[i, j] != szero)
+      R ratio = denominator[i, j] == 0 ? zero : R(magnitude / denominator[i, j]);
+      if (denominator[i, j] == 0 && residual[i, j] != szero)
       {
         result.info.status = SolveStatus::nonfinite_result;
         return result;
       }
       componentwise = std::max(componentwise, ratio);
+      output[i, j] = std::move(residual[i, j]);
     }
-    R denominator_norm = a_norm * x_norm + b_norm;
+    R denominator_norm = a_norm * x_norm[j] + b_norm[j];
     if (!uni20::isfinite(denominator_norm))
     {
       result.info.status = SolveStatus::nonfinite_result;
@@ -149,7 +215,7 @@ SolveDiagnosticsResult<S> evaluate(DenseMatrix<S> const& a, DenseMatrix<S> const
     R normwise = denominator_norm == 0 ? zero : R(r_norm / denominator_norm);
     result.columns.push_back({r_norm, normwise, componentwise});
   }
-  result.residual.emplace(std::move(residual));
+  result.residual.emplace(std::move(output));
   return result;
 }
 } // namespace refinement_detail
@@ -182,13 +248,13 @@ template <RealOrComplex S, refinement_detail::HostMatrix A, refinement_detail::H
     result.columns.assign(b.extent(1), {zero, zero, zero});
     return result;
   }
-  auto av = refinement_detail::pack<S>(a, p, result.info);
-  if (!av) return result;
+  auto a_norm = refinement_detail::coefficient_norm<S>(a, p, result.info);
+  if (!result.info.succeeded()) return result;
   auto bv = refinement_detail::pack<S>(b, p, result.info);
   if (!bv) return result;
-  auto xv = refinement_detail::pack<S>(x, p, result.info);
+  auto xv = refinement_detail::pack_negative_transpose<S>(x, p, result.info);
   if (!xv) return result;
-  result = refinement_detail::evaluate(*av, *bv, *xv, p);
+  result = refinement_detail::evaluate(a, a_norm, *bv, std::move(*xv), p);
   if (!result.info.succeeded()) result.columns.clear();
   return result;
 }
