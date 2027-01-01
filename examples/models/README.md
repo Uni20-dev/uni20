@@ -389,7 +389,10 @@ truncated SVD, with the square root of the singular values on each piece, and
 contracts the four pieces that meet around a plaquette into one new site
 tensor. The sites are coloured like a chessboard: A sites are cut along the
 main diagonal, B sites along the other. Build the executable with
-`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`.
+`UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It installs a
+`TbbScheduler` with oneTBB's default concurrency, which runs the tiles of large
+host matrix products in parallel. The SVD of a cut is one provider call and is
+not split.
 
 ```bash
 ./build/examples/ising_trg_example                 # T = Tc, bond 16, 16 steps

@@ -325,7 +325,8 @@ if(UNI20_BUILD_CLI)
   set_tests_properties(ClockPottsHotrgRejectTemperature ClockPottsHotrgRejectRounds ClockPottsHotrgRejectClusters
                        ClockPottsHotrgRejectField PROPERTIES WILL_FAIL TRUE)
 
-  uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli uni20_loaded_libraries)
+  uni20_add_example(ising_trg_example models/ising_trg_example.cpp uni20_linalg uni20_cli uni20_async uni20_tbb
+                    uni20_loaded_libraries)
   target_sources(ising_trg_example PRIVATE models/ising_trg_cli.cpp models/ising_trg_checks.cpp)
   uni20_target_provenance(ising_trg_example HEADER ising_trg_revision.hpp NAMESPACE ising_trg_build SOURCE_DIR "${PROJECT_SOURCE_DIR}")
   add_test(NAME IsingTrgExample COMMAND ising_trg_example --check)
