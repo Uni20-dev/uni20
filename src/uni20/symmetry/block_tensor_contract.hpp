@@ -176,11 +176,33 @@ struct PairwiseContractionOutputTraits
     using block_type = typename storage_type::mutable_block_type;
 };
 
+// CUDA providers consume one scalar type. Convert a mixed input once,
+// before the worklist visits its blocks, keeping all workspace on its device.
+template <class S, class Input> decltype(auto) pairwise_operand(Input const& input)
+{
+#if UNI20_BACKEND_CUDA
+  if constexpr (CudaBlockPrecisionConversion<S, Input>)
+  {
+    if constexpr (!std::same_as<S, block_tensor_value_t<Input>>)
+      return at_precision<S>(input);
+    else
+      return unmarked_block_source(input);
+  }
+  else
+#endif
+    return (input);
+}
+
+template <class S, class Input>
+using pairwise_operand_block_t =
+    block_tensor_const_block_t<decltype(pairwise_operand<S>(std::declval<Input const&>()))>;
+
 template <class OutputBlock, class Left, class Right, std::size_t Count>
 concept SupportedBlockContraction =
     use_assume_exact_or_at_precision<tensor_element_t<OutputBlock>, pairwise_const_block_t<Left>> &&
     use_assume_exact_or_at_precision<tensor_element_t<OutputBlock>, pairwise_const_block_t<Right>> &&
-    requires(OutputBlock& out, pairwise_const_block_t<Left> const& left, pairwise_const_block_t<Right> const& right,
+    requires(OutputBlock& out, pairwise_operand_block_t<tensor_element_t<OutputBlock>, Left> const& left,
+             pairwise_operand_block_t<tensor_element_t<OutputBlock>, Right> const& right,
              tensor_element_t<OutputBlock> scale) {
       linalg::contract(out, scale, left, right,
                        std::array<std::pair<std::size_t, std::size_t>,
@@ -408,7 +430,10 @@ concept CompatibleFixedPairwiseContractionOutput =
      (((MutableImmediateBlockTensorView<OutputTensor> && ImmediateBlockTensorView<LeftTensor> &&
         ImmediateBlockTensorView<RightTensor>) ||
        (MutableAsyncBlockTensorView<OutputTensor> && AsyncBlockTensorView<LeftTensor> &&
-        AsyncBlockTensorView<RightTensor>)) &&
+        AsyncBlockTensorView<RightTensor>) ||
+       (CudaBlockPrecisionConversion<block_tensor_value_t<OutputTensor>, OutputTensor> &&
+        CudaBlockPrecisionConversion<block_tensor_value_t<OutputTensor>, LeftTensor> &&
+        CudaBlockPrecisionConversion<block_tensor_value_t<OutputTensor>, RightTensor>)) &&
       FixedFloating<block_tensor_value_t<OutputTensor>> && FixedFloating<block_tensor_value_t<LeftTensor>> &&
       FixedFloating<block_tensor_value_t<RightTensor>>)) &&
     std::same_as<typename std::remove_cvref_t<OutputTensor>::key_type,
@@ -484,11 +509,15 @@ void validate_fixed_pairwise_contraction_output(OutputTensor const& output, Left
 }
 
 template <class Traits, class OutputTensor, class LeftTensor, class RightTensor>
-void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& left, RightTensor const& right,
+void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& left_input,
+                                        RightTensor const& right_input,
                                         std::vector<PairwiseContractionWorkItem<Traits>> const& bindings, Precision p)
 {
   using left_type = typename Traits::left_type;
   using value_type = typename std::remove_cvref_t<OutputTensor>::value_type;
+  if (bindings.empty()) return;
+  auto const& left = pairwise_operand<value_type>(left_input);
+  auto const& right = pairwise_operand<value_type>(right_input);
   std::vector<std::size_t> group_offsets;
   group_offsets.reserve(output.stored_block_count() + 1);
   group_offsets.push_back(0);
@@ -525,8 +554,8 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
 
 #if UNI20_BACKEND_CUBLAS
   {
-    using Left = block_tensor_const_block_t<LeftTensor>;
-    using Right = block_tensor_const_block_t<RightTensor>;
+    using Left = block_tensor_const_block_t<decltype(left)>;
+    using Right = block_tensor_const_block_t<decltype(right)>;
     using Output = block_tensor_mutable_block_t<OutputTensor>;
     using Operation = linalg::contract_op<left_type::dense_block_order(), Traits::right_type::dense_block_order(),
                                           Traits::contracted_dense_count>;
@@ -553,8 +582,8 @@ void execute_local_pairwise_contraction(OutputTensor& output, LeftTensor const& 
 
 #if UNI20_BACKEND_BLAS
   constexpr auto k = Traits::contracted_dense_count;
-  using Left = block_tensor_const_block_t<LeftTensor>;
-  using Right = block_tensor_const_block_t<RightTensor>;
+  using Left = block_tensor_const_block_t<decltype(left)>;
+  using Right = block_tensor_const_block_t<decltype(right)>;
   using Output = block_tensor_mutable_block_t<OutputTensor>;
   using Operation = linalg::contract_op<left_type::dense_block_order(), Traits::right_type::dense_block_order(), k>;
   using Override = linalg::backend_selector_override<Operation, HostStorage>;

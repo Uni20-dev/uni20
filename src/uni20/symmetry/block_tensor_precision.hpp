@@ -6,6 +6,11 @@
 #include <uni20/tensor/output.hpp>
 #include <uni20/tensor/precision.hpp>
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/partitioned_buffer_linear.hpp>
+#endif
+
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -59,6 +64,11 @@ template <class Source> class StoredBlocks {
     auto stored_block_count() const { return source_.stored_block_count(); }
     auto stored_keys() const { return source_.stored_keys(); }
     auto const& stored_source() const { return source_; }
+    decltype(auto) allocation_context() const
+      requires requires(Base const& source) { source.allocation_context(); }
+    {
+      return source_.allocation_context();
+    }
     auto block_by_ordinal(std::size_t ordinal) const { return stored_descriptor(source_.block_by_ordinal(ordinal)); }
     auto block(key_type const& key) const { return stored_descriptor(source_.block(key)); }
     auto async_block_by_ordinal(std::size_t ordinal) const
@@ -101,14 +111,83 @@ using async_block_value_t =
     typename std::remove_cvref_t<decltype(std::declval<block_tensor_type_t<Input> const&>().async_block_by_ordinal(
         0))>::value_type;
 
+#if UNI20_BACKEND_CUDA
+template <class Tensor>
+concept CudaPartitionedBlockTensor = BlockTensorView<Tensor> && requires(Tensor& tensor, Tensor const& const_tensor) {
+  { tensor.storage().buffer() } -> std::same_as<cuda::PartitionedCudaBuffer<block_tensor_value_t<Tensor>>&>;
+  { const_tensor.storage().buffer() } -> std::same_as<cuda::PartitionedCudaBuffer<block_tensor_value_t<Tensor>> const&>;
+  { const_tensor.storage().offsets() } -> std::same_as<std::span<std::size_t const>>;
+};
+
+template <CudaPartitionedBlockTensor Lhs, CudaPartitionedBlockTensor Rhs>
+[[nodiscard]] bool same_packed_layout(Lhs const& lhs, Rhs const& rhs)
+{
+  return std::ranges::equal(lhs.stored_keys(), rhs.stored_keys()) &&
+         std::ranges::equal(lhs.storage().offsets(), rhs.storage().offsets()) &&
+         lhs.storage().buffer().size() == rhs.storage().buffer().size();
+}
+
+template <class Input> decltype(auto) unmarked_block_source(Input const& input)
+{
+  if constexpr (requires { input.stored_source(); })
+    return unmarked_block_source(input.stored_source());
+  else
+    return (input);
+}
+
 template <class S, class Input>
-concept BlockPrecisionConversion = PrecisionConversion<S, block_tensor_const_block_t<Input>> ||
-                                   (AsyncBlockTensorView<Input> && PrecisionConversion<S, async_block_value_t<Input>>);
+concept CudaBlockPrecisionConversion =
+    requires(Input const& input) { input.allocation_context(); } &&
+    (CudaPrecisionConversion<S, block_tensor_const_block_t<Input>> ||
+     (CudaPrecisionTypes<S, block_tensor_const_block_t<Input>> &&
+      DiagonalMdspecLike<conversion_input_t<block_tensor_const_block_t<Input>>> &&
+      linalg::detail::cuda_reference::is_supported_cuda_mdspan<decltype(diagonal_components(
+          std::declval<conversion_input_t<block_tensor_const_block_t<Input>> const&>()))>));
+
+template <class Output, class Input> void convert_cuda_blocks(Output& output, Input const& input)
+{
+  namespace device = linalg::detail::cuda_reference;
+  // The target uses the same storage policy, but byte alignment can place
+  // its blocks at different element offsets. Mapped views need logical reads.
+  if constexpr (CudaPartitionedBlockTensor<Input>)
+  {
+    if (same_packed_layout(output, input))
+    {
+      auto& destination = output.storage().buffer();
+      auto plan = linalg::partitioned_buffer_detail::make_contiguous_plan<2, device::elementwise_copy_maximum_rank>(
+          destination.size());
+      device::convert_buffers(destination, input.storage().buffer(), plan);
+      return;
+    }
+  }
+  for (std::size_t i = 0; i < input.stored_block_count(); ++i)
+  {
+    auto target = output.block_by_ordinal(i);
+    auto dest = mdspec_of(target);
+    auto source = conversion_input(input.block_by_ordinal(i));
+    if constexpr (DiagonalMdspecLike<decltype(dest)>)
+      device::convert_precision(diagonal_components(dest), diagonal_components(source));
+    else
+      device::convert_precision(dest, source);
+  }
+}
+#else
+template <class S, class Input>
+concept CudaBlockPrecisionConversion = false;
+#endif
+
+template <class S, class Input>
+concept HostBlockPrecisionConversion =
+    PrecisionConversion<S, block_tensor_const_block_t<Input>> ||
+    (AsyncBlockTensorView<Input> && PrecisionConversion<S, async_block_value_t<Input>>);
+
+template <class S, class Input>
+concept BlockPrecisionConversion = HostBlockPrecisionConversion<S, Input> || CudaBlockPrecisionConversion<S, Input>;
 
 template <class S, class Input>
 concept BlockInputFor =
     std::same_as<S, block_tensor_value_t<Input>> ||
-    (FixedFloating<S> && FixedFloating<block_tensor_value_t<Input>> && BlockPrecisionConversion<S, Input>);
+    (FixedFloating<S> && FixedFloating<block_tensor_value_t<Input>> && HostBlockPrecisionConversion<S, Input>);
 
 template <BlockTensorView Input> void require_block_precision(Input const& input, Precision p)
 {
@@ -220,14 +299,14 @@ template <MutableBlockTensorView Output> void declare_block_output_precision(Out
 }
 } // namespace detail
 
-/// \brief Read a host block tensor at a later operation's finite precision.
+/// \brief Read a block tensor at a later operation's finite precision.
 /// \details For asynchronous blocks the mark shares the source read queue.
 /// \pre The source and its numerical storage outlive the view. A temporary
 ///      borrowed descriptor may be passed directly.
 template <BlockTensorView Input>
   requires((ImmediateBlockTensorView<Input> &&
             HostReadableMdspec<tensor_mdspec_t<block_tensor_const_block_t<Input>>>) ||
-           AsyncBlockTensorView<Input>) &&
+           AsyncBlockTensorView<Input> || detail::CudaBlockPrecisionConversion<block_tensor_value_t<Input>, Input>) &&
           (std::is_lvalue_reference_v<Input &&> || BorrowedBlockTensorView<Input>)
 [[nodiscard]] auto assume_exact(Input&& input)
 {

@@ -318,13 +318,6 @@ using reduction_execution_policy_t =
 
 #if UNI20_BACKEND_CUDA
 
-template <class Tensor>
-concept CudaPartitionedBlockTensor = BlockTensorView<Tensor> && requires(Tensor& tensor, Tensor const& const_tensor) {
-  { tensor.storage().buffer() } -> std::same_as<cuda::PartitionedCudaBuffer<block_tensor_value_t<Tensor>>&>;
-  { const_tensor.storage().buffer() } -> std::same_as<cuda::PartitionedCudaBuffer<block_tensor_value_t<Tensor>> const&>;
-  { const_tensor.storage().offsets() } -> std::same_as<std::span<std::size_t const>>;
-};
-
 #if UNI20_BACKEND_CUBLAS && !defined(NDEBUG)
 template <CudaPartitionedBlockTensor Tensor> bool packed_padding_is_zero(Tensor const& tensor)
 {
@@ -333,14 +326,6 @@ template <CudaPartitionedBlockTensor Tensor> bool packed_padding_is_zero(Tensor 
          linalg::cuda_partitioned_padding_is_zero(storage.buffer(), storage.block_ends(), storage.offsets());
 }
 #endif
-
-template <CudaPartitionedBlockTensor Lhs, CudaPartitionedBlockTensor Rhs>
-[[nodiscard]] bool same_packed_layout(Lhs const& lhs, Rhs const& rhs)
-{
-  return std::ranges::equal(lhs.stored_keys(), rhs.stored_keys()) &&
-         std::ranges::equal(lhs.storage().offsets(), rhs.storage().offsets()) &&
-         lhs.storage().buffer().size() == rhs.storage().buffer().size();
-}
 
 #endif
 

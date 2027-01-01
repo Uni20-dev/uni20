@@ -125,7 +125,12 @@ program.
 
 ## Several tensors
 
-For [host block tensors](../symmetry/block_tensor_prototype.md#working-precision),
+On CUDA, `at_precision<S>(x)` converts dense tensors and packed blocks on
+the same device. The supported types are `float`, `double`, `complex<float>`
+and `complex<double>`. A complex input requires a complex result. The same
+rules apply to widening, including a change of real component type.
+
+For [block tensors](../symmetry/block_tensor_prototype.md#working-precision),
 `contract(assume_exact(a), b)` uses the stored `float` digits of `a` at the
 `double` precision of `b`, while `contract(a, at_precision<float>(b))` works
 in `float`. This also holds for asynchronous host blocks. Conversion runs in

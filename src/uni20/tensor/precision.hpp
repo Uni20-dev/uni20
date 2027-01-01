@@ -6,6 +6,10 @@
 #include "precision_source.hpp"
 #include <array>
 
+#if UNI20_BACKEND_CUDA
+#include <uni20/linalg/backends/cuda/precision.hpp>
+#endif
+
 namespace uni20
 {
 /// \brief Resolve a tensor's default without reading elements; fixed types use native precision.
@@ -101,6 +105,21 @@ template <TensorView Input> auto conversion_input(Input const& input)
     return mdspec_of(input);
 }
 
+#if UNI20_BACKEND_CUDA
+template <class Input> using conversion_input_t = decltype(conversion_input(std::declval<Input const&>()));
+
+template <class S, class Input>
+concept CudaPrecisionTypes =
+    std::same_as<tensor_storage_policy_t<Input>, CudaStorage> &&
+    linalg::detail::cuda_reference::supports_elementwise_arithmetic<S> &&
+    linalg::detail::cuda_reference::supports_elementwise_arithmetic<tensor_element_t<Input>> &&
+    (!is_complex_v<tensor_element_t<Input>> || is_complex_v<S>) && use_assume_exact_or_at_precision<S, Input>;
+
+template <class S, class Input>
+concept CudaPrecisionConversion = CudaPrecisionTypes<S, Input> && AffineMdspecLike<conversion_input_t<Input>> &&
+                                  linalg::detail::cuda_reference::is_supported_cuda_mdspan<conversion_input_t<Input>>;
+#endif
+
 template <class S, TensorView Input>
 void copy_at_precision(auto const& selector, auto output, Input const& input, Precision p)
 {
@@ -121,6 +140,33 @@ template <class Result, AssumedExactTensor Input> Result materialize_stored(Inpu
 }
 } // namespace detail
 
+#if UNI20_BACKEND_CUDA
+/// \brief Convert a CUDA tensor on its device, preserving the source allocation context.
+/// \details The conversion reads affine views, including conjugation, on the operation stream.
+///          A complex input requires a complex result. Mark a narrower source with \c assume_exact.
+template <class S, TensorView Input>
+  requires detail::CudaPrecisionConversion<S, Input>
+[[nodiscard]] auto at_precision(Input const& input, Precision p)
+{
+  require_precision<S>(p);
+  auto source = detail::conversion_input(input);
+  using Span = decltype(source);
+  using Result = Tensor<S, Span::rank(), CudaStorage, detail::materialized_layout_t<void, Span>>;
+  Result result(uninitialized, source.data_descriptor().buffer().resources(),
+                convert_tensor_extents<typename Result::extents_type>(input.extents()));
+  linalg::detail::cuda_reference::convert_precision(mdspec_of(result), source);
+  return result;
+}
+
+/// \brief Convert a CUDA tensor at the native precision of the target scalar.
+template <class S, TensorView Input>
+  requires detail::CudaPrecisionConversion<S, Input>
+[[nodiscard]] auto at_precision(Input const& input)
+{
+  return at_precision<S>(input, native_precision<S>());
+}
+#endif
+
 /// \brief Materialize an owning tensor with every element rounded to p.
 /// \details Use \c at_precision(assume_exact(input),p) to accept stored values at higher precision.
 ///          The source is unchanged, and every element of the result has precision p. This is
@@ -130,7 +176,12 @@ template <TensorView Input> [[nodiscard]] auto at_precision(Input const& input, 
 {
   using S = tensor_element_t<Input>;
   require_precision<S>(p);
-  if constexpr (detail::AssumedExactTensor<Input>)
+#if UNI20_BACKEND_CUDA
+  if constexpr (detail::CudaPrecisionConversion<S, Input>)
+    return at_precision<S>(input, p);
+  else
+#endif
+      if constexpr (detail::AssumedExactTensor<Input>)
     return detail::materialize_stored<decltype(Tensor(input))>(input, p);
   else
   {

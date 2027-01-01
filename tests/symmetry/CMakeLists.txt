@@ -65,6 +65,10 @@ if(TARGET uni20_backend_cuda)
     SOURCES test_block_tensor_cuda_pairs.cpp
     LIBS uni20_symmetry
   )
+  add_test_module(block_tensor_cuda_precision GPU
+    SOURCES test_block_tensor_cuda_precision.cpp
+    LIBS uni20_symmetry uni20_linalg
+  )
   add_test_module(block_tensor_cuda_views GPU
     SOURCES test_block_tensor_cuda_views.cpp test_block_tensor_cuda_padding.cpp test_block_tensor_cuda_diagonal.cpp
             test_block_tensor_planar_categories_cuda.cpp

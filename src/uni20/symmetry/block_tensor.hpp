@@ -907,9 +907,10 @@ class BlockTensor {
     storage_type storage_;
 };
 
-/// \brief Copy logical host blocks at precision p, preserving their keys, spaces and storage policy.
+/// \brief Copy logical blocks at precision p, preserving their keys, spaces and storage policy.
 /// \details The scalar type defaults to the input type. A narrower source requires `assume_exact`.
 ///          Asynchronous storage schedules one conversion per stored block.
+///          CUDA storage keeps the allocation context and any diagonal compression.
 template <class S = void, BlockTensorView Input>
   requires detail::BlockPrecisionConversion<std::conditional_t<std::is_void_v<S>, block_tensor_value_t<Input>, S>,
                                             Input>
@@ -924,32 +925,43 @@ template <class S = void, BlockTensorView Input>
     return detail::block_tensor_access::allocate_from_canonical_keys<Result>(
         input.symmetry(), input.codomain(), input.domain(), input.stored_keys(), context...);
   };
-  auto result = [&] {
-    if constexpr (has_runtime_precision_v<Value>)
-      return allocate(p);
-    else
-      return allocate();
-  }();
-  for (std::size_t i = 0; i < input.stored_block_count(); ++i)
+#if UNI20_BACKEND_CUDA
+  if constexpr (detail::CudaBlockPrecisionConversion<Value, Input>)
   {
-    if constexpr (AsyncBlockTensorView<Input>)
-    {
-      auto convert = [p](auto& output, auto const& source) {
-        detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), source, p);
-      };
-      async::schedule(detail::co_write_block(convert, p, result.async_block_by_ordinal(i).write(),
-                                             input.async_block_by_ordinal(i).read()));
-    }
-    else
-    {
-      auto output = result.block_by_ordinal(i);
-      detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), input.block_by_ordinal(i), p);
-    }
+    auto result = allocate(input.allocation_context());
+    detail::convert_cuda_blocks(result, detail::unmarked_block_source(input));
+    return result;
   }
-  return result;
+  else
+#endif
+  {
+    auto result = [&] {
+      if constexpr (has_runtime_precision_v<Value>)
+        return allocate(p);
+      else
+        return allocate();
+    }();
+    for (std::size_t i = 0; i < input.stored_block_count(); ++i)
+    {
+      if constexpr (AsyncBlockTensorView<Input>)
+      {
+        auto convert = [p](auto& output, auto const& source) {
+          detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), source, p);
+        };
+        async::schedule(detail::co_write_block(convert, p, result.async_block_by_ordinal(i).write(),
+                                               input.async_block_by_ordinal(i).read()));
+      }
+      else
+      {
+        auto output = result.block_by_ordinal(i);
+        detail::copy_at_precision<Value>(output.backend_selector(), mdspec_of(output), input.block_by_ordinal(i), p);
+      }
+    }
+    return result;
+  }
 }
 
-/// \brief Copy a host block tensor at the native precision of the result scalar.
+/// \brief Copy a block tensor at the native precision of the result scalar.
 template <detail::FixedFloating S, BlockTensorView Input>
   requires detail::BlockPrecisionConversion<S, Input>
 [[nodiscard]] auto at_precision(Input const& input)

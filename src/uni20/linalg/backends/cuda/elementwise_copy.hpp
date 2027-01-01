@@ -32,6 +32,11 @@ using ElementwiseCopyPlan32 = StridedElementwisePlan32<2, elementwise_copy_maxim
 using ElementwiseCopyPlan64 = StridedElementwisePlan64<2, elementwise_copy_maximum_rank>;
 using LoweredElementwiseCopyPlan = LoweredStridedElementwisePlan<2, elementwise_copy_maximum_rank>;
 
+/// \brief Convert logical values between CUDA floating-point types on the operation stream.
+template <class To, class From>
+void enqueue_elementwise_conversion(To* output, From const* input, LoweredElementwiseCopyPlan const& plan,
+                                    ElementwiseCopyTransform transform, cudaStream_t stream, int device);
+
 /// \brief Largest element, in words, copied by a fixed-width kernel.
 /// \details Wider elements use a kernel that loops over their words.
 inline constexpr std::size_t elementwise_copy_maximum_words = 4;
