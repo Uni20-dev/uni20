@@ -172,7 +172,7 @@ TEST(BlockTensorPrecision, ExactContractionAndExplicitPrecisionForMissingDefault
   check.template operator()<complex<mpreal>>();
 }
 
-TEST(BlockTensorPrecision, ComplexResultDoesNotAuthorizeWideningARealBlock)
+TEST(BlockTensorPrecision, MixedRealBlockNeedsAnExplicitMarkToWiden)
 {
   using Z = complex<mpreal>;
   Spaces g;
@@ -183,12 +183,14 @@ TEST(BlockTensorPrecision, ComplexResultDoesNotAuthorizeWideningARealBlock)
   b.block(g.k00)[0, 0] = Z("5", "2", p);
   EXPECT_THROW((void)contract_adjacent<1>(a, b, p), std::invalid_argument);
   EXPECT_THROW((void)contract_adjacent<1>(b, a, p), std::invalid_argument);
-  auto left = contract_adjacent<1>(a, b, low);
-  auto right = contract_adjacent<1>(b, a, low);
-  EXPECT_EQ((left.block(g.k00)[0, 0]), Z("10", "4", low));
-  EXPECT_EQ((right.block(g.k00)[0, 0]), Z("10", "4", low));
-  EXPECT_EQ(precision_of(left), low);
-  EXPECT_EQ(precision_of(right), low);
+  auto check = [&](auto const& result, Precision expected) {
+    EXPECT_EQ(precision_of(result), expected);
+    EXPECT_EQ((result.block(g.k00)[0, 0]), Z("10", "4", expected));
+  };
+  check(contract_adjacent<1>(a, b, low), low);
+  check(contract_adjacent<1>(b, a, low), low);
+  check(contract_adjacent<1>(assume_exact(a), b), p);
+  check(contract_adjacent<1>(b, assume_exact(a), p), p);
 }
 
 TEST(BlockTensorPrecision, DefaultSelectorContractsCrossedBlockAxes)
