@@ -86,8 +86,8 @@ TEST_F(ZnHotrgCuda, ProgramRingReaderMatchesHost)
         auto const& reference = expected[charge].eigenvalues;
         ASSERT_EQ(reference.size(), count) << charge;
         ASSERT_EQ(levels.size(), reference.size()) << charge;
-        EXPECT_TRUE(expected[charge].converged) << charge;
-        EXPECT_TRUE(actual[charge].converged) << charge;
+        EXPECT_TRUE(expected[charge].all_converged()) << charge;
+        EXPECT_TRUE(actual[charge].all_converged()) << charge;
         for (std::size_t k = 0; k < reference.size(); ++k)
           EXPECT_NEAR(levels[k], reference[k], 1e-10) << charge << ", level " << k;
       }

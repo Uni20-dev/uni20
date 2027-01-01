@@ -131,14 +131,6 @@ template <uni20::Real R> [[nodiscard]] std::optional<R> scaling_dimension(R cons
   return uni20::isfinite(x) ? std::optional<R>(x) : std::nullopt;
 }
 
-/// \brief The leading levels of one charge sector of a ring, with the solver's account of them.
-template <uni20::Real R> struct sector_levels
-{
-    std::vector<R> eigenvalues = {}; ///< Real parts, in descending order of modulus.
-    std::optional<R> residual = {};  ///< Largest Ritz residual over the largest modulus; none on one tensor.
-    bool converged = true;           ///< Every level met the solver's tolerance; a dense sector always does.
-};
-
 /// \brief The leading `count` levels of the ring of `blocks` coarse tensors in every charge sector, by residue.
 /// \details The ring of one tensor is diagonalized whole (abelian_hotrg::ring_levels).  The rings of
 ///          two and three tensors are read by Arnoldi (abelian_hotrg::block_ring_levels) at zero ring
@@ -151,11 +143,11 @@ template <uni20::Real R> struct sector_levels
 ///         as charge_labels::charge_group::of; or, for `blocks` other than 1, if the element type is not a
 ///         `uni20::LapackReal`, which the Arnoldi rings need.
 template <uni20::Real R, class Storage>
-[[nodiscard]] std::vector<sector_levels<R>> read_ring_levels(abelian_hotrg::site_tensor<R, Storage> const& t,
-                                                             int blocks, int q, abelian_hotrg::idx count,
-                                                             abelian_hotrg::idx krylov_dimension)
+[[nodiscard]] std::vector<abelian_hotrg::ring_spectrum<R>>
+read_ring_levels(abelian_hotrg::site_tensor<R, Storage> const& t, int blocks, int q, abelian_hotrg::idx count,
+                 abelian_hotrg::idx krylov_dimension)
 {
-  std::vector<sector_levels<R>> levels(static_cast<std::size_t>(q));
+  std::vector<abelian_hotrg::ring_spectrum<R>> levels(static_cast<std::size_t>(q));
   auto const group = charge_labels::charge_group::of(t.symmetry());
   if (blocks == 1)
   {
@@ -166,8 +158,12 @@ template <uni20::Real R, class Storage>
       if (found == ring.end()) continue;
       auto values = found->second;
       std::ranges::sort(values, [](R const& x, R const& y) { return uni20::math::abs(x) > uni20::math::abs(y); });
+      auto& sector = levels[static_cast<std::size_t>(charge)];
+      sector.dimension = values.size();
       if (values.size() > count) values.resize(count);
-      levels[static_cast<std::size_t>(charge)].eigenvalues = std::move(values);
+      sector.residuals.resize(values.size());
+      sector.converged.assign(values.size(), true);
+      sector.eigenvalues = std::move(values);
     }
     return levels;
   }
@@ -177,9 +173,8 @@ template <uni20::Real R, class Storage>
         .count = count, .krylov_dimension = krylov_dimension, .momentum = abelian_hotrg::ring_momentum::zero};
     for (int charge = 0; charge < q; ++charge)
     {
-      auto ring =
+      levels[static_cast<std::size_t>(charge)] =
           abelian_hotrg::block_ring_levels(t, blocks, group.qnum(charge), abelian_hotrg::charge_sign{}, options);
-      levels[static_cast<std::size_t>(charge)] = {std::move(ring.eigenvalues), ring.residual, ring.converged};
     }
     return levels;
   }

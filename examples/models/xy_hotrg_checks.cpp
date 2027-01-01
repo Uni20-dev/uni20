@@ -179,7 +179,7 @@ int run_checks(outputs& out)
         auto const krylov =
             hotrg::block_ring_levels(coarse, blocks, group.qnum(q), twist ? group.twist_sign() : hotrg::charge_sign{},
                                      hotrg::ring_options{.count = 2});
-        residual = std::max(residual, krylov.residual);
+        residual = std::max(residual, krylov.max_residual().value_or(1.0));
         // A level whose translation eigenvalue is not real is an exactly degenerate pair: every
         // level of the pi-twisted odd-charge sectors on a ring of two.  The solver starts from
         // one vector and returns such a pair once or twice, so the second level read is the
@@ -203,7 +203,7 @@ int run_checks(outputs& out)
         auto const krylov =
             hotrg::block_ring_levels(coarse, blocks, group.qnum(q), twist ? group.twist_sign() : hotrg::charge_sign{},
                                      hotrg::ring_options{.count = 3, .momentum = hotrg::ring_momentum::zero});
-        residual = std::max(residual, krylov.residual);
+        residual = std::max(residual, krylov.max_residual().value_or(1.0));
         for (idx level = 0; level < 3; ++level)
           worst_zero = std::max(worst_zero, std::abs(krylov.eigenvalues[level] - dense[level]) / std::abs(dense[0]));
       }

@@ -681,8 +681,10 @@ TYPED_TEST(AbelianHotrgLabels, NoSymmetryRingsMatchPlainLoops)
                    (momentum == hotrg::ring_momentum::zero ? ", zero momentum" : ", any momentum"));
       auto const ring = hotrg::block_ring_levels(t, blocks, neutral, {}, hotrg::ring_options{.momentum = momentum});
       ASSERT_FALSE(ring.eigenvalues.empty());
-      EXPECT_TRUE(ring.converged);
-      EXPECT_TRUE(ring.residual <= ring_stop<C>()) << "residual " << format_scalar(ring.residual);
+      EXPECT_TRUE(ring.all_converged());
+      auto const residual = ring.max_residual();
+      ASSERT_TRUE(residual);
+      EXPECT_TRUE(*residual <= ring_stop<C>()) << "residual " << format_scalar(*residual);
       EXPECT_TRUE(abs(ring.eigenvalues.front() - loops.value) <= tolerance * abs(loops.value))
           << format_scalar(ring.eigenvalues.front()) << " against " << format_scalar(loops.value);
     }
@@ -738,7 +740,7 @@ TYPED_TEST(AbelianHotrgLabels, RingsOnAProduct)
   auto [t, log_prefactor] = product_vertex<C>();
   (void)hotrg::flow(t, log_prefactor, every_move({.kind = hotrg::cut_kind::global, .total = 16}), 2);
   EXPECT_EQ(hotrg::ring_levels(t).eigenvalues.size(), 4u);
-  EXPECT_TRUE(hotrg::block_ring_levels(t, 2, product_charge(1, 0)).converged);
+  EXPECT_TRUE(hotrg::block_ring_levels(t, 2, product_charge(1, 0)).all_converged());
   EXPECT_EQ(hotrg::ring_levels(t, a_is_one).eigenvalues.size(), 4u);
   EXPECT_NO_THROW((void)hotrg::twisted(t, a_is_one));
 }

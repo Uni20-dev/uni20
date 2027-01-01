@@ -268,6 +268,7 @@ NonsymmetricEigenResult<Scalar, Vector> make_real_nonsymmetric_arnoldi_result(
   result.matvec_count = matvec_count;
   result.eigenvalues.reserve(selected.size());
   result.residual_bounds.reserve(selected.size());
+  result.converged.reserve(selected.size());
   result.reality.reserve(selected.size());
 
   bool const can_compute_right_eigenvectors =
@@ -286,10 +287,10 @@ NonsymmetricEigenResult<Scalar, Vector> make_real_nonsymmetric_arnoldi_result(
     result.eigenvalues.push_back(value);
     result.residual_bounds.push_back(residual_bound);
     result.reality.push_back(reality);
-    if (ritz_converged(uni20::math::abs(value), residual_bound, tolerance, factorization.operator_scale))
-    {
-      ++result.converged_count;
-    }
+    bool const converged =
+        ritz_converged(uni20::math::abs(value), residual_bound, tolerance, factorization.operator_scale);
+    result.converged.push_back(converged);
+    if (converged) ++result.converged_count;
 
     saw_complex = saw_complex || reality == RitzReality::Complex;
     saw_ambiguous = saw_ambiguous || reality == RitzReality::Ambiguous;
@@ -368,6 +369,7 @@ NonsymmetricEigenResult<Real, Vector> make_complex_nonsymmetric_arnoldi_result(
   result.matvec_count = matvec_count;
   result.eigenvalues.reserve(selected.size());
   result.residual_bounds.reserve(selected.size());
+  result.converged.reserve(selected.size());
   result.reality.reserve(selected.size());
   result.right_eigenvectors.reserve(params.compute_eigenvectors ? selected.size() : 0);
 
@@ -379,10 +381,10 @@ NonsymmetricEigenResult<Real, Vector> make_complex_nonsymmetric_arnoldi_result(
     result.eigenvalues.push_back(value);
     result.residual_bounds.push_back(residual_bound);
     result.reality.push_back(ritz.reality[index]);
-    if (ritz_converged(uni20::math::abs(value), residual_bound, tolerance, factorization.operator_scale))
-    {
-      ++result.converged_count;
-    }
+    bool const converged =
+        ritz_converged(uni20::math::abs(value), residual_bound, tolerance, factorization.operator_scale);
+    result.converged.push_back(converged);
+    if (converged) ++result.converged_count;
 
     if (params.compute_eigenvectors)
     {
