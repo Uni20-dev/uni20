@@ -112,11 +112,17 @@ or GMRES correction is performed automatically.
 
 Refinement and standalone diagnostics compute the infinity norm of A once
 while checking the entries at residual precision. Each evaluation then
-reads A through its logical host accessor, following the smaller stride
-for a strided matrix. It uses each converted entry and its magnitude for
-all right-hand sides, accumulating the residual and the componentwise
-denominator together. The work arrays scale with the number of rows and
-right-hand sides. There is no residual-precision copy of A.
+reads A through its logical host accessor, following the smaller absolute
+stride even for reversed views. Each converted entry and its magnitude
+serve all right-hand sides. The loop accumulates the residual and the
+componentwise denominator together.
+
+The working copy of `-x` is transposed so that the inner loop walks
+adjacent right-hand sides in all four work arrays. After the last product,
+the loop copies the row-major residual into that same allocation in
+column-major order. The caller's iterate is preserved. The workspace
+scales with the number of rows and right-hand sides, with no
+residual-precision copy of A.
 
 MPFR and MPC use fused multiply-add operations on the real components at
 residual precision. Rounding a multiply and add together can change the

@@ -183,7 +183,7 @@ LuRefinementResult<W, R> run(Backend& backend, LuFactorization<F> const& factor,
     result.info = {.status = RefinementStatus::correction_failed, .solve_info = solve_info};
     return result;
   }
-  auto rx = pack<R>(*initial, p.residual, solve_info);
+  auto rx = pack_negative_transpose<R>(*initial, p.residual, solve_info);
   if (!rx)
   {
     result.info = conversion_failure(solve_info);
@@ -238,7 +238,7 @@ LuRefinementResult<W, R> run(Backend& backend, LuFactorization<F> const& factor,
           changed[j] = changed[j] || value != (*next)[i, j];
           (*next)[i, j] = std::move(value);
         }
-    auto next_r = pack<R>(*next, p.residual, solve_info);
+    auto next_r = pack_negative_transpose<R>(*next, p.residual, solve_info);
     if (!next_r)
     {
       result.info = conversion_failure(solve_info);

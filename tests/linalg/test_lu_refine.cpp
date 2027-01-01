@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <uni20/linalg/ops/lu_refine.hpp>
+#include <uni20/mdspan/reverse.hpp>
 #include <uni20/mdspan/transform_view.hpp>
 #include <uni20/tensor/conjugate.hpp>
 #include <vector>
@@ -376,12 +377,11 @@ TEST(SolveDiagnostics, SharesStridedCoefficientReadsAcrossColumns)
   a[1, 0] = 2;
   a[1, 1] = 4;
   std::vector<double> reads;
-  auto span = transform_view(
-      [&](double value) {
-        reads.push_back(value);
-        return RefinementEntry{value};
-      },
-      std::as_const(a).mdspan());
+  auto observe = [&](double value) {
+    reads.push_back(value);
+    return RefinementEntry{value};
+  };
+  auto span = transform_view(observe, std::as_const(a).mdspan());
   MdspecTensorView<decltype(span), decltype(span), HostStorage> view{span, span};
   DenseMatrix<double> b(2, 2), x(2, 2);
   b[0, 0] = b[1, 1] = 1;
@@ -405,6 +405,45 @@ TEST(SolveDiagnostics, SharesStridedCoefficientReadsAcrossColumns)
   EXPECT_GT(steps, 0u);
   // The one-shot solve also reads A for factorization. Each correction adds one pass.
   EXPECT_EQ(reads.size(), 4 * (3 + steps));
+
+  reads.clear();
+  auto reversed = transform_view(observe, uni20::reverse<0>(std::as_const(a).mdspan()));
+  MdspecTensorView<decltype(reversed), decltype(reversed), HostStorage> rows{reversed, reversed};
+  auto flipped = solve_diagnostics_with_info<double>(rows, b, x, native_precision<double>());
+  ASSERT_TRUE(flipped.info.succeeded());
+  EXPECT_EQ(reads, (std::vector<double>{2, 4, 3, 1, 2, 4, 3, 1}));
+  EXPECT_EQ(((*flipped.residual)[0, 0]), -9);
+}
+
+TEST(SolveDiagnostics, WideResidualPreservesColumnOrderAndInputs)
+{
+  constexpr index_type count = 257;
+  DenseMatrix<double> a(2, 2), b(2, count), x(2, count);
+  a[0, 0] = 2;
+  a[0, 1] = 1;
+  a[1, 0] = -1;
+  a[1, 1] = 3;
+  for (index_type j = 0; j < count; ++j)
+  {
+    x[0, j] = j + 1;
+    x[1, j] = 2 * j;
+    b[0, j] = 5;
+    b[1, j] = j;
+  }
+  auto result = solve_diagnostics_with_info<long double>(a, b, x, native_precision<long double>());
+  ASSERT_TRUE(result.info.succeeded());
+  ASSERT_TRUE(result.residual);
+  auto const& r = *result.residual;
+  ASSERT_EQ(r.extent(0), 2);
+  ASSERT_EQ(r.extent(1), count);
+  EXPECT_EQ(r.mdspan().stride(0), 1);
+  for (index_type j = 0; j < count; ++j)
+  {
+    EXPECT_EQ((r[0, j]), 3 - 4 * j);
+    EXPECT_EQ((r[1, j]), 1 - 4 * j);
+    EXPECT_EQ((x[0, j]), j + 1);
+    EXPECT_EQ((x[1, j]), 2 * j);
+  }
 }
 
 TEST(SolveDiagnostics, LaterDiagnosticOverflowPublishesNoPartialColumns)
@@ -510,6 +549,7 @@ TEST(SolveDiagnostics, MixedComplexInputsUseResidualPrecisionForProductsAndMagni
   b[0, 0] = Z(1, gap - 1);
   auto result = solve_diagnostics_with_info<R>(assume_exact(uni20::conj(a)), b, x, p);
   ASSERT_TRUE(result.info.succeeded());
+  EXPECT_EQ(precision_of(*result.residual), p);
   auto const one = mpreal(1, p), delta = math::ldexp(one, -52);
   auto const expected = math::ldexp(one, -104);
   EXPECT_EQ(((*result.residual)[0, 0]), R(expected));
