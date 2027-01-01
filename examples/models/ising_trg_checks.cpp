@@ -290,7 +290,7 @@ int run_checks(options const& o, outputs& out)
                          clock("4-state clock, K 0.7", 4, 0.7, 2)})
     {
       flow_record const record =
-          trg::flow(r.vertex, no_truncation, r.steps, nullptr, trg::split_method::svd, null_space());
+          trg::flow(r.vertex, no_truncation, r.steps, nullptr, {.relative_cutoff = null_space()});
       double const one_site = reference::enumerated_lnz_per_site(r.weight, r.K, 1);
       double worst = std::abs(record.unit_lnz - one_site) / one_site;
       for (int k = 1; k <= r.steps; ++k)
@@ -339,7 +339,7 @@ int run_checks(options const& o, outputs& out)
         continue;
       }
       flow_record const record = trg::flow(clock_model::charge_vertex(2, critical_ising() / over_tc), no_truncation,
-                                           steps, nullptr, trg::split_method::svd, null_space());
+                                           steps, nullptr, {.relative_cutoff = null_space()});
       auto const spectrum = trg::ring_levels(record.T0);
       auto const X = trg::scaling_dimensions(spectrum.eigenvalues);
       std::size_t const compared = std::min(X.size(), expected->scaling_dimensions.size());
@@ -385,7 +385,7 @@ int run_checks(options const& o, outputs& out)
           last_first = X[1];
           last_sites = sites;
         },
-        trg::split_method::svd, null_space()));
+        {.relative_cutoff = null_space()}));
     std::string const where = over_tc == 1.0 ? "F: T/Tc 1" : "F: T/Tc 1.2";
     check(exact_while_wide < 1e-8, where + ": exact strip while the bond is wide enough", exact_while_wide);
     if (over_tc == 1.0)
@@ -492,7 +492,7 @@ int run_checks(options const& o, outputs& out)
     {
       // An untruncated flow on the device against the 4 x 4 torus summed over spin configurations.
       flow_record const got = trg::flow<device_place>(clock_model::charge_vertex(2, 0.30), no_truncation, 4, nullptr,
-                                                      trg::split_method::svd, null_space());
+                                                      {.relative_cutoff = null_space()});
       double const exact = reference::enumerated_lnz_per_site(reference::clock_boltzmann_weights(2, 0.30), 0.30, 4),
                    gap = std::abs(got.lnz.back() - exact) / exact;
       check(got.bond_y.back() == 16 && gap < 1e-13, "H: untruncated CUDA flow = enumerated 4 x 4 torus", gap);
