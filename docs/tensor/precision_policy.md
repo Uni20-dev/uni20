@@ -5,6 +5,10 @@ with `mpreal`, whose precision you choose at run time. This page says what
 happens when a number has another precision than the calculation that uses it.
 The rules are the same for all of these types.
 
+For built-in types Uni20 assumes the processor's default round-to-nearest
+mode and does not support changing it with `fesetround`. This does not affect
+`mpreal` because MPFR takes the rounding direction as an argument.
+
 ## The rule
 
 **Rounding to a lower precision is automatic. Raising to a higher precision
@@ -145,7 +149,32 @@ could drop to the lower precision unnoticed. Choose one of these:
 - mark the tensor with fewer bits, if its digits are meant exactly.
 
 An output whose old value is used is an operand too. This is the case for
-`gemm` with `beta != 0` and for a solve in place.
+`gemm` and `gemv` with `beta != 0` and for a solve in place.
+
+## Matrix products
+
+Synchronous and asynchronous `gemm` and `gemv` take the same optional
+trailing precision. Both check the matrix, the right-hand side, `alpha` and
+`beta`. For a fixed output the precision must match its scalar type. For
+runtime precision, the unmarked tensor operands supply the default. If
+all inputs are marked, pass a finite precision or supply it through the
+output with nonzero `beta`.
+
+For a vector residual at twice the working precision, start with a copy
+of the stored right-hand side. The real MPFR kernel reads the matrix and
+iterate in place. Complex GEMV converts one element at a time.
+
+```cpp
+auto p = Precision::bits(256);
+auto r = at_precision(assume_exact(b), p);
+linalg::gemv(r, -1, assume_exact(A), assume_exact(x), 1, p);
+```
+
+The direct real kernel rounds a wider operand before multiplication. It
+uses a fused multiply-add for each term, so the last bits can differ from
+a product rounded separately before addition. At twice the input precision
+the individual products of finite binary inputs fit exactly within the
+exponent range. The sum may still need rounding.
 
 ## Tolerances
 

@@ -20,7 +20,7 @@ if(UNI20_HAS_EXACT_OMATCOPY)
   target_sources(uni20_linalg PRIVATE backends/blas/copy.cpp)
 endif()
 
-if(UNI20_BACKEND_BLAS OR UNI20_HAS_MPLAPACK_FLOAT80 OR UNI20_HAS_MPLAPACK_MPREAL)
+if(UNI20_BACKEND_BLAS OR UNI20_HAS_MPLAPACK_FLOAT80 OR UNI20_HAS_MPREAL)
   target_sources(uni20_linalg PRIVATE blas/gemm.cpp)
 endif()
 

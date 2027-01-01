@@ -43,7 +43,7 @@ for eligibility, runtime decline, and error handling, and
 
 ## Working Precision
 
-`gemm`, `assign_product`, `add_product`, square solves, QR/SVD least squares, LU factorization, and
+`gemm`, `gemv`, `assign_product`, `add_product`, square solves, QR/SVD least squares, LU factorization, and
 matrix-form logarithmic determinants, QR/LQ, self-adjoint and general eigensystems,
 SVD and truncated SVD accept an explicit `Precision` for both
 fixed and runtime scalar types. For example, the native GEMM above also accepts:
@@ -57,12 +57,19 @@ A fixed scalar requires its native precision. Synchronous calls reject
 incompatible requests before output mutation or resizing. Without an explicit
 request, runtime operations infer precision from participating tensor defaults,
 with exact defaults neutral.
-GEMM includes the output default when `beta` is nonzero. Differing finite
+GEMM and GEMV include the output default when `beta` is nonzero. Differing finite
 defaults require an explicit choice. A finite input below the selected
 precision is rejected before preparing the output, as described in the
 [precision policy](../tensor/precision_policy.md). These arguments do not extend provider
 coverage to other operations. See the [generic precision contract](../tensor/scalar_policy.md#generic-precision),
 [square solves](linear_solve.md#working-precision), [least squares](least_squares.md), and [LU precision policy](lu.md#precision-and-providers).
+
+For real MPFR GEMM and GEMV the direct CPU loop reads stored operands
+in place, rounding wider inputs before the multiply-add. Fusing a term
+with the running sum can change the last bits compared with rounding
+the product separately. Complex GEMV uses element-wise conversion and
+ordinary complex multiplication and addition. See the
+[vector residual example](../tensor/precision_policy.md#matrix-products).
 
 `lu_rcond` always uses its owning LU factors' precision and retained original
 norms (or an explicitly supplied norm); it does not take a new precision.

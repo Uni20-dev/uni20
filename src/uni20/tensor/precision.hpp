@@ -5,6 +5,7 @@
 #include "basic_tensor.hpp"
 #include "precision_source.hpp"
 #include <array>
+#include <tuple>
 
 #if UNI20_BACKEND_CUDA
 #include <uni20/linalg/backends/cuda/precision.hpp>
@@ -49,8 +50,12 @@ void require_tensor_precision(Input const& input, Precision p, char const* argum
       auto visit = [&](auto const& self, std::size_t axis) -> void {
         if (axis == rank)
         {
-          S const& value = values[index];
-          if (value.initialized()) require_rounding(value, p, argument);
+          std::apply(
+              [&](auto... i) {
+                S const& value = values[i...];
+                if (value.initialized()) require_rounding(value, p, argument);
+              },
+              index);
           return;
         }
         for (index[axis] = 0; index[axis] < values.extent(axis); ++index[axis])

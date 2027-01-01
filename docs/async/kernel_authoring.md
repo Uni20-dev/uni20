@@ -206,7 +206,7 @@ the output, and releases the lease before the execution task requests its own.
 
 ## Output Semantics
 
-Async `gemm`, `assign_product`, `add_product`, `solve`, and `solve_inplace`
+Async `gemm`, `gemv`, `assign_product`, `add_product`, `solve`, and `solve_inplace`
 accept an optional working precision for both fixed and runtime scalar types.
 The request is copied into the coroutine; inferred defaults are read after the
 input epochs become readable. Fixed types reject requests that do not match

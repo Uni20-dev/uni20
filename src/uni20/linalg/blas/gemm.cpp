@@ -5,8 +5,8 @@
 #endif
 
 #include <uni20/async/debug_scheduler.hpp>
-#if UNI20_HAS_MPLAPACK_MPREAL
-#include <uni20/backend/mplapack/mpfr.hpp>
+#if UNI20_HAS_MPREAL
+#include <uni20/core/detail/mpfr_exponent_range.hpp>
 #endif
 
 #include <algorithm>
@@ -65,21 +65,32 @@ void execute_extended_gemm(std::size_t m, std::size_t n, mplapack::GemmTile cons
   run_grid(m, n, rows, cols, call);
 }
 
+#if UNI20_HAS_MPREAL
+void execute_mpfr_product(std::size_t m, std::size_t n, mplapack::GemmTile const& call)
+{
+  auto const emin = mpfr_get_emin(), emax = mpfr_get_emax();
+  execute_extended_gemm(m, n, [&](auto i, auto j, auto rows, auto cols) {
+    uni20::detail::ScopedExponentRange range(emin, emax);
+    call(i, j, rows, cols);
+  });
+}
+#endif
+
 bool try_extended_batch(std::size_t count, double entry_work, [[maybe_unused]] bool runtime_precision,
                         std::function<void(std::size_t)> const& product)
 {
   auto const participants = async::batch_concurrency();
-  // For a few large packed products let the caller tile each in turn.
+  // For a few large products let the caller tile each in turn.
   // Whole entries never wait inside the worker's MPFR environment.
   if (participants <= 1 || (count < participants && entry_work >= extended_gemm_threshold)) return false;
-#if UNI20_HAS_MPLAPACK_MPREAL
+#if UNI20_HAS_MPREAL
   if (runtime_precision)
   {
     auto const emin = mpfr_get_emin(), emax = mpfr_get_emax();
     async::execute_batch(
         count,
         [&](std::size_t i) {
-          mplapack::ScopedExponentRange range(emin, emax);
+          uni20::detail::ScopedExponentRange range(emin, emax);
           product(i);
         },
         async::BatchIsolation::isolated);

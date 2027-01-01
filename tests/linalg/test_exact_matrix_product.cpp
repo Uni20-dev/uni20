@@ -128,13 +128,42 @@ TYPED_TEST(ExactMatrixProduct, FiniteOverrideRoundsExactInputsOnTheSelectedBacke
   std::size_t calls = 0;
   diagnostics::scoped_sink capture([&](diagnostics::event const& event) {
     ++calls;
-    EXPECT_EQ(event.selected_backend(),
-              UNI20_HAS_MPLAPACK_MPREAL ? linalg::BlasBackend::name : linalg::CpuReferenceBackend::name);
+    if constexpr (Complex<S>)
+      EXPECT_EQ(event.selected_backend(),
+                UNI20_HAS_MPLAPACK_MPREAL ? linalg::BlasBackend::name : linalg::CpuReferenceBackend::name);
+    else
+      EXPECT_EQ(event.selected_backend(), linalg::CpuTilingBackend::name);
   });
   linalg::assign_product(out, a, b, p);
   EXPECT_EQ(calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 1 : 0);
   EXPECT_EQ((out[0, 0]), S{1});
   EXPECT_EQ((out[0, 0].precision()), p);
   EXPECT_EQ(out.default_precision(), p);
+}
+
+TEST(ExactMatrixProductDispatch, AsyncRealProductUsesTheGemmSelector)
+{
+  using Matrix = DenseMatrix<mpreal>;
+  async::DebugScheduler scheduler;
+  async::ScopedScheduler scope(&scheduler);
+  auto const p = Precision::bits(128);
+  Matrix lhs(1, 1, p), rhs(1, 1, p);
+  lhs[0, 0] = mpreal{2, p};
+  rhs[0, 0] = mpreal{3, p};
+  async::Async<Matrix> a(std::move(lhs)), b(std::move(rhs)), product, scaled;
+  namespace diagnostics = linalg::dispatch_diagnostics;
+  std::size_t calls = 0;
+  diagnostics::scoped_sink capture([&](diagnostics::event const& event) {
+    if (event.operation == "gemm")
+    {
+      ++calls;
+      EXPECT_EQ(event.selected_backend(), linalg::CpuTilingBackend::name);
+    }
+  });
+  linalg::assign_product(product, a, b);
+  linalg::assign_product(scaled, a, b, 2, p);
+  EXPECT_EQ((product.get_wait(scheduler)[0, 0]), 6);
+  EXPECT_EQ((scaled.get_wait(scheduler)[0, 0]), 12);
+  EXPECT_EQ(calls, UNI20_ENABLE_DISPATCH_DIAGNOSTICS ? 2 : 0);
 }
 #endif

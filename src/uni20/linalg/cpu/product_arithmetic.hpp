@@ -7,6 +7,11 @@
 
 #include <uni20/core/runtime_precision.hpp>
 
+#if UNI20_HAS_MPREAL
+#include <uni20/core/assume_exact.hpp>
+#include <uni20/core/mpreal.hpp>
+#endif
+
 #include <concepts>
 #include <type_traits>
 #include <utility>
@@ -31,7 +36,7 @@ template <class S>
 class ProductArithmetic<S> {
   public:
     ProductArithmetic() = default;
-    explicit ProductArithmetic(Precision p) : p_(p), term_(p) {}
+    explicit ProductArithmetic(Precision p) : p_(p), term_(p), right_(p) {}
 
     S zero() const { return S(p_); }
 
@@ -42,6 +47,16 @@ class ProductArithmetic<S> {
       else
         return this->read(static_cast<S>(std::forward<decltype(value)>(value)));
     }
+
+#if UNI20_HAS_MPREAL
+    // A row panel can reuse the same right-hand entry for several dots.
+    // The reference expires when the next right-hand entry is rounded.
+    S const& right_factor(S const& value)
+      requires std::same_as<S, mpreal>
+    {
+      return value.is_exact() ? value : uni20::detail::mpreal_access::product_factor(value, right_);
+    }
+#endif
 
     void add_product(S& sum, auto&& a, auto&& b)
     {
@@ -56,6 +71,21 @@ class ProductArithmetic<S> {
       if constexpr (std::same_as<std::remove_cvref_t<decltype(a)>, S> &&
                     std::same_as<std::remove_cvref_t<decltype(b)>, S>)
       {
+#if UNI20_HAS_MPREAL
+        if constexpr (std::same_as<S, mpreal>)
+        {
+          if (!a.is_exact() && !b.is_exact())
+          {
+            using Access = uni20::detail::mpreal_access;
+            return Access::add_product(sum, Access::product_factor(a, term_), Access::product_factor(b, right_));
+          }
+          // Retain the separate product and sum for rational inputs.
+          term_ = uni20::detail::stored_at_precision<S>(a, p_);
+          term_ *= uni20::detail::stored_at_precision<S>(b, p_);
+          sum += term_;
+          return;
+        }
+#endif
         if (a.precision() == p_)
           term_ = a;
         else
@@ -67,8 +97,12 @@ class ProductArithmetic<S> {
       }
       else
       {
-        term_ = this->read(std::forward<decltype(a)>(a));
-        term_ *= this->read(std::forward<decltype(b)>(b));
+        // Materialize only proxies. A marked real on the other side may
+        // still have fewer bits than p.
+        if constexpr (!std::same_as<std::remove_cvref_t<decltype(a)>, S>)
+          return this->add_product(sum, static_cast<S>(std::forward<decltype(a)>(a)), std::forward<decltype(b)>(b));
+        else
+          return this->add_product(sum, std::forward<decltype(a)>(a), static_cast<S>(std::forward<decltype(b)>(b)));
       }
       sum += term_;
     }
@@ -76,6 +110,12 @@ class ProductArithmetic<S> {
   private:
     Precision p_ = Precision::exact();
     S term_{};
+    struct NoScratch
+    {
+        NoScratch() = default;
+        explicit NoScratch(Precision) {}
+    };
+    [[no_unique_address]] std::conditional_t<is_complex_v<S>, NoScratch, S> right_{};
 };
 
 } // namespace uni20::linalg::cpu::detail

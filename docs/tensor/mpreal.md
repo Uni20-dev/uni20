@@ -754,7 +754,7 @@ either is missing or their finite precisions differ. Exact tensors are neutral;
 two of them give `Precision::exact()`, which a numerical backend may reject
 unless the caller supplies a finite operation precision.
 
-For `gemm`, `contract`, `assign_product` and `add_product`, tensor defaults
+For `gemm`, `gemv`, `contract`, `assign_product` and `add_product`, tensor defaults
 select the precision, including the output when its old value participates.
 A trailing precision selects the arithmetic and result precision. With
 either choice, an input or coefficient with fewer bits
@@ -831,6 +831,11 @@ auto r = at_precision(assume_exact(b), p);
 linalg::gemm(r, -1, assume_exact(A), assume_exact(x), 1, p);
 ```
 
+For vector `x` and `b`, use `gemv` with the same arguments. The direct
+real kernels read the stored entries of `A` and `x` and accumulate with
+[one rounding per multiply-add](precision_policy.md#matrix-products).
+Complex `gemv` converts individual elements as needed.
+
 The same choice would be wrong if the goal were 256 correct bits of π.
 
 ```cpp
@@ -848,7 +853,7 @@ Calling `assume_exact` again on that alias preserves the queue. If an
 independent `Async` already holds a marked scalar or tensor view, pass it
 directly. Applying `assume_exact` to it again is a compile-time error.
 
-Dense `gemm`, `assign_product`, `add_product` and `contract` accept marked
+Dense `gemm`, `gemv`, `assign_product`, `add_product` and `contract` accept marked
 inputs and coefficients, including asynchronous ones. The allocating
 `lu_solve(factors, assume_exact(b))` converts the right-hand side at factor
 precision. For other operations, convert the tensor first with

@@ -487,6 +487,24 @@ struct mpreal_access
       return result;
     }
 
+    // The product kernel has checked precision or received a stored-digits
+    // view. Narrower significands already fit. Round wider values into
+    // reusable scratch before fusing, preserving one rounding per input.
+    static mpreal const& product_factor(mpreal const& value, mpreal& scratch)
+    {
+      auto const source = value.native_handle();
+      auto rounded = scratch.approximate();
+      if (mpfr_get_prec(source) <= mpfr_get_prec(rounded)) return value;
+      mpfr_set(rounded, source, MPFR_RNDN);
+      return scratch;
+    }
+
+    static void add_product(mpreal& sum, mpreal const& a, mpreal const& b)
+    {
+      auto dest = sum.approximate();
+      mpfr_fma(dest, a.native_handle(), b.native_handle(), dest, MPFR_RNDN);
+    }
+
     static bool can_expand_rational(mpreal const& x)
     {
       if (x.is_exact() || mpfr_zero_p(x.native_handle())) return true;
