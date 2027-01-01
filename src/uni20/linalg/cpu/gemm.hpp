@@ -59,7 +59,7 @@ void gemm(OutputMdspan&& output, Scalar const& alpha_value, LhsMdspan&& lhs, Rhs
 
   auto const alpha = arithmetic.read(alpha_value);
   auto const beta = arithmetic.read(beta_value);
-  bool const unit_beta = beta == Scalar{1};
+  bool const unit_beta = arithmetic.is_unit(beta);
   if (alpha == Scalar{} || inner == 0)
   {
     if (unit_beta) return;

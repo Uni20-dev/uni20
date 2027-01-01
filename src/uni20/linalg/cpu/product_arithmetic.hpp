@@ -24,6 +24,7 @@ template <class S> struct ProductArithmetic
 {
     static S zero() { return S{}; }
     static S read(auto&& value) { return static_cast<S>(std::forward<decltype(value)>(value)); }
+    static bool is_unit(S const& value) { return value == S{1}; }
 
     static void add_product(S& sum, auto&& a, auto&& b)
     {
@@ -47,6 +48,10 @@ class ProductArithmetic<S> {
       else
         return this->read(static_cast<S>(std::forward<decltype(value)>(value)));
     }
+
+    // In exact mode, multiplying by an approximate one must still produce
+    // an approximation so that an exact output rejects it.
+    bool is_unit(S const& value) const { return (!p_.is_exact() || value.is_exact()) && value == S{1}; }
 
 #if UNI20_HAS_MPREAL
     // A row panel can reuse the same right-hand entry for several dots.

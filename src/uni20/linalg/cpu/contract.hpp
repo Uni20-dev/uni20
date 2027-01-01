@@ -172,19 +172,19 @@ class ContractionLoop {
     LhsMdspan& lhs_;
     RhsMdspan& rhs_;
     Scalar beta_;
-    bool unit_beta_ = beta_ == Scalar{1};
     axes_type const& axes_;
     [[no_unique_address]] ProductArithmetic<Scalar> arithmetic_;
     std::array<uni20::index_type, output_rank> output_indices_{};
     std::array<uni20::index_type, LhsRank> lhs_indices_{};
     std::array<uni20::index_type, RhsRank> rhs_indices_{};
+    bool unit_beta_ = arithmetic_.is_unit(beta_);
 };
 
 template <class OutputMdspan, class Scalar, class Product>
 void contract_matrix_elements(OutputMdspan& output, Scalar alpha, Scalar beta,
                               ProductArithmetic<Scalar> const& arithmetic, Product&& product_at)
 {
-  bool const unit_beta = beta == Scalar{1};
+  bool const unit_beta = arithmetic.is_unit(beta);
   for (uni20::index_type row = 0; row < static_cast<uni20::index_type>(output.extent(0)); ++row)
   {
     for (uni20::index_type column = 0; column < static_cast<uni20::index_type>(output.extent(1)); ++column)
@@ -210,7 +210,7 @@ void contract_two_diagonal_matrices(OutputMdspan& output, Scalar alpha, LhsMdspa
 {
   auto const lhs_components = diagonal_components(lhs);
   auto const rhs_components = diagonal_components(rhs);
-  bool const unit_beta = beta == Scalar{1};
+  bool const unit_beta = arithmetic.is_unit(beta);
   auto scale_output = [&](auto&& value) {
     if (beta == Scalar{})
       value = arithmetic.zero();

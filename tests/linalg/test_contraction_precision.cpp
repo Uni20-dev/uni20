@@ -206,6 +206,46 @@ template <class S> class ProductCoefficients : public testing::Test {};
 using RuntimeCoefficients = testing::Types<mpreal, complex<mpreal>>;
 TYPED_TEST_SUITE(ProductCoefficients, RuntimeCoefficients);
 
+TYPED_TEST(ProductCoefficients, ExactUnitBetaRequiresAnExactCoefficient)
+{
+  using S = TypeParam;
+  auto const exact = Precision::exact();
+  S const approximate_one(1, Precision::bits(53));
+  S const initial{exact_rational("1/7")}, sum{exact_rational("10/21")};
+  auto check = [&](char const* name, auto& out, S const& expected, auto update) {
+    SCOPED_TRACE(name);
+    out.data()[0] = initial;
+    EXPECT_THROW(update(approximate_one), std::invalid_argument);
+    out.data()[0] = initial;
+    update(S{1});
+    EXPECT_TRUE(out.data()[0].is_exact());
+    EXPECT_EQ(out.data()[0], expected);
+  };
+
+  DenseMatrix<S> a(1, 1, exact), b(1, 1, exact), c(1, 1, exact);
+  Tensor<S, 1> x(1, exact), y(1, exact);
+  a[0, 0] = S{exact_rational("1/3")};
+  b[0, 0] = x[0] = S{1};
+  check("gemm", c, sum, [&](S const& beta) { linalg::gemm(c, 1, a, b, beta); });
+  check("gemv", y, sum, [&](S const& beta) { linalg::gemv(y, 1, a, x, beta); });
+  check("zero alpha", c, initial, [&](S const& beta) { linalg::gemm(c, 0, a, b, beta); });
+  DenseMatrix<S> empty_left(1, 0, exact), empty_right(0, 1, exact);
+  check("empty dot", c, initial, [&](S const& beta) { linalg::gemm(c, 1, empty_left, empty_right, beta); });
+
+  Tensor<S, 3> left(1, 2, 2, exact), right(2, 2, 1, exact);
+  left[0, 0, 1] = a[0, 0];
+  right[1, 0, 0] = S{1};
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  check("crossed axes", c, sum, [&](S const& beta) { linalg::contract(c, 1, left, right, axes, beta); });
+
+  auto span = make_diagonal_mdspan(dextents<index_type, 2>{1, 1}, std::as_const(x).mdspan());
+  MdspecTensorView<decltype(span), decltype(span), HostStorage> diagonal{span, span,
+                                                                         uni20::detail::descriptor_precision_source(x)};
+  check("one diagonal", c, sum, [&](S const& beta) { linalg::contract(c, 1, diagonal, a, matrix_axes, beta); });
+  check("two diagonals", c, S{exact_rational("8/7")},
+        [&](S const& beta) { linalg::contract(c, 1, diagonal, diagonal, matrix_axes, beta); });
+}
+
 TYPED_TEST(ProductCoefficients, RejectsNarrowCoefficientsBeforePreparingOutput)
 {
   using S = TypeParam;

@@ -56,7 +56,10 @@ uni20::linalg::gemm(C, 1.0, A, B, 0.0, p);
 With `beta == 1`, the CPU reference kernels for GEMM and GEMV add the old
 output directly at the working precision. Multiplication by `(1, 0)` could
 otherwise change a signed zero or turn the finite component of `(inf, 5)`
-into a NaN.
+into a NaN. In exact mode this shortcut requires an exact one. An approximate
+one still multiplies the old output, so an output fixed at exact precision
+rejects the result. This also applies when GEMM has zero `alpha` or an empty
+inner dimension.
 
 A fixed scalar requires its native precision. Synchronous calls reject
 incompatible requests before output mutation or resizing. Without an explicit

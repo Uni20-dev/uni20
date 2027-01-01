@@ -99,7 +99,9 @@ and old output value to the operation precision before multiplying and
 accumulating. Zero `beta` leaves old output values unread. With `beta == 1`,
 the kernel adds the converted old output directly, including for diagonal
 inputs. Zero `alpha` or an empty contracted extent requires only the output
-scaling. Exact mode retains ordinary scalar arithmetic.
+scaling. Exact mode retains ordinary scalar arithmetic. Direct addition
+requires an exact one in this mode because multiplying by an approximate
+one gives an approximate result.
 
 ## Dispatch Boundary
 
