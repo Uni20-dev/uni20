@@ -196,6 +196,28 @@ TYPED_TEST(BlockTensorSvdStorageTest, FactorizesEveryImmediateLocalStoragePolicy
   EXPECT_DOUBLE_EQ(decomposition.spectrum()[0].singular_value, 2.0);
 }
 
+TEST(BlockTensorSvd, ChoosesSectorDriverBeforeAllocatingGesddWorkspace)
+{
+  using enum linalg::SvdDriver;
+  using uni20::detail::host_sector_svd_driver;
+  using Complex = uni20::complex<double>;
+  constexpr linalg::SvdOptions dc{.driver = DivideAndConquer};
+  constexpr auto large = std::numeric_limits<uni20::blas_int>::digits == 31 ? Default : DivideAndConquer;
+  EXPECT_EQ(host_sector_svd_driver<double>({}, 2, 2), Default);
+  EXPECT_EQ(host_sector_svd_driver<double>(dc, 23169, 23169), DivideAndConquer);
+  EXPECT_EQ(host_sector_svd_driver<double>(dc, 23170, 23170), large);
+  EXPECT_EQ(host_sector_svd_driver<Complex>(dc, 20723, 20723), DivideAndConquer);
+  EXPECT_EQ(host_sector_svd_driver<Complex>(dc, 20724, 20724), large);
+
+  // The full basis on the longer axis adds the long extent to the workspace bound.
+  constexpr linalg::SvdOptions full{
+      .left = linalg::SvdVectorExtent::Full, .right = linalg::SvdVectorExtent::Full, .driver = DivideAndConquer};
+  EXPECT_EQ(host_sector_svd_driver<double>(dc, 134390, 23169), DivideAndConquer);
+  EXPECT_EQ(host_sector_svd_driver<double>(full, 134389, 23169), DivideAndConquer);
+  EXPECT_EQ(host_sector_svd_driver<double>(full, 134390, 23169), large);
+  EXPECT_EQ(host_sector_svd_driver<double>(full, 23169, 134390), large);
+}
+
 TEST(BlockTensorSvd, NonconvergedDivideAndConquerRebuildsOnlyTheFailedSector)
 {
   Symmetry const symmetry{"N:U(1)"};
@@ -232,6 +254,14 @@ TEST(BlockTensorSvd, NonconvergedDivideAndConquerRebuildsOnlyTheFailedSector)
   performance::NoMeasurements measurements;
   auto const result = block_svd(input, options, measurements, nullptr, inject);
   EXPECT_EQ(calls, (std::array{1, 2}));
+  EXPECT_EQ(result.options().driver, DivideAndConquer);
+  BlockSvdReport report;
+  uni20::detail::append_exact_svd_report(report, result);
+  ASSERT_EQ(report.size(), 2u);
+  EXPECT_EQ(report[0].charge, q0);
+  EXPECT_EQ(report[0].driver, BlockSvdDriver::Gesdd);
+  EXPECT_EQ(report[1].charge, q1);
+  EXPECT_EQ(report[1].driver, BlockSvdDriver::Gesvd);
   ASSERT_EQ(result.spectrum().size(), 3u);
   EXPECT_EQ(result.spectrum()[0].id.sector, q0);
   EXPECT_EQ(result.spectrum()[0].singular_value, 7);

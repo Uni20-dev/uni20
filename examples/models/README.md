@@ -56,8 +56,10 @@ the symmetry or block-sparse model.
 
 `--svd=dc-svd` uses LAPACK divide and conquer for the two-site center.
 It is the default for real and complex host runs at fp32, fp64 and
-fp128. If one sector fails to converge, the solver retries that sector
-with `gesvd`. Use `--svd=svd` to request `gesvd` throughout. CUDA runs
+fp128. With either the default or explicit `dc-svd`, sectors whose
+`gesdd` workspace exceeds the LAPACK integer range use `gesvd` directly.
+If one sector fails to converge, the solver retries that sector with
+`gesvd`. Use `--svd=svd` to request `gesvd` throughout. CUDA runs
 use `svd` and reject `dc-svd`. The example prints the selected driver
 alongside the precision and execution mode.
 

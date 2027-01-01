@@ -70,9 +70,12 @@ MPFR/MPC and CUDA centers use `linalg::SvdDriver::Default`. Set the field
 to `Default` explicitly to use `gesvd` on the host. DMRG rejects Jacobi
 and explicit divide and conquer on unsupported centers.
 
-The [host block SVD](../symmetry/block_tensor.md#9-block-svd-decomposition-selection-and-materialization)
-retries a nonconverged `gesdd` sector once with `gesvd`. Selection still
-ranks the combined spectrum across all charges.
+For both automatic and explicit divide and conquer, the
+[host block SVD](../symmetry/block_tensor.md#9-block-svd-decomposition-selection-and-materialization)
+uses `gesvd` directly for any sector whose `gesdd` workspace exceeds
+the LAPACK integer range. It also retries a nonconverged `gesdd`
+sector once with `gesvd`. Selection ranks the combined spectrum across
+all charges.
 
 For runtime precision, supply the same finite `Precision p` to the
 [MPS and MPO builders](models.md#working-precision). The cache takes its
