@@ -148,6 +148,39 @@ void expect_two_site_amplitudes(double const (&first)[Left][Bond], double const 
       EXPECT_DOUBLE_EQ((center.block_by_ordinal(l * Right + r)[0, 0]), expected[l][r]);
 }
 
+TEST(TwoSiteDmrgSweepTest, OnlyDetailedPhasesWaitForQueuedWork)
+{
+  using namespace uni20::tensor_network;
+  using enum TwoSiteDmrgPerformanceEvent;
+  struct Detailed : DetailedTwoSiteDmrgPerformanceMeasurements
+  {
+      int waits = 0;
+      void synchronize_phase() { ++waits; }
+  } detailed;
+  struct Coarse : TwoSiteDmrgPerformanceMeasurements
+  {
+      int waits = 0;
+      void synchronize_phase() { ++waits; }
+  } coarse;
+
+  detail::measure_dmrg_phase(detailed, effective_hamiltonian_application, [&] {
+    EXPECT_EQ(detailed.waits, 1);
+    EXPECT_EQ(detailed[effective_hamiltonian_application].count, 0U);
+  });
+  EXPECT_EQ(detailed.waits, 2);
+  EXPECT_EQ(detailed[effective_hamiltonian_application].count, 1U);
+  auto result = detail::measure_dmrg_phase(detailed, block_svd, [&] {
+    EXPECT_EQ(detailed.waits, 3);
+    return 42;
+  });
+  EXPECT_EQ(result, 42);
+  EXPECT_EQ(detailed.waits, 4);
+  EXPECT_EQ(detailed[block_svd].count, 1U);
+  detail::measure_dmrg_phase(coarse, effective_hamiltonian_application, [] {});
+  EXPECT_EQ(coarse.waits, 0);
+  EXPECT_EQ(coarse[effective_hamiltonian_application].count, 1U);
+}
+
 TEST(TwoSiteDmrgSweepTest, ComposesRectangularSiteAmplitudesInPhysicalOrder)
 {
   double const a[2][3] = {{1, 2, -1}, {-2, 0, 3}};

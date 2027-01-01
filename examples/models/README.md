@@ -81,12 +81,18 @@ unchanged, so these modes isolate MPS-site storage and execution effects.
 CUDA execution currently selects parallel packed CUDA storage for the MPS,
 environments, and transient centers independently of `--mps-storage`.
 
-`--measurements=coarse` records and prints inclusive DMRG phase wall times.
-`--measurements=detailed` additionally times every per-charge block-SVD item
-and reports aggregate overlap and scheduler-tail fields. The default is
-`--measurements=off`, which selects the compile-time disabled library path.
-Detailed measurements intentionally perturb fine-grained work and should be
-used for attribution, not final benchmark numbers.
+The default `--measurements=off` disables library timing.
+`--measurements=coarse` records inclusive wall times without adding waits.
+On CUDA a phase can return with work still queued. For example, the H timer
+may measure submission while the next Krylov reduction waits for the products.
+The steady sweep elapsed time includes the final stream synchronization.
+
+For attribution, `--measurements=detailed` waits for the CUDA streams before
+and after each measured bond phase and Krylov operation. It also reports
+per-charge SVD batch overlap and scheduling overhead. These extra waits
+change the amount of overlap. Compare performance using whole sweeps with
+measurements off or coarse. H time is included in the local eigensolver
+and should be counted only once when summing phases.
 
 In an energy-convergence run, `--max-states` sets the target. The bond can grow
 past it to keep a degenerate Schmidt cluster. `--steady-sweeps=N` selects
