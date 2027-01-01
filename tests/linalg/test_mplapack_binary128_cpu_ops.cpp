@@ -43,6 +43,8 @@ Binary128 binary_power_of_two(int exponent)
   return uni20::test::PrecisionContext<Binary128, false>::power_of_two(exponent);
 }
 
+constexpr Binary128 increment_tolerance = static_cast<Binary128>(1.0e-30L);
+
 Binary128 below_double_resolution_gap() { return binary_power_of_two(-80); }
 
 void expect_gap_is_binary128_only(Binary128 gap)
@@ -52,6 +54,94 @@ void expect_gap_is_binary128_only(Binary128 gap)
 }
 
 } // namespace
+
+TEST(MplapackBinary128CpuOpsTest, SolvesNearlySingularDenseSystemBelowDoubleResolution)
+{
+  Binary128 const delta = below_double_resolution_gap();
+  expect_gap_is_binary128_only(delta);
+
+  matrix_type matrix(2, 2);
+  matrix[0, 0] = Binary128{1};
+  matrix[0, 1] = Binary128{1};
+  matrix[1, 0] = Binary128{1};
+  matrix[1, 1] = Binary128{1} + delta;
+
+  matrix_type rhs(2, 1);
+  rhs[0, 0] = Binary128{2};
+  rhs[1, 0] = Binary128{2} + delta;
+
+  auto solution = uni20::linalg::solve(uni20::linalg::CpuReferenceBackend{}, matrix, rhs);
+
+  ASSERT_EQ(solution.rows(), 2);
+  ASSERT_EQ(solution.cols(), 1);
+  EXPECT_TRUE(abs_error(solution[0, 0], Binary128{1}) <= increment_tolerance);
+  EXPECT_TRUE(abs_error(solution[1, 0], Binary128{1}) <= increment_tolerance);
+}
+
+TEST(MplapackBinary128CpuOpsTest, ScalarMatrixExponentialResolvesBelowDoublePrecisionIncrement)
+{
+  Binary128 const delta = below_double_resolution_gap();
+  expect_gap_is_binary128_only(delta);
+
+  matrix_type matrix(1, 1);
+  matrix[0, 0] = delta;
+
+  auto result = uni20::linalg::backends::cpu::matrix_exponential(matrix, Binary128{1});
+
+  ASSERT_EQ(result.rows(), 1);
+  ASSERT_EQ(result.cols(), 1);
+  EXPECT_EQ(static_cast<double>(result[0, 0]), 1.0);
+  EXPECT_TRUE((result[0, 0] > Binary128{1}));
+  EXPECT_TRUE(abs_error((result[0, 0] - Binary128{1}), delta) <= increment_tolerance);
+}
+
+TEST(MplapackBinary128CpuOpsTest, UpperTriangularMatrixExponentialPreservesBinary128OnlyIncrements)
+{
+  Binary128 const delta = below_double_resolution_gap();
+  expect_gap_is_binary128_only(delta);
+
+  matrix_type matrix(2, 2);
+  matrix[0, 0] = delta;
+  matrix[0, 1] = delta;
+  matrix[1, 0] = Binary128{};
+  matrix[1, 1] = Binary128{2} * delta;
+
+  auto result = uni20::linalg::backends::cpu::matrix_exponential(matrix, Binary128{1});
+
+  ASSERT_EQ(result.rows(), 2);
+  ASSERT_EQ(result.cols(), 2);
+  EXPECT_EQ(static_cast<double>(result[0, 0]), 1.0);
+  EXPECT_EQ(static_cast<double>(result[1, 1]), 1.0);
+  EXPECT_TRUE((result[0, 0] > Binary128{1}));
+  EXPECT_TRUE((result[1, 1] > Binary128{1}));
+  EXPECT_TRUE(abs_error((result[0, 0] - Binary128{1}), delta) <= increment_tolerance);
+  EXPECT_TRUE(abs_error((result[1, 1] - Binary128{1}), Binary128{2} * delta) <= increment_tolerance);
+  EXPECT_TRUE(abs_error(result[0, 1], delta) <= increment_tolerance);
+  EXPECT_TRUE(abs_error(result[1, 0], Binary128{}) <= increment_tolerance);
+}
+
+TEST(MplapackBinary128CpuOpsTest, HighNormMatrixExponentialPreservesSmallBinary128BlockIncrement)
+{
+  Binary128 const delta = below_double_resolution_gap();
+  expect_gap_is_binary128_only(delta);
+
+  matrix_type matrix(2, 2);
+  matrix[0, 0] = Binary128{6};
+  matrix[0, 1] = Binary128{};
+  matrix[1, 0] = Binary128{};
+  matrix[1, 1] = delta;
+
+  auto result = uni20::linalg::backends::cpu::matrix_exponential(matrix, Binary128{1});
+
+  ASSERT_EQ(result.rows(), 2);
+  ASSERT_EQ(result.cols(), 2);
+  EXPECT_TRUE((result[0, 0] > Binary128{400}));
+  EXPECT_EQ(static_cast<double>(result[1, 1]), 1.0);
+  EXPECT_TRUE((result[1, 1] > Binary128{1}));
+  EXPECT_TRUE(abs_error((result[1, 1] - Binary128{1}), delta) <= increment_tolerance);
+  EXPECT_TRUE(abs_error(result[0, 1], Binary128{}) <= increment_tolerance);
+  EXPECT_TRUE(abs_error(result[1, 0], Binary128{}) <= increment_tolerance);
+}
 
 TEST(MplapackBinary128CpuOpsTest, MatrixExponentialPrescalesWithinBinary128)
 {

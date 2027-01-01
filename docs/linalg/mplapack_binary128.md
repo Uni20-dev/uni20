@@ -109,13 +109,13 @@ cmake --build ./build_codex/build_gcc13_debug_mplapack --parallel 36 \
   --target \
     uni20_mplapack_binary128_tests \
     uni20_linalg_mplapack_binary128_tests \
-    uni20_krylov_mplapack_binary128_tests \
+    uni20_krylov_tests \
     spin_half_heisenberg_dmrg_example
 
 ctest --test-dir ./build_codex/build_gcc13_debug_mplapack \
   --output-on-failure \
   --parallel 36 \
-  -R "MplapackBinary128|SpinHalfHeisenbergDmrg.*Float128"
+  -R "MplapackBinary128|Krylov.*Float128|SymmetricTridiagonal.*Float128|SpinHalfHeisenbergDmrg.*Float128"
 ```
 
 ## Supported Upstream State

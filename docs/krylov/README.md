@@ -26,9 +26,7 @@ validation evidence, and supporting estimator rationale.
 ## Dense Dependencies
 
 [Dense BLAS/LAPACK Wrapper Coverage](../linalg/dense_blas_lapack_coverage.md)
-tracks provider and quarantined helper coverage used by projected problems. It
-is maintained as a linalg inventory rather than part of the Krylov algorithm
-contract.
+lists the provider routines used by projected problems.
 
 ## Exploratory Policy
 

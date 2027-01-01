@@ -25,7 +25,7 @@ The dedicated binary128 targets cover additional stress cases. See
 [Krylov Precision Validation](precision_validation.md) for the test-level `f128`
 and `cf128` validation matrix.
 
-Dense provider and quarantined helper coverage is tracked separately in
+Dense provider coverage is tracked separately in
 [Dense BLAS/LAPACK Wrapper Coverage](../linalg/dense_blas_lapack_coverage.md).
 
 ## Linear solves: GMRES and refinement
@@ -184,7 +184,7 @@ the application vectors are on a CUDA device.
 Hermitian Lanczos requires a real tridiagonal eigensolver. Complex Arnoldi
 requires dense complex LAPACK coverage. Exponential actions need dense
 coverage for the projected scalar.
-The exact active and experimental dense wrapper inventory is recorded in
+The provider routines for these operations are listed in
 [Dense BLAS/LAPACK Wrapper Coverage](../linalg/dense_blas_lapack_coverage.md).
 
 ## Algorithm Inventory
