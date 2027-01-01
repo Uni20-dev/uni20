@@ -14,6 +14,7 @@ struct options
     int window = 2;
     std::size_t bond = 9;
     std::string temperature = "0.893";
+    std::optional<int> update_piece_size = {};
     int rounds = 4;
     std::string rule = "pairs";
     std::string clusters = "keep";

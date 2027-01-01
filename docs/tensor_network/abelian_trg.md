@@ -106,7 +106,7 @@ name the legs of the exchanged tensor.
 
 The rule is the HOTRG's [`cut_rule`](abelian_hotrg.md#the-cut), and `kind`,
 `total`, `allowed`, `sector_counts`, `tie`, `clusters` and `gap_window` mean
-what they mean there. Three things differ:
+what they mean there. TRG uses the rule differently in four respects.
 
 - The rule sees the singular values of the cut. The HOTRG's sees their squares,
   the eigenvalues of a Gram matrix. `tie`, the tolerance of `clusters` and the
@@ -116,6 +116,7 @@ what they mean there. Three things differ:
   zero. The [dense engine](dense_trg.md#what-a-cut-keeps) measures its cutoff
   against the Frobenius norm.
 - `method` must be `svd`, the default. There is no Gram matrix.
+- TRG ignores `cut_rule::update_piece_size` because it has no HOTRG isometry update.
 
 The first cut of a model tensor has a null space: two of the four singular
 values of an Ising vertex are zero, and the SVD returns them at the order of

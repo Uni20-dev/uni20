@@ -19,6 +19,7 @@ struct options
     std::string temperature = "1";        ///< T > 0 in coupling units (J = 1), K = 1/T, any model and q.
     std::string field = "0";              ///< External field h in units of J; nonzero without symmetry only.
     std::size_t bond = 16;                ///< Target bond D; a tie is kept by default (global rule or no symmetry).
+    std::optional<int> update_piece_size = {};
     int rounds = 4;                       ///< Number of y/x blocking rounds.
     std::string rule = "pairs";           ///< "pairs" or "global".
     std::string clusters = "keep";        ///< Tied cluster: "keep", "drop" or "split" (global rule or no symmetry).

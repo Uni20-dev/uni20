@@ -32,6 +32,7 @@ inline hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge
                                               .gap_window = o.gap_window,
                                               .max_distance = o.max_charge},
                                              group, requested);
+  schedule.rule.update_piece_size = o.update_piece_size;
   if (o.gram_cut == "eigh") schedule.rule.method = hotrg::gram_cut::eigh;
   if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
   return schedule;

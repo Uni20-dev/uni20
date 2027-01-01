@@ -111,7 +111,7 @@ measured_run(abelian_hotrg::scaled_vertex<R> const& vertex, abelian_hotrg::site_
             .energy = abelian_hotrg::expectation(state, 1)});
       },
       [&](abelian_hotrg::axis along, abelian_hotrg::step_result<R> const& step, R const& norm) {
-        abelian_hotrg::advance(state, {along, step.isometry, norm});
+        abelian_hotrg::advance(state, {along, step.isometry, norm, step.update_piece_size});
       });
 }
 

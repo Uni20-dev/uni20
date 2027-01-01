@@ -31,12 +31,13 @@ template <class R, class Place> int run_flow(options const& o, outputs& out, uni
   auto [t, log_prefactor] =
       place(o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K));
   auto const group = charge_labels::charge_group::of(t.symmetry());
-  auto const schedule = cut_options::make_schedule({.rule = o.rule,
-                                                    .clusters = o.clusters,
-                                                    .bond = o.bond,
-                                                    .gap_window = o.gap_window,
-                                                    .max_distance = o.max_distance},
-                                                   group, requested);
+  auto schedule = cut_options::make_schedule({.rule = o.rule,
+                                              .clusters = o.clusters,
+                                              .bond = o.bond,
+                                              .gap_window = o.gap_window,
+                                              .max_distance = o.max_distance},
+                                             group, requested);
+  schedule.rule.update_piece_size = o.update_piece_size;
   auto const exact = exact_lnz<R>(o.model, o.q, K);
   auto flow = make_data_table(
       "Clock and Potts HOTRG flow", p::data_table_options{.retain = p::retention::none}, data_column<int>("log2_width"),
@@ -104,8 +105,10 @@ template <class R> int run_without_symmetry(options const& o, outputs& out, uni2
       potts ? potts_model::spin_magnetization<R>(o.q, K, h) : clock_model::spin_magnetization<R>(o.q, K, h), precision);
   auto energy = with_empty_symmetry(
       potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h), precision);
-  hotrg::cut_rule const rule{
-      .total = static_cast<idx>(o.bond), .clusters = cut_options::cluster_mode(o.clusters), .gap_window = o.gap_window};
+  hotrg::cut_rule const rule{.total = static_cast<idx>(o.bond),
+                             .clusters = cut_options::cluster_mode(o.clusters),
+                             .gap_window = o.gap_window,
+                             .update_piece_size = o.update_piece_size};
   auto const record = measured_run(vertex, std::move(magnetization), std::move(energy), rule, o.rounds,
                                    [&](measured_round<R> const& round) {
                                      flow.append(round.log2_width, round.bond, round.discarded_y, round.discarded_x,

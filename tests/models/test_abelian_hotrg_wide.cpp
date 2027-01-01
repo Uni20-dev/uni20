@@ -150,14 +150,20 @@ TYPED_TEST(AbelianHotrgWide, ParallelStorageMatchesSerial)
   R const K = C::real(11) / 10;
   auto const serial = xy_model::block_vertex<R>(K, 1);
   auto const parallel = xy_model::block_vertex<R, ParallelPackedSparseBlockStorage<>>(K, 1);
-  auto a = serial.tensor;
-  auto b = parallel.tensor;
-  auto const expected = hotrg::flow(a, serial.log_prefactor, every_move(pairs_rule(5)), 2);
-  auto const actual = hotrg::flow(b, parallel.log_prefactor, every_move(pairs_rule(5)), 2);
-  ASSERT_EQ(expected.lnz.size(), 2u);
-  ASSERT_EQ(actual.lnz.size(), 2u);
-  for (std::size_t r = 0; r < actual.lnz.size(); ++r)
-    expect_equal(actual.lnz[r], expected.lnz[r]);
+  auto const rule = pairs_rule(5);
+  auto pieces = rule;
+  pieces.update_piece_size = 1;
+  for (auto const& cut : {rule, pieces})
+  {
+    auto a = serial.tensor;
+    auto b = parallel.tensor;
+    auto const expected = hotrg::flow(a, serial.log_prefactor, every_move(cut), 2);
+    auto const actual = hotrg::flow(b, parallel.log_prefactor, every_move(cut), 2);
+    ASSERT_EQ(expected.lnz.size(), 2u);
+    ASSERT_EQ(actual.lnz.size(), 2u);
+    for (std::size_t r = 0; r < actual.lnz.size(); ++r)
+      expect_equal(actual.lnz[r], expected.lnz[r]);
+  }
 }
 
 TYPED_TEST(AbelianHotrgWide, OneTensorRingSumsToTheTrace)

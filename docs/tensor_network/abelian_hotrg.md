@@ -480,14 +480,39 @@ states than the [dense engine](dense_hotrg.md), whose isometry comes from the
 other pair of legs. The dense spin-basis tensors of the clock and Potts modules
 are symmetric in their four legs.
 
+## Update in pieces
+
+By default `apply_isometry` forms both halves of the update,
+`(W† lower) (upper W)`. With one sector of dimension `D`, each half has
+`D⁵` elements. Set `cut_rule::update_piece_size`, or pass a positive
+`--update-piece-size` to the XY or clock and Potts block program, to
+compute `W† (lower (upper W))` in
+[pieces of the new right bond](../symmetry/block_tensor.md#contraction-in-pieces).
+Both intermediates now contain that bond. For a piece of `n` states, each
+has `n D⁴` elements in the same one-sector example. The coarse tensor
+still has `D⁴` elements, and all its pieces are collected before joining.
+
+The two sites are put in contraction order once per update. Each piece
+of `W` gives a first intermediate with axes `[ū, l1, k1, r̄2, s̄]`.
+The last two axes meet the first two of the lower site, ordered
+`[r̄2, s̄, l2, d]`. For each matching block pair the middle contraction
+can use one matrix product with `(ū, l1, k1)` as rows and `(l2, d)` as
+columns. This avoids packing the lower block repeatedly for different
+values of `u` and `k1`. The last contraction applies `W†` to `l1` and `l2`.
+
+The choice applies to both axes and to replay, including impurities.
+It leaves the Gram, cut and ring calculations unchanged. Reordering the
+products can change rounding. Smaller pieces require more contractions
+and, on CUDA, more kernel launches.
+
 ## Step observer, saved steps and replay
 
-A step returns a `step_result<R, Storage>`: the coarse tensor `tensor`, the
-isometry `isometry`, `W : (r1, r2) <- (k)` of [the cut](#the-cut), and `cut`,
-the record of what the cut kept. For `step_y(t, rule)`, `tensor` is
-`apply_isometry(t, t, isometry)`. `step_x(t, rule)` is the step along y of
-`e = exchange_axes(t)`, and its isometry stays in that frame: `tensor` is
-`exchange_axes(apply_isometry(e, e, isometry))`. A step does not normalize.
+A `step_result<R, Storage>` holds the coarse tensor `tensor`, the isometry
+`W : (r1, r2) <- (k)` of [the cut](#the-cut), the cut record and the
+optional `update_piece_size`. For `step_y(t, rule)`, `tensor` is
+`apply_isometry(t, t, isometry, rule.update_piece_size)`. An x step
+exchanges the axes before the y step and exchanges them back on the coarse
+tensor. The isometry stays in the exchanged frame. A step does not normalize.
 
 `flow` takes an optional last argument, a step observer. It is called as
 `on_step(along, step, norm)` after each half step has been normalized, with
@@ -512,7 +537,7 @@ The model modules do not build these two block tensors.
 [`with_empty_symmetry`](#without-symmetry) makes them from the dense forms
 `spin_vertex(q, K, h)` and `spin_magnetization(q, K, h)`.
 
-A `saved_step<R, Storage>{along, isometry, norm}` holds what a replay needs of a
+A `saved_step<R, Storage>{along, isometry, norm, update_piece_size}` holds what a replay needs of a
 half step, and `step_saver<R, Storage>{&steps}` is a step observer that appends
 one to a list, which must outlive the flow. A `carried<R, Storage>` holds the
 `pure` tensor, the `impurities` and `initial_norm`. Four functions act on it:
@@ -538,12 +563,12 @@ one to a list, which must outlive the flow. A `carried<R, Storage>` holds the
   number, so there only a pure trace of zero is refused as too small.
 
 Take two sites joined along the axis of the step, `X` above `Y` in a y step and
-`X` to the right of `Y` in an x step. With `E = exchange_axes` and `W` the saved
-isometry, `advance` is
+`X` to the right of `Y` in an x step. With `E = exchange_axes`, `W` the isometry
+and `n` the optional piece size from the saved step, `advance` computes
 
 ```text
-A(X, Y) = apply_isometry(X, Y, W)                for a y step
-A(X, Y) = E( apply_isometry(E(X), E(Y), W) )     for an x step
+A(X, Y) = apply_isometry(X, Y, W, n)                for a y step
+A(X, Y) = E( apply_isometry(E(X), E(Y), W, n) )     for an x step
 
 S_i <- ( A(S_i, T) + A(T, S_i) ) / (2 norm)      every impurity, with T before the step
 T   <-   A(T, T) / norm
@@ -586,7 +611,7 @@ auto state = start(vertex, {energy});
 auto t = vertex.tensor;
 auto const record = flow(t, vertex.log_prefactor, schedule, rounds, nullptr,
                          [&](axis along, auto const& step, R const& norm) {
-                           advance(state, {along, step.isometry, norm});
+                           advance(state, {along, step.isometry, norm, step.update_piece_size});
                          });
 R const u = expectation(state, 0);
 ```
@@ -704,6 +729,7 @@ precision.
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_zn_hotrg.cpp` | `ClockPottsRun` | 2 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3); the example's ring reader on parallel block storage |
 | `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals; one round in both bases against the exact torus |
+| `test_abelian_hotrg_pieces.cpp` | `HotrgPieces` | 4 | values and stored keys for trivial, Z(3) and U(1) symmetry, unequal leg dimensions, missing blocks, empty input and the size of both intermediates |
 | `test_abelian_hotrg_replay.cpp` | `AbelianHotrgReplay` | 17 | the step observer and the isometry of a step; saved steps and replay: the tensor of the flow rebuilt, impurities carried in step or later, the average over the two places, parallel block storage, refusals; exact tori at zero field and in a field, the derivative with the isometries held fixed in both, the spin and charge bases in a field, stored flows in a field without symmetry |
 | `test_zn_hotrg.cpp` | `ZnHotrg` | 12 | steps, flow, rings and twist at Z(N) |
 | `test_zn_hotrg.cpp` | `ZnHotrgOnsager` | 1 | the q = 2 flow against Onsager |
@@ -716,7 +742,9 @@ precision.
 In a build with cuBLAS and cuTENSOR, `uni20_abelian_hotrg_cuda_tests` compares the
 engine on a device with the host: `XyHotrgCuda` on the XY vertex, and `ZnHotrgCuda`
 on the 3-state Potts and 4-state clock models near their critical points, at a bond
-where no cut falls inside a multiplet. `tests/models/check_hotrg_cuda.py` compares
+where no cut falls inside a multiplet. The latter also checks an update in
+pieces against the full host update using the same isometry.
+`tests/models/check_hotrg_cuda.py` compares
 the records that the two programs write with `--execution=cpu` and
 `--execution=cuda`. The script, and the unit tests of whole flows, also need
 cuSOLVER.

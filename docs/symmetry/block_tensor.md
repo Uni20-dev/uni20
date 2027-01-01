@@ -697,6 +697,46 @@ each pair with its own range in the old sector. These correspondences use
 the original join map. Equality of the projected charges alone cannot
 identify the basis.
 
+### Contraction in pieces
+
+Include `<uni20/symmetry/block_tensor_pieces.hpp>` to bound the size of
+intermediates that retain the last input of a block tensor. For example,
+the [HOTRG update](../tensor_network/abelian_hotrg.md#update-in-pieces)
+can keep at most eight states of that leg in each intermediate.
+
+```cpp
+auto top = repartition<MorphismSide::Domain, BoundaryEnd::Left>(
+    repartition<MorphismSide::Codomain, BoundaryEnd::Right>(upper));
+auto bottom = repartition<MorphismSide::Domain, BoundaryEnd::Left, 2>(lower);
+auto next = contract_in_pieces(w, 8, [&](auto const& piece) {
+  auto right = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(piece);
+  auto x = contract_adjacent<1, BoundaryEnd::Left>(top, right);
+  auto y = contract_adjacent<2>(x, bottom);
+  return contract_adjacent<2>(adjoint(w), repartition<MorphismSide::Codomain, BoundaryEnd::Left>(y));
+});
+```
+
+These bends are views. The HOTRG example copies `top` and `bottom` into
+the new order once per update and `right` once per piece.
+
+`contract_in_pieces(input, width, f)` splits each sector of the last
+`BlockSpace` input into consecutive groups of at most `width` states.
+All calls to `f` see the same `IrregularSpace`. Each call receives a
+tensor holding only the stored blocks of its group, copied at the input
+precision on the same host or CUDA device. Empty sectors cost no calls.
+For an input without stored blocks, `f` runs once on an empty tensor to
+determine the result spaces and precision.
+
+Return an owning sparse tensor with the same last input and with stored
+blocks confined to the current group. Each call must give the same spaces
+and precision, and groups of one charge must return the same other key
+coordinates. The library collects the results, uses `regularize_leg` to
+map their keys and offsets back to the original leg, and writes each
+group directly into the final blocks. It releases each result after copying
+it. Only the union of returned keys is stored. A nonpositive width,
+inconsistent results or a partially populated output block raise
+`std::invalid_argument`.
+
 ### Positional contraction and partial trace
 
 Include `<uni20/symmetry/block_tensor_pairs.hpp>` to request arbitrary

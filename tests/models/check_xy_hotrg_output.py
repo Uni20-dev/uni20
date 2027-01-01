@@ -123,6 +123,17 @@ with tempfile.TemporaryDirectory() as tmp:
         expected = {**sectors, 0: 2} if (row["log2_width"], row["axis"]) == (1, "x") else sectors
         assert counts_by_charge == expected, row
 
+    pieces = tables(json.loads(run("--window=2", "--bond=9", "--rounds=3", "--temperature=0.9",
+                                   "--update-piece-size=2", "--format=named-json")))
+    assert "update_piece_size" not in finite["flow"]["metadata"]
+    assert int(pieces["flow"]["metadata"]["update_piece_size"]) == 2
+    assert [r["counts"] for r in rows(pieces["cuts"])] == [r["counts"] for r in cuts]
+    for part, whole in zip(rows(pieces["flow"]), flow, strict=True):
+        assert math.isclose(float(part["lnz_per_site"]), float(whole["lnz_per_site"]), rel_tol=0, abs_tol=1e-10), part
+    for size in ("0", "-1"):
+        run(f"--update-piece-size={size}", "--rounds=1", success=False)
+    assert "--update-piece-size" in refused("--dense", "--update-piece-size=1")
+
     for method in ("eigh", "selected-eigh"):
         trial = tables(json.loads(run("--window=2", "--bond=9", "--rounds=3", "--temperature=0.9",
                                       "--precision=fp64", f"--gram-cut={method}", "--profile", "--format=named-json")))

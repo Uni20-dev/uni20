@@ -36,6 +36,8 @@ int main(int argc, char** argv)
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
   flow->add_option("--temperature", o.temperature, "Positive temperature in coupling units")->capture_default_str();
+  flow->add_option("--update-piece-size", o.update_piece_size, "Maximum new bond states per block update")
+      ->check(CLI::PositiveNumber);
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
@@ -117,6 +119,7 @@ int main(int argc, char** argv)
   {
     if (o.dense)
     {
+      if (o.update_piece_size) throw std::invalid_argument("--update-piece-size requires the block engine");
       if (!rule->count()) o.rule = "global";
       if (o.rule != "global" || o.gram_cut != "svd" || o.execution != "cpu")
         throw std::invalid_argument("--dense requires --execution=cpu, --rule=global and --gram-cut=svd");
@@ -151,6 +154,7 @@ int main(int argc, char** argv)
     }
     auto describe = [&](uni20::metadata_document& metadata) {
       metadata.group("model", "XY model");
+      if (o.update_piece_size && !o.check) metadata.add("model", "update_piece_size", *o.update_piece_size);
       metadata.add("model", "mode", o.check ? "check" : o.locate ? "locate" : "flow");
       if (!o.check)
       {
