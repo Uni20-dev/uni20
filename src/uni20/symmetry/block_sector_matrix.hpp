@@ -360,6 +360,55 @@ void write_host_sector_columns(Output& output, Fragment const& fragment, std::sp
       output[row, column] = entry(static_cast<index_type>(fragment.sector_offset + row), indices[column]);
 }
 
+// Split the selected rows back into domain fragments, keeping the bond first.
+template <class Decomposition, class Write>
+auto make_sector_rows(Decomposition const& decomposition, SectorSelectionPlan const& plan, Write write)
+{
+  using scalar_type = typename Decomposition::scalar_type;
+  using output_type = BlockTensor<scalar_type, Codomain<BlockSpace>, typename Decomposition::domain_type,
+                                  sector_factor_storage_t<Decomposition>, typename Decomposition::category_type>;
+  using key_type = typename output_type::key_type;
+
+  std::vector<key_type> keys;
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    if (!plan.bond_coordinates[sector]) continue;
+    for (auto const& fragment : decomposition.sectors()[sector].domain_fragments)
+    {
+      auto const coordinates =
+          concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
+      keys.emplace_back(coordinates);
+    }
+  }
+
+  auto result = [&] {
+    if constexpr (requires {
+                    output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space},
+                                decomposition.domain(), keys, decomposition.allocation_context());
+                  })
+      return output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, decomposition.domain(),
+                         std::move(keys), decomposition.allocation_context());
+    else
+      return output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, decomposition.domain(),
+                         std::move(keys), decomposition.working_precision());
+  }();
+  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
+  {
+    if (!plan.bond_coordinates[sector]) continue;
+    auto const& source = decomposition.sectors()[sector];
+    for (auto const& fragment : source.domain_fragments)
+    {
+      auto const coordinates =
+          concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
+      auto block = result.block(key_type{coordinates});
+      auto const& indices = plan.sector_indices[sector];
+      auto output = sector_matrix_view(block, indices.size(), fragment.flattened_extent);
+      write(output, source, fragment, indices);
+    }
+  }
+  return result;
+}
+
 // Every retained charge contributes one diagonal block, in bond order. The provider
 // determines how its selected values are gathered into the contiguous components.
 template <class Storage, class Decomposition, class Write>
