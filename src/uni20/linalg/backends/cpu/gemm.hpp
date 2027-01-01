@@ -7,6 +7,7 @@
  */
 
 #include <uni20/core/scalar_concepts.hpp>
+#include <uni20/linalg/backends/cpu/mpfr_product.hpp>
 #include <uni20/linalg/cpu/gemm.hpp>
 #include <uni20/linalg/dispatch.hpp>
 #include <uni20/linalg/matrix_product_shape.hpp>
@@ -58,8 +59,8 @@ KernelAttempt try_cpu_gemm(OutputMdspan& output, Scalar alpha, LhsMdspan& lhs, R
   auto lhs_access = acquire_host_read_access_sync(lhs);
   auto rhs_access = acquire_host_read_access_sync(rhs);
   auto output_span = output_access.mdspan();
-  auto lhs_span = lhs_access.mdspan();
-  auto rhs_span = rhs_access.mdspan();
+  auto lhs_span = cpu::detail::product_operand<Scalar>(lhs_access.mdspan());
+  auto rhs_span = cpu::detail::product_operand<Scalar>(rhs_access.mdspan());
   uni20::linalg::cpu::gemm(output_span, alpha, lhs_span, rhs_span, beta, std::move(arithmetic));
   return KernelAttempt::success;
 }

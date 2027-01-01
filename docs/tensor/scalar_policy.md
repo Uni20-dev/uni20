@@ -122,10 +122,12 @@ A finite operation precision can therefore be higher or lower than the
 stored precision. See [using stored digits](mpreal.md#using-stored-digits)
 for the supported operations and examples.
 
-For finite `gemm`, `assign_product` and `contract`, the CPU reference backend
+For finite `gemm`, `gemv`, `assign_product` and `contract`, the CPU reference backend
 rounds participating elements and coefficients to the requested precision
 before multiplying, then accumulates at that precision. This also applies when
-MPLAPACK is disabled. Exact mode uses ordinary scalar arithmetic.
+MPLAPACK is disabled. The real MPFR loop fuses multiplication and
+accumulation for approximate operands. This can change the final bits
+compared with two roundings. Exact mode uses ordinary scalar arithmetic.
 
 BlockTensor pairwise contractions resolve one operation precision from the
 precisions of their inputs and pass it to every dense contribution. The planar
@@ -158,7 +160,7 @@ solves the same system with `double` and, when configured, MPFR at 128 and 256 b
 ## Fixed-precision inputs and decimal literals
 
 For native floating-point results, Uni20 compares significand widths at
-compile time. The output type supplies the precision for dense `gemm`,
+compile time. The output type supplies the precision for dense `gemm`, `gemv`,
 `contract`, `assign_product`, `add_product`, `fill` and tensor `copy`.
 Block `scale`, `assign_scale` and `axpy` use the output tensor's type for
 the factor. A complex scalar contributes the precision of its real component.

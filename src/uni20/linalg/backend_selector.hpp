@@ -88,7 +88,7 @@ struct CudaReferenceBackend
     friend constexpr bool operator==(CudaReferenceBackend const&, CudaReferenceBackend const&) = default;
 };
 
-/// \brief Backend for tiled, scheduler-parallel permutations on host storage.
+/// \brief Backend for scheduler-parallel permutations and real MPFR products on host storage.
 struct CpuTilingBackend
 {
     /// Storage defaults may defer short packing copies to the reference backend.

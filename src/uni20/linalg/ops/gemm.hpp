@@ -39,29 +39,6 @@
 
 namespace uni20::linalg
 {
-namespace detail
-{
-template <class Output, class Input>
-concept MatrixProductInput =
-    uni20::detail::TensorPrecisionFor<Input, Output> &&
-    (std::same_as<tensor_element_t<Output>, tensor_element_t<Input>> ||
-     (uni20::detail::FixedFloating<tensor_element_t<Output>> && !has_runtime_precision_v<tensor_element_t<Input>> &&
-      uni20::detail::ScalarCastableTo<tensor_element_t<Input>, tensor_element_t<Output>>));
-
-template <class Output, class A, class B>
-concept CompatibleMatrixProductTensors = MatrixProductInput<Output, A> && MatrixProductInput<Output, B>;
-
-template <class S, class A, class B>
-Precision product_precision(A const& a, B const& b, std::optional<Precision> requested)
-{
-  if (requested) return *requested;
-  if constexpr (has_runtime_precision_v<S>)
-    return common_default_precision(a, b);
-  else
-    return native_precision<S>();
-}
-} // namespace detail
-
 /// \brief Update a fixed-size matrix as `output = alpha * lhs * rhs + beta * output`.
 /// \details For `lhs` of shape `m x k` and `rhs` of shape `k x n`, `output` must already
 ///          have shape `m x n`; it is never resized. Fixed operands are converted to the
@@ -83,24 +60,10 @@ template <class BackendSelector, uni20::MutableRankedTensorView<2> OutputTensor,
 void gemm(BackendSelector&& selector, OutputTensor&& output, Alpha alpha, LhsTensor const& lhs, RhsTensor const& rhs,
           Beta beta, std::optional<Precision> requested = {})
 {
-  using scalar_type = tensor_element_t<OutputTensor>;
   ERROR_IF(lhs.extent(1) != rhs.extent(0) || output.extent(0) != lhs.extent(0) || output.extent(1) != rhs.extent(1),
            "GEMM operand shapes do not agree");
-  auto output_span = uni20::mdspec_of(output);
-  auto p = detail::product_precision<scalar_type>(lhs, rhs, requested);
-  if (requested)
-  {
-    uni20::detail::require_tensor_precision(lhs, p, "left operand");
-    uni20::detail::require_tensor_precision(rhs, p, "right operand");
-  }
-  auto [alpha_scalar, beta_scalar] =
-      detail::product_coefficients(output, alpha, beta, p, !requested, "gemm alpha", "gemm beta");
-  auto lhs_span = uni20::detail::operand_at_precision(lhs, p);
-  auto rhs_span = uni20::detail::operand_at_precision(rhs, p);
-  uni20::detail::declare_output_precision(
-      output, p, beta_scalar == scalar_type{} ? uni20::OutputValues::Overwritten : uni20::OutputValues::Read);
-  detail::dispatch_at_precision<scalar_type>(std::forward<BackendSelector>(selector), gemm_op{}, p, output_span,
-                                             alpha_scalar, lhs_span, rhs_span, beta_scalar);
+  detail::update_product(std::forward<BackendSelector>(selector), gemm_op{}, output, alpha, lhs, rhs, beta, requested,
+                         "gemm alpha", "gemm beta");
 }
 
 /// \brief Apply the fixed-storage `gemm` contract using the operands' default backend selector.
