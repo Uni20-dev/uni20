@@ -93,9 +93,10 @@ template <uni20::Real R> class level_table {
         {
           auto const& sector = ring[static_cast<std::size_t>(charge)];
           auto const& values = sector.eigenvalues;
+          // libc++ gives a proxy object, not a bool, for an element of a const std::vector<bool>.
           for (abelian_hotrg::idx k = 0; k < values.size(); ++k)
             levels_.append(log2_width, m, charge, k, values[k], scaling_dimension(vacuum, values[k], m),
-                           sector.residuals[k], sector.converged[k]);
+                           sector.residuals[k], static_cast<bool>(sector.converged[k]));
         }
       }
     }
