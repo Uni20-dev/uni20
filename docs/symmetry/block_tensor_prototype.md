@@ -110,8 +110,9 @@ must outlive its views; replacing or moving that owner invalidates them.
 
 For immediate or asynchronous host blocks, `at_precision(x, p)` makes an owning copy at `p`.
 It keeps the symmetry, ordered spaces, storage policy and stored keys, even
-when there are no keys. A diagonal stays compressed. Conjugation and
-permutation apply to the values and spaces seen through the view.
+when there are no keys. A diagonal stays compressed. For immediate host
+blocks, conversion reads the logical values and spaces of conjugated or
+permuted views. For async blocks, pass the owner or its `assume_exact` mark.
 
 A source with fewer bits requires `assume_exact(x)`. This read-only view
 borrows the original blocks and marks them on access. Keep the source alive.
