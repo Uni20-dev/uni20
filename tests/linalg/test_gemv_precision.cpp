@@ -243,6 +243,23 @@ TEST(GemvPrecision, ComplexProductBorrowsMarkedDigitsOnlyForTheInPlaceKernel)
   EXPECT_EQ(y[0].precision(), high);
 }
 
+TEST(GemvPrecision, ComplexDotsKeepPositiveRealZeroInGemmAndGemv)
+{
+  using Z = complex<mpreal>;
+  DenseMatrix<Z> a(1, 2, low), b(2, 1, low), c(1, 1, low);
+  Vector<Z> x(2, low), y(1, low);
+  a[0, 0] = Z("0", "1", low);
+  a[0, 1] = Z("-1", "0", low);
+  b[0, 0] = x[0] = Z("2", "0", low);
+  // The last term is (-1) * 0. The sign of the real zero selects a side of the atan cut.
+  gemm(c, 1, a, b, 0, low);
+  gemv(y, 1, a, x, 0, low);
+  EXPECT_EQ((c[0, 0]), Z("0", "2", low));
+  EXPECT_EQ(y[0], Z("0", "2", low));
+  EXPECT_FALSE(signbit(c[0, 0].real()));
+  EXPECT_FALSE(signbit(y[0].real()));
+}
+
 TEST(GemvPrecision, ExactRationalsRemainExact)
 {
   auto const p = Precision::exact();

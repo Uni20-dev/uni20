@@ -23,6 +23,7 @@ namespace uni20::linalg::cpu::detail
 template <class S, bool InPlace = false> struct ProductArithmetic
 {
     static S zero() { return S{}; }
+    static void finish_dot(S&) {}
     static S read(auto&& value) { return static_cast<S>(std::forward<decltype(value)>(value)); }
 
     static void add_product(S& sum, auto&& a, auto&& b)
@@ -44,6 +45,13 @@ class ProductArithmetic<S, InPlace> {
     explicit ProductArithmetic(Precision p) : p_(p), term_(p), right_(p) {}
 
     S zero() const { return S(p_); }
+
+    static void finish_dot(S& sum)
+    {
+#if UNI20_HAS_MPREAL
+      if constexpr (InPlace && is_complex_v<S>) Access::finish_dot(sum);
+#endif
+    }
 
     S read(auto&& value) const
     {

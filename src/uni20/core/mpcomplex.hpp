@@ -392,6 +392,14 @@ struct mpcomplex_access
       mpfr_fma(im, mpc_imagref(x), mpc_realref(y), im, MPFR_RNDN);
     }
 
+    static void finish_dot(mpcomplex& sum)
+    {
+      // The two subtractions can leave -0 for a dot that started at +0.
+      // Restore its sign once, before applying the product coefficient.
+      auto re = mpc_realref(sum.approximate());
+      if (mpfr_zero_p(re)) mpfr_set_zero(re, 1);
+    }
+
     template <auto Operation> static mpcomplex unary(mpcomplex const& x, Precision p)
     {
       (void)p.bit_count();

@@ -519,6 +519,21 @@ TEST(ContractionPrecision, CrossedComplexProductsBorrowMarkedFactorsAndRoundWide
   check(linalg::CpuReferenceBackend{});
 }
 
+TEST(ContractionPrecision, CrossedComplexDotsKeepPositiveRealZero)
+{
+  using Z = complex<mpreal>;
+  auto const p = Precision::bits(128);
+  Tensor<Z, 3> a(1, 2, 2, p), b(2, 2, 1, p);
+  a[0, 0, 0] = Z("0", "1", p);
+  a[0, 1, 1] = Z("-1", "0", p);
+  b[0, 0, 0] = Z("2", "0", p);
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> axes{{{1, 1}, {2, 0}}};
+  DenseMatrix<Z> out(1, 1, p);
+  linalg::contract(linalg::CpuTilingBackend{}, out, 1, a, b, axes, 0, p);
+  EXPECT_EQ((out[0, 0]), Z("0", "2", p));
+  EXPECT_FALSE(signbit(out[0, 0].real()));
+}
+
 TEST(ContractionPrecision, CrossedAxesKeepTheOrderOfEachRealDotAcrossTiles)
 {
   using C = PrecisionCase<PrecisionKind::mp256, false>;

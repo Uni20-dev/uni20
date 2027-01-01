@@ -137,6 +137,7 @@ class ContractionLoop {
     {
       auto product = arithmetic_.zero();
       if (alpha_ != Scalar{}) this->accumulate_contracted(0, product);
+      arithmetic_.finish_dot(product);
 
       auto&& output_value = element_at(output_, output_indices_, std::make_index_sequence<output_rank>{});
       if (beta_ == Scalar{})

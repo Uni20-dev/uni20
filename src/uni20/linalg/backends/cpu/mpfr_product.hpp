@@ -85,6 +85,7 @@ void mpfr_product(C c, S const& alpha, A a, B b, S const& beta, Precision p)
         for (std::size_t r = 0; r < count; ++r)
         {
           auto& out = product_entry(c, i + r, j);
+          arithmetic.finish_dot(sums[r]);
           sums[r] *= scale;
           if (read_output)
           {
