@@ -258,10 +258,13 @@ TYPED_TEST(AbelianHotrgReplay, ReplayRebuildsTheFlowTensor)
   using R = typename C::real_type;
   auto const spin = clock_model::spin_vertex<R>(2, C::real(1) / 2, -C::real(1) / 10);
   R const K = 9 * potts_model::critical_coupling<R>(3, C::precision()) / 10;
+  auto pieces = global_rule(4);
+  pieces.update_piece_size = 3;
   std::vector<flow_case<R>> const cases{
       {"clock q=3", clock_model::block_vertex<R>(3, C::real(3) / 4), pairs_rule(4), 3},
       {"XY window 2", xy_model::block_vertex<R>(C::real(11) / 10, 2), pairs_rule(9), 2},
       {"no symmetry", with_empty_symmetry(spin), global_rule(4), 3},
+      {"no symmetry, in pieces", with_empty_symmetry(spin), pieces, 3},
       // In the charge basis the states of the charges 1 and 2 are tied, and a tie is kept together.
       {"no symmetry, tied states", with_empty_symmetry(potts_model::charge_vertex<R>(3, K)), global_rule(2), 2, true}};
   for (auto const& [name, unit, rule, rounds, keeps_past_the_total] : cases)
@@ -270,7 +273,10 @@ TYPED_TEST(AbelianHotrgReplay, ReplayRebuildsTheFlowTensor)
     auto const [record, tensor, steps] = saved_flow(unit, every_move(rule), rounds);
     ASSERT_EQ(steps.size(), 2 * static_cast<std::size_t>(rounds));
     for (std::size_t i = 0; i < steps.size(); ++i)
+    {
       EXPECT_EQ(steps[i].along, i % 2 == 0 ? hotrg::axis::y : hotrg::axis::x);
+      EXPECT_EQ(steps[i].update_piece_size, rule.update_piece_size);
+    }
     if (keeps_past_the_total)
     {
       ASSERT_TRUE(std::ranges::any_of(steps, [&](auto const& step) {

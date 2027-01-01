@@ -8,6 +8,7 @@ add_test_module(models
     test_u1_hotrg.cpp
     test_zn_hotrg.cpp
     test_abelian_hotrg_labels.cpp
+    test_abelian_hotrg_pieces.cpp
     test_abelian_hotrg_replay.cpp
     test_abelian_hotrg_wide.cpp
     test_model_vertices.cpp

@@ -669,6 +669,12 @@ left leg to the dense right leg.
   compose (`contract`), so no leg crosses another and the largest step is one
   matrix product for each pair of blocks.
 
+The XY and clock and Potts block programs accept `--update-piece-size=8`
+to process at most eight states per contraction of the new right bond.
+Any positive size selects the [update in pieces](../../docs/tensor_network/abelian_hotrg.md#update-in-pieces).
+This reduces intermediate storage for large sectors and may increase runtime.
+Omit it for the two halves above. It does not apply to the XY `--dense` engine.
+
 The XY Gram has two dense axes per side. CUDA `block_svd` and `block_eigh`
 combine these axes within each packed `ColumnMajor` block and split selected
 vectors back into rank-three factors. Strided views, including permuted,

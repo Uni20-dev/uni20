@@ -62,7 +62,9 @@ TEST_F(ZnHotrgCuda, GramAndUpdateStayInDeviceContext)
       // Both paths take the isometry of the host, so that the phases of its columns are the same.
       auto const w = hotrg::step_y(t, {.total = bond}).isometry;
       auto const device_w = to_device(w, resources);
-      compare_blocks(hotrg::apply_isometry(t, t, w), hotrg::apply_isometry(device, device, device_w), resources);
+      auto const expected = hotrg::apply_isometry(t, t, w);
+      compare_blocks(expected, hotrg::apply_isometry(device, device, device_w), resources);
+      compare_blocks(expected, hotrg::apply_isometry(device, device, device_w, 2), resources);
     }
 }
 

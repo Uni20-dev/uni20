@@ -57,6 +57,8 @@ int main(int argc, char** argv)
       "Target bond dimension (the global rule and a run without symmetry keep a tied cluster by default)")
       ->check(CLI::PositiveNumber)
       ->capture_default_str();
+  flow->add_option("--update-piece-size", o.update_piece_size, "Maximum new bond states per block update")
+      ->check(CLI::PositiveNumber);
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
@@ -158,6 +160,7 @@ int main(int argc, char** argv)
     }
     auto describe = [&](uni20::metadata_document& metadata) {
       metadata.group("model", "Clock and Potts model");
+      if (o.update_piece_size && !o.check) metadata.add("model", "update_piece_size", *o.update_piece_size);
       metadata.add("model", "mode", o.check ? "check" : "flow");
       if (!o.check && o.symmetry == "none")
       {

@@ -67,6 +67,7 @@
 #include <uni20/symmetry/block_tensor_eigh.hpp>
 #include <uni20/symmetry/block_tensor_linear.hpp>
 #include <uni20/symmetry/block_tensor_permute.hpp>
+#include <uni20/symmetry/block_tensor_pieces.hpp>
 #include <uni20/symmetry/block_tensor_repartition.hpp>
 #include <uni20/symmetry/block_tensor_svd.hpp>
 #include <uni20/symmetry/block_tensor_trace.hpp>
@@ -306,6 +307,7 @@ struct cut_rule
     linalg::ClusterMode clusters = linalg::ClusterMode::Keep;
     double gap_window = 0.0;      ///< Fraction of `total` the global rule may move the cut to a wide gap.
     double relative_cutoff = 0.0; ///< Drop eigenvalues below this fraction of the largest.
+    std::optional<index_type> update_piece_size = {}; ///< Maximum states of the new bond in one update contraction.
 };
 
 /// \brief A base rule and, optionally, explicit D_q for the leading moves.
@@ -540,16 +542,26 @@ template <uni20::Real R, class State>
 //
 // so k2 is the new left bond and k1 the new right bond.
 //
-// W closes the right bonds of the upper vertex and its adjoint the left bonds of the lower
-// vertex.  The two halves then share (l1, s, r2) and compose, so no leg crosses another and
-// the largest step is one matrix product for each pair of blocks.
+// By default the two halves (W† Td) and (Tu W) compose over (l1, s, r2).
+// Cutting k1 instead requires the order W† (Td (Tu W)) so that neither half
+// is computed for the whole bond.
 /// \brief Two stacked site tensors with their doubled horizontal bonds closed by an isometry.
+/// \details With `piece_size`, keep the new right bond in both intermediates so that each
+///          contraction works on at most that many states of one charge at a time.
 template <uni20::Real R, class Storage, class Isometry>
 [[nodiscard]] site_tensor<R, Storage> apply_isometry(site_tensor<R, Storage> const& upper,
-                                                     site_tensor<R, Storage> const& lower, Isometry const& w)
+                                                     site_tensor<R, Storage> const& lower, Isometry const& w,
+                                                     std::optional<index_type> piece_size = {})
 {
   hotrg_profile::scope const timer(hotrg_profile::phase::update);
   uni20::BorrowedBlockTensorView auto const w_adjoint = uni20::adjoint(w);
+  if (piece_size)
+    return uni20::contract_in_pieces(w, *piece_size, [&](auto const& piece) {
+      auto const x = uni20::contract_adjacent<1, Storage>(upper, piece);                // (l1,s,r2) <- (u,k1)
+      auto const y = uni20::contract_adjacent<2, BoundaryEnd::Left, Storage>(lower, x); // (l1,l2,d) <- (u,k1)
+      return uni20::contract_adjacent<2, Storage>(w_adjoint, y);                        // (k2,d) <- (u,k1)
+    });
+
   // upper consumes r1 from W: (l1,s,r2) <- (u,k1).
   auto const upper_projected = uni20::contract_adjacent<1, Storage>(upper, w);
   // lower consumes l2 from the adjoint: (k2,d) <- (l1,s,r2).
@@ -671,10 +683,10 @@ using isometry_tensor = decltype(detail::cut_isometry(std::declval<site_tensor<R
                                                       std::declval<cut_rule const&>(), std::declval<cut_record<R>&>()));
 
 /// \brief One half step: the coarse tensor, the isometry that made it and what the cut kept.
-/// \details For `step_y(t, rule)`, `tensor` is `apply_isometry(t, t, isometry)`.  For `step_x(t, rule)`,
-///          `isometry` is that of the step along y of `exchange_axes(t)`: with e = `exchange_axes(t)`,
-///          `tensor` is `exchange_axes(apply_isometry(e, e, isometry))`.  A step does not normalize; the
-///          step that `flow` shows to its step observer has `tensor` divided by its Frobenius norm.
+/// \details A y step returns `apply_isometry(t, t, isometry, rule.update_piece_size)`. An x step
+///          exchanges the axes before the y step and exchanges them back on the result tensor.
+///          The isometry stays in the y frame. Only `flow` normalizes the tensor before showing
+///          it to the step observer.
 template <uni20::Real R, class Storage = uni20::PackedSparseBlockStorage<>>
   requires cut_scalar<R>
 struct step_result
@@ -682,6 +694,7 @@ struct step_result
     site_tensor<R, Storage> tensor;
     isometry_tensor<R, Storage> isometry; ///< W : (r1, r2) <- (k), for step_x with the axes exchanged.
     cut_record<R> cut;
+    std::optional<index_type> update_piece_size = {};
 };
 
 /// \brief Contract two copies of T along y and truncate the doubled horizontal bond.
@@ -689,7 +702,7 @@ struct step_result
 ///          The result holds them as the isometry W : (r1, r2) <- (k) of the update network
 ///          (apply_isometry).
 /// \throws std::invalid_argument If a key of `rule.sector_counts` is not a charge of the tensor's symmetry,
-///         or if the rule keeps no state.
+///         if the rule keeps no state or if the update piece size is not positive.
 template <uni20::Real R, class Storage>
   requires cut_scalar<R>
 [[nodiscard]] step_result<R, Storage> step_y(site_tensor<R, Storage> const& t, cut_rule const& rule)
@@ -697,8 +710,8 @@ template <uni20::Real R, class Storage>
   auto const theta = gram_y(t);
   cut_record<R> record;
   auto w = detail::cut_isometry(theta, rule, record);
-  auto coarse = apply_isometry(t, t, w);
-  return {std::move(coarse), std::move(w), std::move(record)};
+  auto coarse = apply_isometry(t, t, w, rule.update_piece_size);
+  return {std::move(coarse), std::move(w), std::move(record), rule.update_piece_size};
 }
 
 /// \brief The step along x: the step along y of the tensor with its axes exchanged.

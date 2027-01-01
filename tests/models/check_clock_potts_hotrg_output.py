@@ -240,6 +240,16 @@ with tempfile.TemporaryDirectory() as tmp:
     for row in flow_rows:
         assert row["exact"] is None
         assert 0.0 < float(row["magnetization"]) < 1.0 and float(row["energy"]) < 0.0, row
+    # The impurity updates use the same pieces as the pure tensor.
+    pieces = named("--symmetry=none", "--model=clock", "--q=3", "--temperature=1.25", "--field=0.2", "--bond=4",
+                   "--rounds=3", "--update-piece-size=3")["flow"]
+    assert "update_piece_size" not in without["flow"]["metadata"]
+    assert int(pieces["metadata"]["update_piece_size"]) == 3
+    for part, whole in zip(rows(pieces), flow_rows, strict=True):
+        for field in ("lnz_per_site", "magnetization", "energy"):
+            assert math.isclose(float(part[field]), float(whole[field]), rel_tol=0, abs_tol=1e-10), part
+    for size in ("0", "-1"):
+        run(f"--update-piece-size={size}", "--rounds=1", success=False)
     # A negative field gives a negative order parameter.
     against = rows(named("--symmetry=none", "--model=clock", "--q=3", "--temperature=1.25", "--field=-0.2", "--bond=4",
                          "--rounds=3")["flow"])

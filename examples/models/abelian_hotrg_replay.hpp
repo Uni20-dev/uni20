@@ -1,14 +1,14 @@
 // abelian_hotrg_replay.hpp -- saved half steps of a block HOTRG flow, and their replay with impurities.
 //
 // A flow of abelian_hotrg.hpp takes two half steps per round, y then x.  A saved step is what a replay
-// needs of one of them: its axis, its isometry W : (r1, r2) <- (k) and the norm its coarse tensor was
-// divided by.  The replay starts from the vertex again, rebuilds the pure tensor T from the saved steps
+// needs of one of them, including the axis, the isometry W, the norm and the optional piece size.
+// The replay starts from the vertex again, rebuilds the pure tensor T from the saved steps
 // and carries impurity tensors S_i beside it with the same isometries and norms.  For two sites joined
 // along the step's axis, X above Y in a y step and X to the right of Y in an x step, with
-// E(X) = exchange_axes(X),
+// E(X) = exchange_axes(X) and n the saved update piece size,
 //
-//   A(X, Y) = apply_isometry(X, Y, W)                for a y step
-//   A(X, Y) = E( apply_isometry(E(X), E(Y), W) )     for an x step
+//   A(X, Y) = apply_isometry(X, Y, W, n)                for a y step
+//   A(X, Y) = E( apply_isometry(E(X), E(Y), W, n) )     for an x step
 //
 //   S_i <- ( A(S_i, T) + A(T, S_i) ) / (2 norm)      for every impurity, with T before the step
 //   T   <-   A(T, T) / norm
@@ -39,6 +39,7 @@ struct saved_step
     axis along;                           ///< The axis of the step.
     isometry_tensor<R, Storage> isometry; ///< W : (r1, r2) <- (k) of the step, for x with the axes exchanged.
     R norm;                               ///< The factor the coarse tensor was divided by.
+    std::optional<index_type> update_piece_size = {}; ///< Repeat the update in the original contraction order.
 };
 
 /// \brief A step observer of `flow` that appends each step to a list.
@@ -51,7 +52,7 @@ struct step_saver
     /// \brief Append the axis, a copy of the isometry and the norm of `step`, taken along `along`.
     void operator()(axis along, step_result<R, Storage> const& step, R const& norm) const
     {
-      steps->push_back({along, step.isometry, norm});
+      steps->push_back({along, step.isometry, norm, step.update_piece_size});
     }
 };
 
@@ -109,8 +110,9 @@ template <uni20::Real R, class Storage> void advance(carried<R, Storage>& state,
   using site = site_tensor<R, Storage>;
   detail::require(step.norm > R(0) && uni20::isfinite(step.norm), "advance: a positive finite norm required");
   auto const join = [&step](site const& first, site const& second) -> site {
-    if (step.along == axis::y) return apply_isometry(first, second, step.isometry);
-    return exchange_axes(apply_isometry(exchange_axes(first), exchange_axes(second), step.isometry));
+    if (step.along == axis::y) return apply_isometry(first, second, step.isometry, step.update_piece_size);
+    return exchange_axes(
+        apply_isometry(exchange_axes(first), exchange_axes(second), step.isometry, step.update_piece_size));
   };
   std::vector<site> impurities;
   impurities.reserve(state.impurities.size());
