@@ -49,7 +49,8 @@ inline constexpr int no_cuda_device = 77;
 void validate(options const& o);
 
 // Run on the host, or with the CUDA runtime initialized on the requested device for as long as
-// `run` lasts. Returns `no_cuda_device` without calling `run` when that device cannot be used.
+// `run` lasts, in both cases with a TbbScheduler of the default concurrency. Returns
+// `no_cuda_device` without calling `run` when that device cannot be used.
 int with_execution(options const& o, std::function<int()> const& run);
 
 int calculate(options const& o, outputs& out);
