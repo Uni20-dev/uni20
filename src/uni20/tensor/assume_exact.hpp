@@ -133,13 +133,15 @@ template <TensorView T> auto operand_at_precision(T const& input, Precision p)
 
 /// \brief Apply a precision transform to the physical entries of a diagonal.
 /// \details Precision transforms preserve structural zeros. A general transform may not.
-template <MdspanLike Span>
+template <MdspecLike Span>
   requires requires { typename Span::accessor_type::function_type::precision_transform_tag; } &&
            DiagonalMdspecLike<typename Span::accessor_type::span_type>
 [[nodiscard]] auto diagonal_components(Span const& span)
 {
   auto underlying = detail::with_operand_accessor(span, span.accessor().wrapped_accessor());
-  return transform_view(span.accessor().function(), diagonal_components(underlying));
+  auto components = diagonal_components(underlying);
+  using A = detail::unary_transform_accessor<typename Span::accessor_type::function_type, decltype(components)>;
+  return detail::with_operand_accessor(components, A(span.accessor().function(), components));
 }
 
 /// \brief Borrow a read-only tensor whose stored values may be used at any finite precision.

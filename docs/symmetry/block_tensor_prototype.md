@@ -108,7 +108,7 @@ cannot change it, so an operation whose output is a view of a tensor at another
 precision throws `std::invalid_argument` before it writes. The ultimate owner
 must outlive its views; replacing or moving that owner invalidates them.
 
-For immediate or asynchronous host blocks, `at_precision(x, p)` makes an owning copy at `p`.
+`at_precision(x, p)` makes an owning copy at `p` on the source device.
 It keeps the symmetry, ordered spaces, storage policy and stored keys, even
 when there are no keys. A diagonal stays compressed. For immediate host
 blocks, conversion reads the logical values and spaces of conjugated or
@@ -140,7 +140,14 @@ For `float` blocks `a` and `double` blocks `b`, choose the result as follows.
 | `double` from the stored `float` digits | `contract(assume_exact(a), b)` | `contract(double_out, assume_exact(a), b)` |
 | `float` with `b` rounded | `contract(a, at_precision<float>(b))` | `contract(float_out, a, b)` |
 
-For native floating-point blocks, allocating `contract`, `add` and
+On CUDA the four forms above also support complex values and real with
+complex operands. Each operand that needs another scalar type is converted
+once in its own device context before the contraction. Matching packed
+layouts use one conversion launch for the allocation. Mapped views and
+different padding offsets use the logical blocks. Diagonals convert only
+their stored entries. No values pass through host memory.
+
+For native floating-point host blocks, allocating `contract`, `add` and
 `inner_product` use the wider real component type. If either operand is
 complex, the result is complex. For example, `contract(assume_exact(a), b)`
 gives `complex<double>` for both `float` with `complex<double>` and
@@ -824,9 +831,12 @@ be uninitialized and IEEE NaNs would survive multiplication by zero.
 These operations work with owning tensors and borrowed `BlockTensorView`
 values. The storage policy determines whether blocks use immediate host
 access, deferred device access or independent async timelines. A returned
-sum preserves the input execution mode. For two packed CUDA diagonals,
-`add(lhs, rhs)` allocates the compressed result in the left operand's
-resource domain. Transfers between host and device are explicit.
+sum preserves the input execution mode. For matching packed CUDA storage,
+`add(lhs, rhs)` uses the left operand's resources and keeps diagonals compressed.
+CUDA linear operations accept `assume_exact` at matching scalar types.
+For different types, convert first, for example
+`add(at_precision<double>(assume_exact(a)), b)`.
+Transfers between host and device are explicit.
 
 All operands must have exactly equal symmetry, domain, and codomain values.
 Boundary labels and explicit duality therefore participate in compatibility.

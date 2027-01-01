@@ -112,6 +112,12 @@ without acquiring a stream or launching because it is semantically the identity.
 Complex conjugation supports persistent `uni20::cfloat` and `uni20::cdouble`
 storage through CUDA execution proxies.
 
+`at_precision<S>` uses the elementwise copy plan to convert real and
+complex single- and double-precision values, including conjugating views.
+A new allocation shares the input's device resources. Matching packed
+block layouts use a contiguous plan and publish one completion to the
+source and destination partitions.
+
 Same-device copy and registered transforms accept read-only
 forward affine inputs with repeated offsets. For example, `repeat_first_axis`
 broadcasts a gapped source slice with a zero leading stride while retaining
