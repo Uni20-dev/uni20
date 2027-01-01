@@ -63,6 +63,18 @@ template <class Lhs, class Rhs>
 concept CompatibleLinearInputs = SameBlockBoundaries<Lhs, Rhs> && BlockInputFor<linear_result_t<Lhs, Rhs>, Lhs> &&
                                  BlockInputFor<linear_result_t<Lhs, Rhs>, Rhs>;
 
+// CUDA linear operations require equal scalar types. The marker is then
+// redundant, and the original descriptor also retains packed-buffer access.
+template <class Input> auto const& linear_source(Input const& input)
+{
+#if UNI20_BACKEND_CUDA
+  if constexpr (requires { input.stored_source(); } && CudaBlockPrecisionConversion<block_tensor_value_t<Input>, Input>)
+    return unmarked_block_source(input);
+  else
+#endif
+    return input;
+}
+
 // Resolve the precision before visiting any output key. Unlabelled operations
 // retain the element-wise rules, but a marker needs a finite working precision.
 template <class... Inputs> void require_linear_precision(std::optional<Precision> p, Inputs const&... inputs)
@@ -217,7 +229,8 @@ concept CompatibleLinearOutputStorage =
                                     block_tensor_type_t<FirstInput>::key_coordinate_count(),
                                     block_tensor_type_t<FirstInput>::dense_block_order()>) ||
 #if UNI20_BACKEND_CUDA
-     (std::same_as<OutputStorage, PackedDiagonalBlockStorage<CudaStorage>> &&
+     (std::same_as<typename OutputStorage::leaf_storage_policy, CudaStorage> &&
+      requires(FirstInput const& input) { input.allocation_context(); } &&
       std::same_as<typename block_tensor_type_t<FirstInput>::storage_policy, OutputStorage> &&
       (std::same_as<typename block_tensor_type_t<OtherInputs>::storage_policy, OutputStorage> && ...)) ||
 #endif
@@ -626,8 +639,9 @@ template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
            ((!MutableAsyncBlockTensorView<Output> && !AsyncBlockTensorView<Input>) ||
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
-void assign_scale(Output& output, Scalar coefficient, Input const& input)
+void assign_scale(Output& output, Scalar coefficient, Input const& source)
 {
+  auto const& input = detail::linear_source(source);
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
   auto const p = detail::linear_output_precision(output, input);
@@ -639,7 +653,8 @@ void assign_scale(Output& output, Scalar coefficient, Input const& input)
   }
 
 #if UNI20_BACKEND_CUDA
-  if constexpr (detail::CudaPartitionedBlockTensor<Output> && detail::CudaPartitionedBlockTensor<Input> &&
+  if constexpr (detail::CudaPartitionedBlockTensor<Output> &&
+                detail::CudaPartitionedBlockTensor<block_tensor_type_t<decltype(input)>> &&
                 linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, decltype(factor)>)
   {
     if (detail::same_packed_layout(output, input))
@@ -720,8 +735,10 @@ template <MutableBlockTensorView Output, BlockTensorView Lhs, BlockTensorView Rh
            detail::CompatibleLinearOutputRepresentation<Output, Lhs, Rhs> &&
            ((!MutableAsyncBlockTensorView<Output> && !AsyncBlockTensorView<Lhs> && !AsyncBlockTensorView<Rhs>) ||
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Lhs> && AsyncBlockTensorView<Rhs>))
-void add(Output& output, Lhs const& lhs, Rhs const& rhs)
+void add(Output& output, Lhs const& left, Rhs const& right)
 {
+  auto const& lhs = detail::linear_source(left);
+  auto const& rhs = detail::linear_source(right);
   detail::require_compatible_block_tensor_values(output, lhs);
   detail::require_compatible_block_tensor_values(output, rhs);
   detail::require_stored_key_superset(output, lhs);
@@ -833,8 +850,9 @@ template <MutableBlockTensorView Output, BlockTensorView Input>
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
            ((!MutableAsyncBlockTensorView<Output> && !AsyncBlockTensorView<Input>) ||
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
-void add_inplace(Output& output, Input const& input)
+void add_inplace(Output& output, Input const& source)
 {
+  auto const& input = detail::linear_source(source);
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
   auto const p = detail::linear_output_precision(output, input);
@@ -845,7 +863,8 @@ void add_inplace(Output& output, Input const& input)
     return;
   }
 #if UNI20_BACKEND_CUDA
-  if constexpr (detail::CudaPartitionedBlockTensor<Output> && detail::CudaPartitionedBlockTensor<Input> &&
+  if constexpr (detail::CudaPartitionedBlockTensor<Output> &&
+                detail::CudaPartitionedBlockTensor<block_tensor_type_t<decltype(input)>> &&
                 linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, block_tensor_value_t<Output>>)
   {
     if (detail::same_packed_layout(output, input))
@@ -894,8 +913,9 @@ template <MutableBlockTensorView Output, class Scalar, BlockTensorView Input>
            detail::CompatibleLinearOutputRepresentation<Output, Input> &&
            ((!MutableAsyncBlockTensorView<Output> && !AsyncBlockTensorView<Input>) ||
             (MutableAsyncBlockTensorView<Output> && AsyncBlockTensorView<Input>))
-void axpy(Output& output, Scalar coefficient, Input const& input)
+void axpy(Output& output, Scalar coefficient, Input const& source)
 {
+  auto const& input = detail::linear_source(source);
   detail::require_compatible_block_tensor_values(output, input);
   detail::require_stored_key_superset(output, input);
   auto const p = detail::linear_output_precision(output, input);
@@ -909,7 +929,8 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
     return;
   }
 #if UNI20_BACKEND_CUDA
-  if constexpr (detail::CudaPartitionedBlockTensor<Output> && detail::CudaPartitionedBlockTensor<Input> &&
+  if constexpr (detail::CudaPartitionedBlockTensor<Output> &&
+                detail::CudaPartitionedBlockTensor<block_tensor_type_t<decltype(input)>> &&
                 linalg::cuda_partitioned_scale_scalars<block_tensor_value_t<Output>, decltype(factor)>)
   {
     if (detail::same_packed_layout(output, input))
@@ -953,7 +974,7 @@ void axpy(Output& output, Scalar coefficient, Input const& input)
 /// \details A selected generalized-diagonal output policy requires both inputs
 ///          to have generalized-diagonal block representations. The selected
 ///          storage must use the same execution mode as both inputs. Packed CUDA
-///          diagonals allocate the result in the left operand's resource domain.
+///          tensors allocate the result in the left operand's resource domain.
 ///          The sum has the common precision of the inputs. Inputs without a
 ///          precision give a sum without one.
 /// \throws std::invalid_argument If the symmetry or boundary values differ, or
@@ -999,12 +1020,15 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
   requires detail::CompatibleLinearInputs<Lhs, Rhs> && RealOrComplex<block_tensor_value_t<Lhs>> &&
                ((!AsyncBlockTensorView<Lhs> && !AsyncBlockTensorView<Rhs>) ||
                 (AsyncBlockTensorView<Lhs> && AsyncBlockTensorView<Rhs>))
-[[nodiscard]] auto inner_product_host(Lhs const& lhs, Rhs const& rhs) -> detail::linear_result_t<Lhs, Rhs>
+[[nodiscard]] auto inner_product_host(Lhs const& left, Rhs const& right) -> detail::linear_result_t<Lhs, Rhs>
 {
+  auto const& lhs = detail::linear_source(left);
+  auto const& rhs = detail::linear_source(right);
   detail::require_compatible_block_tensor_values(lhs, rhs);
   using value_type = detail::linear_result_t<Lhs, Rhs>;
 #if UNI20_BACKEND_CUBLAS
-  if constexpr (detail::CudaPartitionedBlockTensor<Lhs> && detail::CudaPartitionedBlockTensor<Rhs> &&
+  if constexpr (detail::CudaPartitionedBlockTensor<block_tensor_type_t<decltype(lhs)>> &&
+                detail::CudaPartitionedBlockTensor<block_tensor_type_t<decltype(rhs)>> &&
                 cublas::CublasLevelOneScalar<value_type>)
   {
     if (detail::same_packed_layout(lhs, rhs))
@@ -1093,10 +1117,11 @@ template <BlockTensorView Lhs, BlockTensorView Rhs>
 ///          combined in canonical key order.
 template <PlanarBlockTensor Tensor>
   requires RealOrComplex<block_tensor_value_t<Tensor>>
-[[nodiscard]] auto norm_host(Tensor const& tensor) -> make_real_t<block_tensor_value_t<Tensor>>
+[[nodiscard]] auto norm_host(Tensor const& source) -> make_real_t<block_tensor_value_t<Tensor>>
 {
+  auto const& tensor = detail::linear_source(source);
 #if UNI20_BACKEND_CUBLAS
-  if constexpr (detail::CudaPartitionedBlockTensor<Tensor> &&
+  if constexpr (detail::CudaPartitionedBlockTensor<block_tensor_type_t<decltype(tensor)>> &&
                 cublas::CublasLevelOneScalar<block_tensor_value_t<Tensor>>)
   {
     auto const size = tensor.storage().buffer().size();

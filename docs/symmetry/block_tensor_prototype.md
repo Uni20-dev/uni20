@@ -831,9 +831,12 @@ be uninitialized and IEEE NaNs would survive multiplication by zero.
 These operations work with owning tensors and borrowed `BlockTensorView`
 values. The storage policy determines whether blocks use immediate host
 access, deferred device access or independent async timelines. A returned
-sum preserves the input execution mode. For two packed CUDA diagonals,
-`add(lhs, rhs)` allocates the compressed result in the left operand's
-resource domain. Transfers between host and device are explicit.
+sum preserves the input execution mode. For matching packed CUDA storage,
+`add(lhs, rhs)` uses the left operand's resources and keeps diagonals compressed.
+CUDA linear operations accept `assume_exact` at matching scalar types.
+For different types, convert first, for example
+`add(at_precision<double>(assume_exact(a)), b)`.
+Transfers between host and device are explicit.
 
 All operands must have exactly equal symmetry, domain, and codomain values.
 Boundary labels and explicit duality therefore participate in compatibility.

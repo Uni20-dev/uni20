@@ -22,6 +22,8 @@ template <class S, class T>
 concept CanConvert = requires(T const& input) { at_precision<S>(input); };
 template <class A, class B>
 concept CanContract = requires(A const& a, B const& b) { contract(a, b); };
+template <class A, class B>
+concept CanAdd = requires(A const& a, B const& b) { add(a, b); };
 template <class O, class A, class B>
 concept CanWriteContract = requires(O& out, A const& a, B const& b) { contract(out, a, b); };
 
@@ -120,6 +122,39 @@ TEST_F(CudaBlockPrecision, PackedConversionAndProductsMatchHost)
   EXPECT_EQ(&converted.allocation_context(), &resources);
   expect_equal(converted, at_precision<double>(assume_exact(empty)));
   expect_equal(contract(assume_exact(none), b), contract(assume_exact(empty), y));
+}
+
+TEST_F(CudaBlockPrecision, LinearOperationsReadMarkedInputsAtTheirOwnPrecision)
+{
+  uni20::cuda::DeviceResources resources({.device = uni20::cuda::Device::get(ordinal), .stream_count = 2});
+  Matrix<double> x(sym, Codomain{leg}, Domain{leg}, {first, last});
+  Matrix<double> y(sym, Codomain{leg}, Domain{leg}, {first});
+  x.block(first)[0, 1] = 3.;
+  x.block(last)[0, 0] = -1.;
+  y.block(first)[0, 1] = -2.;
+  auto a = to_device(x, resources);
+  auto b = to_device(y, resources);
+  auto marked = assume_exact(a);
+  static_assert(!CanAdd<decltype(marked), DeviceMatrix<float>>);
+  auto out = add(marked, b);
+  EXPECT_EQ(&out.allocation_context(), &resources);
+  auto expected = add(x, y);
+  expect_equal(out, expected);
+  add_inplace(out, marked);
+  add_inplace(expected, x);
+  expect_equal(out, expected);
+  axpy(out, 2., assume_exact(b));
+  axpy(expected, 2., y);
+  expect_equal(out, expected);
+  assign_scale(out, -2., marked);
+  assign_scale(expected, -2., x);
+  expect_equal(out, expected);
+  copy(out, assume_exact(b));
+  copy(expected, y);
+  expect_equal(out, expected);
+  EXPECT_EQ(inner_product_host(marked, a), inner_product_host(x, x));
+  EXPECT_EQ(inner_product(b, marked)[], inner_product(y, x)[]);
+  EXPECT_EQ(norm_host(marked), norm_host(a));
 }
 
 TEST_F(CudaBlockPrecision, AlignedPayloadOffsetsChangeWithElementSize)
