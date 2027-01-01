@@ -11,6 +11,7 @@
 #include <uni20/backend/blas/blas_int.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/common/trace.hpp>
+#include <uni20/config.hpp>
 #include <uni20/core/scalar_concepts.hpp>
 #include <uni20/linalg/blas/mdspan_matrix.hpp>
 #include <uni20/linalg/blas/mdspan_vector.hpp>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -77,10 +79,10 @@ template <class FactorMdspan, class MatrixMdspan> consteval bool svd_factor_type
 }
 
 template <uni20::LapackScalar Scalar, class MatrixHandle, class ValueHandle>
-KernelAttempt run_gesvd(char jobu, char jobvt, std::size_t rank,
-                        uni20::linalg::blas::BlasWritableMatrix<Scalar, MatrixHandle> const& matrix,
-                        uni20::linalg::blas::BlasWritableVector<uni20::make_real_t<Scalar>, ValueHandle> const& values,
-                        Scalar* left, blas_int left_leading_dimension, Scalar* right, blas_int right_leading_dimension)
+KernelAttempt call_gesvd(char jobu, char jobvt, std::size_t rank,
+                         uni20::linalg::blas::BlasWritableMatrix<Scalar, MatrixHandle> const& matrix,
+                         uni20::linalg::blas::BlasWritableVector<uni20::make_real_t<Scalar>, ValueHandle> const& values,
+                         Scalar* left, blas_int left_leading_dimension, Scalar* right, blas_int right_leading_dimension)
 {
   using real_type = uni20::make_real_t<Scalar>;
   Scalar work_query{};
@@ -110,6 +112,62 @@ KernelAttempt run_gesvd(char jobu, char jobvt, std::size_t rank,
                          rwork.data());
   }
   return KernelAttempt::success;
+}
+
+// GESVD rotates rows of VT. A byte stride divisible by a large power of two
+// can concentrate those accesses in a few cache sets. Use an odd number of
+// cache lines per column for the affected providers and types.
+template <uni20::LapackScalar Scalar>
+constexpr std::optional<blas_int> gesvd_padded_stride(std::size_t rank, std::size_t cols, std::size_t rows,
+                                                      blas_int ldvt)
+{
+#if defined(UNI20_BLAS_VENDOR_OPENBLAS)
+  constexpr std::size_t period = uni20::Complex<Scalar> ? 4096 : 1024;
+#elif defined(UNI20_BLAS_VENDOR_BLIS)
+  constexpr std::size_t period = 1024;
+#else
+  constexpr std::size_t period = 0;
+#endif
+  if constexpr (period != 0 && (uni20::detail::has_builtin_lapack_real_backend_v<Scalar> ||
+                                uni20::detail::has_builtin_lapack_complex_backend_v<Scalar>))
+  {
+    // Very wide matrices can reduce to a square problem before the rotations.
+    if (rank >= 128 && cols / 2 < rank && ldvt % (period / sizeof(Scalar)) == 0)
+    {
+      constexpr std::size_t line = 64 / sizeof(Scalar);
+      return try_lapack_workspace_size(((rows + line - 1) / line) | 1, line);
+    }
+  }
+  return std::nullopt;
+}
+
+template <uni20::LapackScalar Scalar, class MatrixHandle, class ValueHandle>
+KernelAttempt run_gesvd(char jobu, char jobvt, std::size_t rank,
+                        uni20::linalg::blas::BlasWritableMatrix<Scalar, MatrixHandle> const& matrix,
+                        uni20::linalg::blas::BlasWritableVector<uni20::make_real_t<Scalar>, ValueHandle> const& values,
+                        Scalar* left, blas_int left_leading_dimension, Scalar* right, blas_int right_leading_dimension)
+{
+  bool const overwrite = jobvt == 'O';
+  auto const cols = static_cast<std::size_t>(matrix.cols);
+  auto const rows = jobvt == 'A' ? cols : rank;
+  auto const ldvt = overwrite ? matrix.leading_dimension : right_leading_dimension;
+  auto const padded = gesvd_padded_stride<Scalar>(rank, cols, rows, ldvt);
+  if (jobvt == 'N' || !padded)
+    return call_gesvd(jobu, jobvt, rank, matrix, values, left, left_leading_dimension, right, right_leading_dimension);
+
+  // For JOBVT='O', ask for a separate reduced factor and put it back in
+  // the input allocation only after the provider has finished using A.
+  auto const stride = static_cast<std::size_t>(*padded);
+  auto const size = try_size_product(stride, cols);
+  if (!size) return KernelAttempt::unsupported_shape;
+  std::vector<Scalar> scratch(*size);
+  auto const result = call_gesvd(jobu, overwrite ? 'S' : jobvt, rank, matrix, values, left, left_leading_dimension,
+                                 scratch.data(), *padded);
+  if (result != KernelAttempt::success) return result;
+  auto* destination = overwrite ? matrix.data : right;
+  for (std::size_t j = 0; j < cols; ++j)
+    std::copy_n(scratch.data() + j * stride, rows, destination + j * ldvt);
+  return result;
 }
 
 struct GesddAuxiliaryWorkspace

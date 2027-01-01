@@ -148,9 +148,9 @@ std::optional<DenseMatrix<W>> correction(Backend& backend, LuFactorization<F> co
   return result;
 }
 
-template <class Backend, class F, class W, class R>
-LuRefinementResult<W, R> run(Backend& backend, LuFactorization<F> const& factor, DenseMatrix<R> const& a,
-                             DenseMatrix<R> const& b, LuRefinementPrecision<F, W, R> p,
+template <class Backend, class F, class W, class R, HostMatrix A>
+LuRefinementResult<W, R> run(Backend& backend, LuFactorization<F> const& factor, A const& a,
+                             make_real_t<R> const& a_norm, DenseMatrix<R> const& b, LuRefinementPrecision<F, W, R> p,
                              RefinementOptions<make_real_t<R>> const& options, make_real_t<R> const& tolerance)
 {
   std::size_t n = a.extent(0), count = b.extent(1);
@@ -183,13 +183,13 @@ LuRefinementResult<W, R> run(Backend& backend, LuFactorization<F> const& factor,
     result.info = {.status = RefinementStatus::correction_failed, .solve_info = solve_info};
     return result;
   }
-  auto rx = pack<R>(*initial, p.residual, solve_info);
+  auto rx = pack_negative_transpose<R>(*initial, p.residual, solve_info);
   if (!rx)
   {
     result.info = conversion_failure(solve_info);
     return result;
   }
-  auto evaluated = evaluate(a, b, *rx, p.residual);
+  auto evaluated = evaluate(a, a_norm, b, std::move(*rx), p.residual);
   if (!evaluated.info.succeeded())
   {
     result.info = conversion_failure(evaluated.info);
@@ -238,13 +238,13 @@ LuRefinementResult<W, R> run(Backend& backend, LuFactorization<F> const& factor,
           changed[j] = changed[j] || value != (*next)[i, j];
           (*next)[i, j] = std::move(value);
         }
-    auto next_r = pack<R>(*next, p.residual, solve_info);
+    auto next_r = pack_negative_transpose<R>(*next, p.residual, solve_info);
     if (!next_r)
     {
       result.info = conversion_failure(solve_info);
       return result;
     }
-    auto next_evaluated = evaluate(a, b, *next_r, p.residual);
+    auto next_evaluated = evaluate(a, a_norm, b, std::move(*next_r), p.residual);
     if (!next_evaluated.info.succeeded())
     {
       result.info = conversion_failure(next_evaluated.info);
@@ -303,14 +303,14 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
   refinement_detail::require_working_precision(b, p.working, "right-hand side");
   LuRefinementResult<W, R> result;
   SolveInfo info;
-  auto av = refinement_detail::pack<R>(a, p.residual, info);
-  auto bv = av ? refinement_detail::pack<R>(b, p.residual, info) : std::nullopt;
-  if (!av || !bv)
+  auto a_norm = refinement_detail::coefficient_norm<R>(a, p.residual, info);
+  auto bv = info.succeeded() ? refinement_detail::pack<R>(b, p.residual, info) : std::nullopt;
+  if (!bv)
   {
     result.info = refinement_detail::conversion_failure(info);
     return result;
   }
-  return refinement_detail::run(backend, factor, *av, *bv, p, options, tolerance);
+  return refinement_detail::run(backend, factor, a, a_norm, *bv, p, options, tolerance);
 }
 
 /// \brief Factor at p.factor, then solve and refine with independently selected working/residual arithmetic.
@@ -336,10 +336,10 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
   refinement_detail::require_working_precision(b, p.working, "right-hand side");
   LuRefinementResult<W, R> result;
   SolveInfo info;
-  auto av = refinement_detail::pack<R>(a, p.residual, info);
-  auto bv = av ? refinement_detail::pack<R>(b, p.residual, info) : std::nullopt;
+  auto a_norm = refinement_detail::coefficient_norm<R>(a, p.residual, info);
+  auto bv = info.succeeded() ? refinement_detail::pack<R>(b, p.residual, info) : std::nullopt;
   auto af = bv ? refinement_detail::pack<F>(a, p.factor, info) : std::nullopt;
-  if (!av || !bv || !af)
+  if (!bv || !af)
   {
     result.info = refinement_detail::conversion_failure(info);
     return result;
@@ -350,7 +350,7 @@ template <KernelBackendSelector Backend, RealOrComplex F, RealOrComplex W, RealO
     result.info = {.status = RefinementStatus::factorization_failed, .solve_info = factor.info};
     return result;
   }
-  return refinement_detail::run(backend, *factor.factor, *av, *bv, p, options, tolerance);
+  return refinement_detail::run(backend, *factor.factor, a, a_norm, *bv, p, options, tolerance);
 }
 
 /// \brief Refine with the ordinary host backend selection for the factor scalar.
