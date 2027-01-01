@@ -92,7 +92,8 @@ concept TwoSiteSvdCenter =
     (block_tensor_domain_t<Tensor>::size() == 1) && (block_tensor_type_t<Tensor>::key_coordinate_count() == 4) &&
     (block_tensor_type_t<Tensor>::dense_block_order() == 2) && SplitBondSpace<split_codomain_space_t<Tensor, 0>> &&
     SplitPhysicalSpace<split_codomain_space_t<Tensor, 1>> && SplitPhysicalSpace<split_codomain_space_t<Tensor, 2>> &&
-    SplitBondSpace<split_domain_space_t<Tensor, 0>>;
+    SplitBondSpace<split_domain_space_t<Tensor, 0>> &&
+    requires(Tensor const& center) { block_svd(repartition<MorphismSide::Codomain, BoundaryEnd::Right>(center)); };
 
 template <SparseBlockStorage OutputStorage, BosonicAbelianBlockTensor Source>
 auto materialize_block_tensor_copy(Source const& source)
@@ -102,10 +103,13 @@ auto materialize_block_tensor_copy(Source const& source)
   using key_type = typename output_type::key_type;
   std::vector<key_type> keys(source.stored_keys().begin(), source.stored_keys().end());
   auto result = [&] {
-    if constexpr (requires {
-                    output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), keys,
-                                source.allocation_context());
-                  })
+    if constexpr (has_runtime_precision_v<block_tensor_value_t<Source>>)
+      return output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), std::move(keys),
+                         precision_of(source));
+    else if constexpr (requires {
+                         output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), keys,
+                                     source.allocation_context());
+                       })
       return output_type(uninitialized, source.symmetry(), source.codomain(), source.domain(), std::move(keys),
                          source.allocation_context());
     else
@@ -134,7 +138,7 @@ auto materialize_block_tensor_copy(Source const& source)
 /// \param batch_event Event identifying the per-charge factorization batch.
 /// \return Reusable decomposition whose spectrum may be selected repeatedly.
 template <detail::TwoSiteSvdCenter Center, class Measurements, class Event>
-  requires uni20::LapackScalar<block_tensor_value_t<Center>> && performance::BatchMeasurementPolicy<Measurements, Event>
+  requires performance::BatchMeasurementPolicy<Measurements, Event>
 [[nodiscard]] auto decompose_two_site_center(Center const& center, linalg::SvdOptions options,
                                              Measurements& measurements, Event batch_event)
 {
@@ -148,7 +152,6 @@ template <detail::TwoSiteSvdCenter Center, class Measurements, class Event>
 /// \param options Dense SVD vector options applied independently by charge.
 /// \return Reusable decomposition whose spectrum may be selected repeatedly.
 template <detail::TwoSiteSvdCenter Center>
-  requires uni20::LapackScalar<block_tensor_value_t<Center>>
 [[nodiscard]] auto decompose_two_site_center(Center const& center, linalg::SvdOptions options = {})
 {
   performance::NoMeasurements measurements;

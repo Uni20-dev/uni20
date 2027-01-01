@@ -43,12 +43,12 @@ template <class R, class Vertex> int locate(options const& o, outputs& out, Vert
   cut_options::write_counts(out.counts, frozen_counts, integer_labels);
 
   crossing_readings<R> readings(o.rings, o.rounds);
-  auto scans =
-      make_data_table("Spectroscopy by temperature and ring", p::data_table_options{.retain = p::retention::none},
-                      data_column<R>("temperature"), data_column<int>("log2_width"), data_column<int>("m"),
-                      data_column<std::optional<R>>("W"), data_column<std::optional<R>>("V"),
-                      data_column<std::optional<R>>("V2"), data_column<std::optional<R>>("X1"),
-                      data_column<R>("residual"), data_column<R>("discard_y"), data_column<R>("discard_x"));
+  auto scans = make_data_table(
+      "Spectroscopy by temperature and ring", p::data_table_options{.retain = p::retention::none},
+      data_column<R>("temperature"), data_column<int>("log2_width"), data_column<int>("m"),
+      data_column<std::optional<R>>("W"), data_column<std::optional<R>>("V"), data_column<std::optional<R>>("V2"),
+      data_column<std::optional<R>>("X1"), data_column<std::optional<R>>("residual"), data_column<R>("discard_y"),
+      data_column<R>("discard_x"));
   auto times =
       make_data_table("Temperature scan timings", data_column<R>("temperature"), data_column<double>("seconds"));
   out.additional(scans, "readings", out.multi);

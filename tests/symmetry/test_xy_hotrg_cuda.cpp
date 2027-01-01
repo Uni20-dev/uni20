@@ -67,10 +67,11 @@ TEST_F(XyHotrgCuda, TracesAndRestartedRingSpectraMatchHost)
                                      .momentum = twist ? hotrg::ring_momentum::zero : hotrg::ring_momentum::any};
       auto const reference = hotrg::block_ring_levels(t, blocks, group.qnum(0), sign, opts);
       auto const result = hotrg::block_ring_levels(device, blocks, group.qnum(0), sign, opts);
-      ASSERT_TRUE(reference.converged);
-      ASSERT_TRUE(result.converged);
+      ASSERT_TRUE(reference.all_converged());
+      ASSERT_TRUE(result.all_converged());
       EXPECT_EQ(result.dimension, reference.dimension);
-      EXPECT_LT(result.residual, 1e-9);
+      ASSERT_TRUE(result.max_residual());
+      EXPECT_LT(*result.max_residual(), 1e-9);
       ASSERT_EQ(result.eigenvalues.size(), 1U);
       EXPECT_NEAR(result.eigenvalues.front(), reference.eigenvalues.front(), 1e-10);
       if (!twist && blocks == 3)

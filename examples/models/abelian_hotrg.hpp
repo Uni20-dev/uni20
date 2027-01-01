@@ -1195,12 +1195,42 @@ struct ring_options
 template <uni20::Real R> struct ring_spectrum
 {
     std::vector<R> eigenvalues = {}; ///< Real parts, in descending order of modulus.
-    R residual = R(0);               ///< Largest Ritz residual bound among them over the largest modulus.
-    R imaginary = R(0);              ///< Largest |Im| among them over the largest modulus.
-    bool converged = false;          ///< Every returned eigenvalue met the tolerance.
-    idx dimension = 0;               ///< Dimension of the charge sector.
-    idx applications = 0;            ///< Ring applications spent.
+    /// \brief Ritz bounds divided by the largest modulus, in eigenvalue order.
+    ///        Empty entries indicate dense levels or a nonzero bound with zero scale.
+    std::vector<std::optional<R>> residuals = {};
+    std::vector<bool> converged = {}; ///< Solver decision for each level. Dense levels always pass.
+    R imaginary = R(0);               ///< Largest |Im| among them over the largest modulus.
+    idx dimension = 0;                ///< Dimension of the charge sector.
+    idx applications = 0;             ///< Ring applications spent.
+
+    /// \brief Whether the sector returned at least one level and every returned level passed.
+    [[nodiscard]] bool all_converged() const
+    {
+      return !converged.empty() && std::ranges::all_of(converged, [](bool passed) { return passed; });
+    }
+
+    /// \brief Largest relative bound, optionally including a maximum from earlier sectors.
+    ///        An unavailable bound in any sector leaves the maximum empty.
+    [[nodiscard]] std::optional<R> max_residual(std::optional<R> largest = R(0)) const
+    {
+      for (auto const& residual : residuals)
+      {
+        if (!largest || !residual) return std::nullopt;
+        *largest = std::max(*largest, *residual);
+      }
+      return largest;
+    }
 };
+
+namespace detail
+{
+template <uni20::Real R> std::optional<R> relative_ring_residual(R bound, R largest_modulus)
+{
+  if (bound == R(0)) return R(0);
+  if (largest_modulus == R(0)) return std::nullopt;
+  return bound / largest_modulus;
+}
+} // namespace detail
 
 /// \brief The leading eigenvalues of the ring of two or three tensors in one charge sector.
 /// \details The transfer matrix of a periodic strip `blocks` coarse tensors wide, applied to a
@@ -1295,23 +1325,20 @@ template <uni20::Real R, class Storage>
       return uni20::krylov::real_nonsymmetric_arnoldi_restarted_standard<R>(ops, start, params);
     });
 
-    auto modulus = [](uni20::complex<R> const& z) { return sqrt(z.real() * z.real() + z.imag() * z.imag()); };
     std::vector<std::size_t> order(result.eigenvalues.size());
     for (std::size_t i = 0; i < order.size(); ++i)
       order[i] = i;
-    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-      return modulus(result.eigenvalues[a]) > modulus(result.eigenvalues[b]);
-    });
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return abs(result.eigenvalues[a]) > abs(result.eigenvalues[b]); });
     out.applications = static_cast<idx>(result.matvec_count);
-    out.converged = !order.empty() && result.converged_count == static_cast<int>(order.size());
     if (order.empty()) return out;
-    R const top = modulus(result.eigenvalues[order[0]]);
+    R const top = abs(result.eigenvalues[order.front()]);
     for (std::size_t i : order)
     {
       out.eigenvalues.push_back(result.eigenvalues[i].real());
-      if (!(top > R(0))) continue;
-      out.residual = std::max(out.residual, result.residual_bounds[i] / top);
-      out.imaginary = std::max(out.imaginary, abs(result.eigenvalues[i].imag()) / top);
+      out.residuals.push_back(detail::relative_ring_residual(result.residual_bounds[i], top));
+      out.converged.push_back(result.converged[i]);
+      if (top > R(0)) out.imaginary = std::max(out.imaginary, abs(result.eigenvalues[i].imag()) / top);
     }
     return out;
   };

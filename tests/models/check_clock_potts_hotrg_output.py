@@ -91,6 +91,16 @@ with tempfile.TemporaryDirectory() as tmp:
     # changed this eigenvalue by 93% and lost the second level.
     assert math.isclose(charge_one("fp32"), charge_one("fp64"), rel_tol=2e-2)
 
+    # Small levels can fail the Ritz test after the leading level has converged.
+    # The exact number resolved depends on the floating-point kernels.
+    flow = named("--model=potts", "--q=3", "--temperature=0.8", "--precision=fp32", "--bond=10",
+                 "--rounds=4", "--rings=2", "--levels=8")
+    sectors = {}
+    for row in rows(flow["levels"]):
+        sectors.setdefault((row["log2_width"], row["charge"]), []).append(row)
+    assert any(group[0]["converged"] and not row["converged"] and row["residual"] != group[0]["residual"]
+               for group in sectors.values() for row in group[1:]), sectors
+
     # The two-state models have an exact value at every width; the torus is not the plane,
     # so the difference is not asserted.
     for model in ("clock", "potts"):

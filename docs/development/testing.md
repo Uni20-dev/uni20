@@ -81,9 +81,10 @@ another PR's branch. The CI workflow runs only for pull requests based on
 `main`.
 Add each new CI job to the aggregate job's `needs` list so its failures reach
 the required check. Give each new build job the same `timeout-minutes` as the
-others. Install its packages with `scripts/ci-apt-install.sh PACKAGE...`
-in a step limited to 25 minutes, as the existing jobs and the documentation
-workflows do.
+others, 120. The wide-scalar jobs take longest and have 180, because a slow
+GitHub runner can need more than two hours for them. Install packages with
+`scripts/ci-apt-install.sh PACKAGE...` in a step limited to 25 minutes, as the
+existing jobs and the documentation workflows do.
 
 - **Each attempt has its own time limits:** two minutes for `apt-get update`
   and six minutes for the install.

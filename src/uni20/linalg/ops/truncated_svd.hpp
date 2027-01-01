@@ -167,22 +167,24 @@ template <uni20::Real Real, class ValueAt>
 
   if (policy.singular_value_cutoff)
   {
+    auto const cutoff = spectral_threshold(*policy.singular_value_cutoff, available_rank, value_at);
     std::size_t cutoff_rank = 0;
-    while (cutoff_rank < available_rank && value_at(cutoff_rank) >= *policy.singular_value_cutoff)
+    while (cutoff_rank < available_rank && value_at(cutoff_rank) >= cutoff)
       ++cutoff_rank;
     retained_rank = std::max(retained_rank, cutoff_rank);
   }
 
   if (policy.normalized_squared_singular_value_cutoff)
   {
+    auto const cutoff = spectral_threshold(*policy.normalized_squared_singular_value_cutoff, available_rank, value_at);
     std::size_t cutoff_rank = 0;
     if (total_scaled_squared_norm == real_type{})
     {
-      if (*policy.normalized_squared_singular_value_cutoff == real_type{}) cutoff_rank = available_rank;
+      if (cutoff == real_type{}) cutoff_rank = available_rank;
     }
     else
     {
-      real_type const threshold = *policy.normalized_squared_singular_value_cutoff * total_scaled_squared_norm;
+      real_type const threshold = cutoff * total_scaled_squared_norm;
       while (cutoff_rank < available_rank && scaled_squares[cutoff_rank] >= threshold)
         ++cutoff_rank;
     }
@@ -194,7 +196,8 @@ template <uni20::Real Real, class ValueAt>
     std::size_t error_rank = 0;
     if (total_scaled_squared_norm != real_type{})
     {
-      real_type const maximum_discarded = *policy.maximum_discarded_weight * total_scaled_squared_norm;
+      real_type const maximum_discarded =
+          spectral_threshold(*policy.maximum_discarded_weight, available_rank, value_at) * total_scaled_squared_norm;
       while (error_rank < available_rank && discarded_scaled_squares[error_rank] > maximum_discarded)
         ++error_rank;
     }

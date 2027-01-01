@@ -1,5 +1,9 @@
 #pragma once
 
+// Keep a caller's <complex.h> macro out of template parameter lists.
+#pragma push_macro("I")
+#undef I
+
 #include <uni20/linalg/dispatch_diagnostics.hpp>
 #include <uni20/linalg/elementwise_functions.hpp>
 #include <uni20/linalg/operation_tags.hpp>
@@ -35,6 +39,8 @@
 #include <uni20/tensor/copy.hpp>
 #include <uni20/tensor/reductions.hpp>
 #include <uni20/tensor/transform.hpp>
+
+#pragma pop_macro("I")
 
 namespace uni20::linalg
 {

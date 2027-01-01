@@ -695,6 +695,20 @@ transposed product can use `C` for A and needs no gather. Callers can request
 `LayoutRepair<BlasBackend>{.use_native_conjugation = false}` explicitly to
 exercise the portable gather even when the library supports `R`.
 
+For fixed-output host `gemm`, `add_product` and contractions that lower to
+one GEMM, an input with a different BLAS scalar type also needs a gather.
+The gather converts each entry to the output type once, even for compact
+inputs. The scratch budget and transfer counts use the output element size.
+The usual [precision checks](../tensor/precision_policy.md) apply before
+dispatch. A narrower input needs `assume_exact`. Uniform batches and looped
+contractions keep their existing same-type repair rule.
+
+The CPU reference product also converts both inputs to the output type
+before multiplying. BLAS can accumulate in a different order, so the last
+bits can differ. For a residual that needs more precision, choose a result
+with enough bits and mark stored operands explicitly. This repair does
+not apply to runtime-precision arithmetic.
+
 A gather reads through the input accessor, applying conjugation once.
 The kernel checks all prospective descriptors and the combined scratch size
 before copying. It gathers a staged C only for nonzero beta and scatters the

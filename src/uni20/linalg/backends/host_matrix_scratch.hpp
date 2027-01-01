@@ -20,7 +20,8 @@ using ScratchExtents =
     dextents<std::conditional_t<std::is_signed_v<typename Matrix::index_type>, std::ptrdiff_t, std::size_t>, 2>;
 
 // Charge a compact allocation without overflowing either the product or the running total.
-template <class Matrix> KernelAttempt admit_matrix(Matrix const& matrix, std::size_t& remaining)
+template <class Matrix, class Scalar = typename Matrix::value_type>
+KernelAttempt admit_matrix(Matrix const& matrix, std::size_t& remaining)
 {
   if (!matrix.mapping().is_unique()) return KernelAttempt::unsupported_layout;
   if (!::uni20::blas::is_valid_blas_int(::uni20::blas::try_blas_int(matrix.extent(0))) ||
@@ -28,9 +29,8 @@ template <class Matrix> KernelAttempt admit_matrix(Matrix const& matrix, std::si
     return KernelAttempt::unsupported_shape;
   auto const rows = static_cast<std::size_t>(matrix.extent(0));
   auto const cols = static_cast<std::size_t>(matrix.extent(1));
-  if (rows && cols > remaining / sizeof(typename Matrix::value_type) / rows)
-    return KernelAttempt::scratch_limit_exceeded;
-  remaining -= rows * cols * sizeof(typename Matrix::value_type);
+  if (rows && cols > remaining / sizeof(Scalar) / rows) return KernelAttempt::scratch_limit_exceeded;
+  remaining -= rows * cols * sizeof(Scalar);
   return KernelAttempt::success;
 }
 
@@ -39,16 +39,14 @@ template <class Matrix> auto compact_mapping(Matrix const& matrix)
   return layout_left::mapping<ScratchExtents<Matrix>>(ScratchExtents<Matrix>(matrix.extent(0), matrix.extent(1)));
 }
 
-template <class Matrix> auto compact_descriptor(Matrix const& matrix)
+template <class Matrix, class Scalar = typename Matrix::value_type> auto compact_descriptor(Matrix const& matrix)
 {
-  using Scalar = typename Matrix::value_type;
   using Probe = mdspec<Scalar, ScratchExtents<Matrix>, layout_left, default_accessor<Scalar>, std::nullptr_t>;
   return Probe(nullptr, compact_mapping(matrix), {});
 }
 
 // Scratch is allocated only after the complete operation plan has passed its provider probe and budget.
-template <class Matrix> class MatrixScratch {
-    using T = typename Matrix::value_type;
+template <class Matrix, class T = typename Matrix::value_type> class MatrixScratch {
     using Extents = ScratchExtents<Matrix>;
 
   public:

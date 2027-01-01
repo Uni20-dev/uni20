@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 namespace uni20
 {
@@ -26,13 +27,86 @@ template <PlanarBlockTensor Input> [[nodiscard]] Precision precision_of(Input co
 
 namespace detail
 {
+// Borrow owners and lvalue views. Keep a temporary mapped descriptor alive
+// without copying the numerical payload or constructing a second key table.
+template <class Source> class StoredBlocks {
+    using Base = block_tensor_type_t<Source>;
+
+  public:
+    using borrowed_block_tensor_view_tag = void;
+    using value_type = block_tensor_value_t<Base>;
+    using element_type = value_type const;
+    using category_type = block_tensor_category_t<Base>;
+    using key_type = block_tensor_key_t<Base>;
+    using storage_policy = typename Base::storage_policy;
+    using storage_type = typename Base::storage_type;
+    using backend_selector_type = typename Base::backend_selector_type;
+    using codomain_type = block_tensor_codomain_t<Base>;
+    using domain_type = block_tensor_domain_t<Base>;
+
+    explicit StoredBlocks(Source source) : source_(std::forward<Source>(source)) {}
+
+    static constexpr auto order() { return Base::order(); }
+    static constexpr auto key_coordinate_count() { return Base::key_coordinate_count(); }
+    static constexpr auto dense_block_order() { return Base::dense_block_order(); }
+    static constexpr auto backend_selector() { return Base::backend_selector(); }
+    auto symmetry() const { return source_.symmetry(); }
+    auto const& codomain() const { return source_.codomain(); }
+    auto const& domain() const { return source_.domain(); }
+    auto stored_block_count() const { return source_.stored_block_count(); }
+    auto stored_keys() const { return source_.stored_keys(); }
+    auto const& stored_source() const { return source_; }
+    auto block_by_ordinal(std::size_t ordinal) const
+    {
+      auto block = source_.block_by_ordinal(ordinal);
+      return assume_exact(block);
+    }
+    auto block(key_type const& key) const
+    {
+      auto block = source_.block(key);
+      return assume_exact(block);
+    }
+    auto precision_source() const
+    {
+      if constexpr (has_runtime_precision_v<value_type>)
+        return detail::precision_source<value_type>{stored_precision};
+      else
+        return detail::precision_source<value_type>{};
+    }
+    auto default_precision() const { return Precision::exact(); }
+    auto default_precision_if_set() const { return stored_precision.default_precision_if_set(); }
+
+  private:
+    Source source_;
+};
+
 template <BlockTensorView Input> void require_block_precision(Input const& input, Precision p)
 {
-  if constexpr (requires { input.default_precision_if_set(); })
+  if constexpr (AssumedExactTensor<block_tensor_const_block_t<Input>>)
+    return require_stored_precision<block_tensor_const_block_t<Input>>(p);
+  else if constexpr (FixedFloating<block_tensor_value_t<Input>>)
+    return require_rounding(native_precision<block_tensor_value_t<Input>>(), p, "block tensor");
+  else if constexpr (requires { input.default_precision_if_set(); })
     if (auto declared = input.default_precision_if_set()) return require_rounding(*declared, p, "block tensor");
   for (std::size_t i = 0; i < input.stored_block_count(); ++i)
     require_tensor_precision(input.block_by_ordinal(i), p, "block tensor");
 }
+
+// Native complex operators require matching component types. Deduce the
+// arithmetic type from the real components before checking input precision.
+template <class Op, class L, class R> struct block_binary_result : std::invoke_result<Op, L, R>
+{};
+
+template <class Op, FixedFloating L, FixedFloating R>
+  requires(is_complex_v<L> || is_complex_v<R>)
+struct block_binary_result<Op, L, R>
+{
+    using type = complex<std::common_type_t<make_real_t<L>, make_real_t<R>>>;
+};
+
+template <class Op, class L, class R>
+using block_binary_result_t =
+    std::remove_cvref_t<typename block_binary_result<Op, block_tensor_value_t<L>, block_tensor_value_t<R>>::type>;
 
 // Scalar promotion determines a fixed result's arithmetic type. Runtime result
 // precision instead comes from the logical input defaults or an explicit request.
@@ -49,6 +123,9 @@ template <class S, BlockTensorView... Inputs>
   {
     auto p = Precision::exact();
     ((p = common_precision(p, precision_of(inputs))), ...);
+    if constexpr ((AssumedExactTensor<block_tensor_const_block_t<Inputs>> || ...))
+      if (p.is_exact())
+        throw std::invalid_argument("assume_exact: supply a finite precision or use at_precision(x, p) first");
     return p;
   }
   else
@@ -94,4 +171,17 @@ template <MutableBlockTensorView Output> void declare_block_output_precision(Out
   }
 }
 } // namespace detail
+
+/// \brief Read a host block tensor at a later operation's finite precision.
+/// \pre The source and its numerical storage outlive the view. A temporary
+///      borrowed descriptor may be passed directly.
+template <ImmediateBlockTensorView Input>
+  requires HostReadableMdspec<tensor_mdspec_t<block_tensor_const_block_t<Input>>> &&
+           (std::is_lvalue_reference_v<Input &&> || BorrowedBlockTensorView<Input>)
+[[nodiscard]] auto assume_exact(Input&& input)
+{
+  using Source = std::conditional_t<std::is_lvalue_reference_v<Input&&>, block_tensor_type_t<Input> const&,
+                                    block_tensor_type_t<Input>>;
+  return detail::StoredBlocks<Source>(std::forward<Input>(input));
+}
 } // namespace uni20

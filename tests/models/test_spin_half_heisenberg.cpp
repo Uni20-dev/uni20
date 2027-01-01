@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -245,6 +247,44 @@ TEST(SpinHalfHeisenbergModelTest, ConvergesAnUntruncatedLengthFourDmrgRun)
   }
   EXPECT_GT(scheduler.batch_calls, 0);
   EXPECT_GT(scheduler.maximum_batch_size, 1);
+}
+
+TEST(SpinHalfHeisenbergModelTest, ComplexSweepStartsTheReturnTripInAZeroMode)
+{
+  using S = uni20::complex<double>;
+  namespace model = uni20::models;
+  namespace tn = uni20::tensor_network;
+  auto const local = model::make_spin_half_u1_site();
+  auto mps = model::make_neel_product_mps<S>(2, local);
+  auto mpo = model::make_spin_half_heisenberg_mpo<S>(2, local);
+
+  // Close the open channels with 1/4 - Sz Sz - (u S+ S- + conj(u) S- S+)/2.
+  // Its neutral sector is a rank-one projector. The return sweep starts
+  // with the zero mode computed on the first pass.
+  S const u{std::cos(1.1), std::sin(1.1)};
+  std::vector<model::detail::MpoCoefficient<S>> terms;
+  model::detail::append_mpo_coefficient(terms, 0, 0, 0, 0, S{0.25});
+  model::detail::append_mpo_coefficient(terms, 0, 1, 1, 0, S{0.25});
+  model::detail::append_sm(terms, 1, 0, -0.5 * u);
+  model::detail::append_sp(terms, 2, 0, -0.5 * uni20::conj(u));
+  model::detail::append_sz(terms, 3, 0, S{-1});
+  auto const& last = mpo.site(1);
+  using Site = model::SpinHalfU1Mpo<S>::site_type;
+  std::vector<Site::key_type> keys;
+  for (auto const& term : terms)
+    keys.push_back(term.key);
+  Site closing(local.symmetry, last.codomain(), last.domain(), std::move(keys));
+  for (auto const& term : terms)
+    closing.block(term.key)[] = term.value;
+  mpo.replace_site(1, std::move(closing));
+
+  tn::MpoEnvironmentCache cache(mps, mpo, 0, 0);
+  tn::TwoSiteDmrgRunOptions<double> options;
+  options.maximum_sweeps = 2;
+  auto const result = tn::run_two_site_dmrg(mps, mpo, cache, options);
+  ASSERT_EQ(result.sweeps.size(), 2u);
+  for (auto const& sweep : result.sweeps)
+    EXPECT_NEAR(sweep.terminal_local_energy, 0.0, 1e-12);
 }
 
 TEST(SpinHalfHeisenbergModelTest, InstallsBothSchmidtPartnersAtBondOne)

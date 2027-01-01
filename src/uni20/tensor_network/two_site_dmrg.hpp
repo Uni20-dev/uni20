@@ -19,7 +19,6 @@
 #include <uni20/tensor_network/two_site_split.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -50,7 +49,7 @@ template <uni20::Real Real> struct TwoSiteDmrgOptions
 
 /// \brief Policies for an alternating finite-chain two-site DMRG run.
 /// \details One sweep is one complete directional traversal. A zero energy
-///          tolerance selects `100 * numeric_limits<Real>::epsilon()`.
+///          tolerance selects `100 * numeric_limits<Real>::epsilon(p)`.
 /// \tparam Real Real component type of the MPS scalar.
 template <uni20::Real Real> struct TwoSiteDmrgRunOptions
 {
@@ -210,6 +209,8 @@ namespace detail
 /// \tparam Scalar Numerical center element type.
 template <class Storage, class Scalar>
 concept TwoSiteCenterStorageFor =
+    krylov::LanczosScalar<Scalar> &&
+    (!ImmediateLocalBlockStorageFor<Storage, Scalar, 4, 2> || uni20::detail::HostSectorSvdScalar<Scalar>) &&
     LocalBlockStorageFor<Storage, std::remove_cv_t<Scalar>, 4, 2> && !DiagonalBlockStorage<Storage> &&
     !AsyncLocalBlockStorageFor<Storage, std::remove_cv_t<Scalar>, 4, 2>;
 
@@ -246,10 +247,12 @@ template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BosonicAbe
   auto output = [&] {
     if constexpr (CompleteBlockStorage<OutputStorage>)
     {
-      if constexpr (requires {
-                      output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(),
-                                  input.allocation_context());
-                    })
+      if constexpr (has_runtime_precision_v<block_tensor_value_t<Input>>)
+        return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), precision_of(input));
+      else if constexpr (requires {
+                           output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(),
+                                       input.allocation_context());
+                         })
         return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(),
                            input.allocation_context());
       else
@@ -264,10 +267,13 @@ template <BlockTensorStorage OutputStorage, bool StoreAllLegalBlocks, BosonicAbe
         else
           return std::vector<key_type>(input.stored_keys().begin(), input.stored_keys().end());
       }();
-      if constexpr (requires {
-                      output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), keys,
-                                  input.allocation_context());
-                    })
+      if constexpr (has_runtime_precision_v<block_tensor_value_t<Input>>)
+        return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), std::move(keys),
+                           precision_of(input));
+      else if constexpr (requires {
+                           output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), keys,
+                                       input.allocation_context());
+                         })
         return output_type(uninitialized, input.symmetry(), input.codomain(), input.domain(), std::move(keys),
                            input.allocation_context());
       else
@@ -367,17 +373,14 @@ inline auto opposite_dmrg_direction(MpsSweepDirection direction) -> MpsSweepDire
                                                        : MpsSweepDirection::left_to_right;
 }
 
-template <uni20::Real Real> auto dmrg_abs(Real value) -> Real
-{
-  using std::abs;
-  return abs(value);
-}
-
 template <uni20::Real Real> auto terminal_energies_converged(Real previous, Real current, Real tolerance) -> bool
 {
-  Real const effective_tolerance = tolerance > Real{} ? tolerance : Real{100} * uni20::numeric_limits<Real>::epsilon();
-  Real const scale = std::max({Real{1}, dmrg_abs(previous), dmrg_abs(current)});
-  return dmrg_abs(current - previous) <= effective_tolerance * scale;
+  // The user specifies the threshold by its stored value at any precision.
+  auto const p = precision_of(current);
+  Real const effective_tolerance = tolerance > Real{} ? scalar_at_precision<Real>(assume_exact(tolerance), p)
+                                                      : Real{100} * uni20::numeric_limits<Real>::epsilon(p);
+  Real const scale = std::max({Real{1}, uni20::math::abs(previous), uni20::math::abs(current)});
+  return uni20::math::abs(current - previous) <= effective_tolerance * scale;
 }
 
 template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
@@ -461,7 +464,9 @@ auto solve_two_site_ground_state(Center const& initial, EffectiveHamiltonian eff
                                  DmrgLanczosOptions<Real> const& options, Measurements& measurements)
 {
   using scalar_type = block_tensor_value_t<Center>;
-  auto solve = [&](auto& ops) { return dmrg_lanczos_ground_state<scalar_type>(ops, initial, options); };
+  auto solve = [&](auto& ops) {
+    return dmrg_lanczos_ground_state<scalar_type>(ops, initial, options, precision_of(initial));
+  };
 
   krylov::BlockTensorMatrixFreeOps ops(initial, std::move(effective_hamiltonian));
   if constexpr (performance::measurement_level_v<Measurements> == performance::MeasurementLevel::none)
@@ -512,9 +517,6 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
 {
   using scalar_type = typename MpsChain::value_type;
   using real_type = make_real_t<scalar_type>;
-  static_assert(uni20::LapackRealOrComplex<scalar_type>,
-                "two-site DMRG requires a real or complex scalar with LAPACK support");
-
   detail::validate_two_site_dmrg_direction(direction);
   detail::validate_two_site_dmrg_options(options);
   if (!cache.is_attached_to(mps, mpo))
@@ -699,9 +701,10 @@ template <class MpsChain, class MpoChain, SparseBlockStorage EnvironmentStorage,
     {
       auto steps = sweep_two_site_dmrg(mps, mpo, cache, direction, options.bond_options, measurements, center_storage);
       auto const& terminal = steps.back();
-      real_type maximum_discarded_weight{};
+      auto const p = precision_of(terminal.local_energy);
+      auto maximum_discarded_weight = scalar_at_precision<real_type>(0, p);
       std::size_t maximum_bond_dimension = 0;
-      real_type maximum_residual_bound{};
+      auto maximum_residual_bound = scalar_at_precision<real_type>(0, p);
       int total_iteration_count = 0;
       int total_matvec_count = 0;
       for (auto const& step : steps)
@@ -721,7 +724,7 @@ template <class MpsChain, class MpoChain, SparseBlockStorage EnvironmentStorage,
       {
         if (previous_terminal_energy)
         {
-          energy_change = detail::dmrg_abs(terminal.local_energy - *previous_terminal_energy);
+          energy_change = uni20::math::abs(terminal.local_energy - *previous_terminal_energy);
           converged = detail::terminal_energies_converged(*previous_terminal_energy, terminal.local_energy,
                                                           options.energy_tolerance);
         }

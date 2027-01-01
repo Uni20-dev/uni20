@@ -209,8 +209,8 @@ double leading_ring_deviation(hotrg::site_tensor<double> const& t, int blocks, i
   auto const ring =
       hotrg::block_ring_levels(t, blocks, group.qnum(charge), twist ? group.twist_sign() : hotrg::charge_sign{},
                                hotrg::ring_options{.count = 2});
-  if (ring.eigenvalues.size() != 2 || dense_any.size() < 2 || ring.dimension != dense_any.size() || !ring.converged ||
-      !(ring.residual <= arnoldi_stop))
+  if (ring.eigenvalues.size() != 2 || dense_any.size() < 2 || ring.dimension != dense_any.size() ||
+      !ring.all_converged() || !(ring.max_residual().value_or(1.0) <= arnoldi_stop))
     return std::numeric_limits<double>::infinity();
   double const scale = std::abs(dense_any[0]);
   double const tolerance = ring_bound * scale;
@@ -491,8 +491,8 @@ int run_checks(outputs& out)
           auto const expected = reference::ring_levels_reference(t, blocks, charge, twist, true);
           auto const levels = hotrg::block_ring_levels(t, blocks, group.qnum(charge),
                                                        twist ? group.twist_sign() : hotrg::charge_sign{}, zero);
-          if (levels.eigenvalues.size() != 3 || expected.size() < 3 || !levels.converged ||
-              !(levels.residual <= arnoldi_stop))
+          if (levels.eigenvalues.size() != 3 || expected.size() < 3 || !levels.all_converged() ||
+              !(levels.max_residual().value_or(1.0) <= arnoldi_stop))
           {
             worst = std::numeric_limits<double>::infinity();
             continue;
@@ -546,7 +546,7 @@ int run_checks(outputs& out)
     {
       auto const& read = ring[static_cast<std::size_t>(charge)];
       auto const expected = reference::ring_levels_reference(t, 2, charge, false, true);
-      converged = converged && read.converged && read.residual.value_or(1.0) <= arnoldi_stop;
+      converged = converged && read.all_converged() && read.max_residual().value_or(1.0) <= arnoldi_stop;
       if (read.eigenvalues.size() != defaults.levels || expected.size() < defaults.levels)
       {
         worst = std::numeric_limits<double>::infinity();

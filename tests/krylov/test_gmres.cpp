@@ -180,6 +180,27 @@ UNI20_PRECISION_TEST_FOR(Gmres, FailedCandidateKeepsLastDiagnosedIterate, Krylov
   expect_error_at_most(info.residual->norm, math::sqrt(C::real(5) / C::real(4)), C::real(8) * C::epsilon());
 }
 
+UNI20_PRECISION_TEST_FOR(Gmres, RejectsNegativeSelfProduct, KrylovCases::All)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using S = typename C::scalar_type;
+  using V = DenseHostVector<S>;
+  struct Ops : DenseHostVectorOps<S>
+  {
+      using DenseHostVectorOps<S>::DenseHostVectorOps;
+      R norm(V const&) = delete;
+      S inner_product(V const& x, V const& y)
+      {
+        return uni20::conj(x.values[0]) * y.values[0] - uni20::conj(x.values[1]) * y.values[1];
+      }
+  };
+  Ops ops(2, {C::scalar(1), C::scalar(0), C::scalar(0), C::scalar(1)});
+  V x{{C::scalar(0), C::scalar(0)}}, b{{C::scalar(0), C::scalar(1)}};
+  EXPECT_THROW(gmres_with_info<S>(ops, ops, x, b, {}, C::precision()), std::invalid_argument);
+  EXPECT_EQ(ops.matvec_count(), 0);
+}
+
 TEST(Gmres, NaNInnerProductDoesNotMasqueradeAsZeroNorm)
 {
   struct Ops

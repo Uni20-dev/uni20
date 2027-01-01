@@ -52,6 +52,12 @@ MPFR and MPC cases use 128 and 256 bits.
 | Arnoldi | no | MPLAPACK | no |
 | Projected exponential actions | no | MPLAPACK | no |
 
+The separate `uni20_models_tests` suite checks four-site U(1) sweeps with
+`float80`, complex `float80` when its SVD is available, and both MPFR and
+MPC at 128 and 256 bits. The 256-bit three-site test limits the bond dimension to
+one and checks the discarded weight against `(1 - 1/sqrt(5))/2` in both
+directions. These tests require the corresponding MPLAPACK kernels.
+
 ## Native Solver Coverage
 
 This table records the ordinary default-build coverage for `s`, `d`, `c`, and
@@ -202,18 +208,29 @@ matrix-vector products on a four-site open chain in the one-down-spin sector
 with dense diagonalization and the exact energy $-1/4-\sqrt{2}/2$.
 It also checks the normalized vector and its residual. This exercises the
 local eigensolver independently of MPS/MPO contractions and truncation.
+The graded Hermitian test checks the imaginary part of later projected
+diagonals and rejects a non-Hermitian diagonal at each scale. The breakdown
+test puts a small coupling after a much larger diagonal and checks the
+iteration count across the same scales.
 
 `KrylovRange` tests basis directions and Ritz values from subnormal
 starts through magnitudes close to the largest finite value. It covers
 both norm interfaces, singular mass matrices, the Euclidean retry for
 a start with an unrepresentable metric norm, and subnormal residuals.
 For non-diagonal mass matrices the tests cover overflow with opposite
-signs and a positive squared norm that rounds negative. An eight-node
+signs and a positive squared norm that rounds negative. In every Lanczos
+precision a dense rank-one metric exercises cancellation in the application
+of the metric itself. An indefinite metric must reject a negative residual
+square with either norm interface and with a fused metric product. An eight-node
 finite-element test uses a backend `metric_inner_product` and checks
 both ends of the spectrum against the sine modes, with direct and
 shift-invert operators across the exponent range.
 The fixed-precision cases also check both shift signs, implicit QR
 similarity and the unit floor in the departure from normality.
+The projected action tests distinguish overflow in the exponential at exact
+breakdown, overflow in the error estimate with a finite action and overflow
+during reconstruction with finite coefficients. Both norm interfaces cover
+the throwing and status-returning modes.
 Across all twelve scalar cases, `TaylorNonfiniteIteratesRespectThrowOption`
 checks both norm interfaces with an invalid initial vector, a NaN
 matrix-vector product and an overflowing action. For the wider exponent

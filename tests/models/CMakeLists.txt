@@ -1,6 +1,7 @@
 add_test_module(models
   SOURCES
     test_spin_half_heisenberg.cpp
+    test_spin_half_heisenberg_precision.cpp
     test_dense_hotrg.cpp
     test_dense_trg.cpp
     test_abelian_trg.cpp

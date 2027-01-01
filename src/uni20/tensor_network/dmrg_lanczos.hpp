@@ -54,26 +54,8 @@ template <uni20::Real Real, class Vector> struct DmrgLanczosResult
 namespace detail
 {
 
-template <krylov::LanczosScalar Scalar>
-auto dmrg_lanczos_projection_scalar(Scalar value,
-                                    uni20::make_real_t<Scalar> local_scale = uni20::make_real_t<Scalar>{1})
-    -> uni20::make_real_t<Scalar>
+template <uni20::Real Real> auto dmrg_lanczos_breakdown(Real beta, Real scale) -> bool
 {
-  using Real = uni20::make_real_t<Scalar>;
-  Real const real_part = static_cast<Real>(uni20::real(value));
-  if constexpr (uni20::Complex<Scalar>)
-  {
-    Real const scale = std::max({Real{1}, local_scale, static_cast<Real>(uni20::math::abs(value))});
-    Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon(real_part) * scale;
-    if (uni20::math::abs(uni20::math::imag(value)) > tolerance)
-      throw std::runtime_error("DMRG Lanczos received a non-real projected diagonal");
-  }
-  return real_part;
-}
-
-template <uni20::Real Real> auto dmrg_lanczos_breakdown(Real beta, Real alpha, Real previous_beta) -> bool
-{
-  Real const scale = std::max(uni20::math::abs(alpha), uni20::math::abs(previous_beta));
   return beta <= Real{10} * uni20::numeric_limits<Real>::epsilon(beta) * scale;
 }
 
@@ -84,7 +66,7 @@ template <uni20::Real Real> auto dmrg_lanczos_breakdown(Real beta, Real alpha, R
 ///          convergence-seeking eigensolver. It uses the Hermitian three-term
 ///          recurrence without full reorthogonalization, solves one small real
 ///          tridiagonal projected problem, and always returns its smallest Ritz
-///          pair. Exact invariant-subspace breakdown may stop before the requested
+///          pair. Numerical breakdown may stop before the requested
 ///          number of matvecs. The basis is limited by the problem dimension.
 /// \throws std::invalid_argument If the problem, initial vector, or iteration count is invalid.
 /// \throws std::runtime_error If a complex projection has a non-negligible imaginary diagonal.
@@ -126,6 +108,10 @@ template <krylov::LanczosScalar Scalar, class Vector, krylov::KrylovMatrixFreeOp
   krylov::detail::normalize<Scalar>(ops, start, start_norm);
   basis.push_back(std::move(start));
 
+  // A later Lanczos direction can nearly cancel the large terms seen
+  // earlier. Their rounding errors still enter the projected diagonal.
+  Real projection_scale{};
+  Real largest_imaginary{};
   Real final_residual_norm{};
   int matvec_count = 0;
   for (std::size_t step = 0; step < basis_limit; ++step)
@@ -137,22 +123,36 @@ template <krylov::LanczosScalar Scalar, class Vector, krylov::KrylovMatrixFreeOp
     Real const previous_beta = step == 0 ? Real{} : subdiagonal[step - 1];
     if (step > 0) ops.axpy(residual, -static_cast<Scalar>(previous_beta), basis[step - 1]);
 
-    Real projection_scale = Real{1};
     if constexpr (uni20::Complex<Scalar>)
-      projection_scale = scalar_at_precision<Real>(krylov::norm_or_inner_product<Scalar>(ops, residual), p);
-    Real const alpha = detail::dmrg_lanczos_projection_scalar<Scalar>(
-        scalar_at_precision<Scalar>(ops.inner_product(basis[step], residual), p), projection_scale);
+    {
+      Real const local = scalar_at_precision<Real>(krylov::norm_or_inner_product<Scalar>(ops, residual), p);
+      if (!uni20::isfinite(local)) throw std::runtime_error("DMRG Lanczos produced a non-finite action norm");
+      projection_scale = std::max(projection_scale, local);
+    }
+    Scalar const entry = scalar_at_precision<Scalar>(ops.inner_product(basis[step], residual), p);
+    if constexpr (uni20::Complex<Scalar>)
+      largest_imaginary = std::max(largest_imaginary, uni20::math::abs(uni20::math::imag(entry)));
+    Real const alpha = uni20::real(entry);
     diagonal.push_back(alpha);
     ops.axpy(residual, -static_cast<Scalar>(alpha), basis[step]);
 
     Real const beta = scalar_at_precision<Real>(krylov::norm_or_inner_product<Scalar>(ops, residual), p);
     if (!uni20::isfinite(beta)) throw std::runtime_error("DMRG Lanczos produced a non-finite residual norm");
     final_residual_norm = beta;
-    if (step + 1 == basis_limit || detail::dmrg_lanczos_breakdown(beta, alpha, previous_beta)) break;
+    projection_scale = std::max({projection_scale, uni20::math::abs(alpha), beta});
+    if (step + 1 == basis_limit || detail::dmrg_lanczos_breakdown(beta, projection_scale)) break;
 
     krylov::detail::normalize<Scalar>(ops, residual, beta);
     subdiagonal.push_back(beta);
     basis.push_back(std::move(residual));
+  }
+
+  if constexpr (uni20::Complex<Scalar>)
+  {
+    // Hq can be pure rounding noise at a zero mode. Only a later
+    // product may reveal the scale, and a one-step solve has none.
+    Real const tolerance = Real{100} * uni20::numeric_limits<Real>::epsilon(p) * std::max(Real{1}, projection_scale);
+    if (largest_imaginary > tolerance) throw std::runtime_error("DMRG Lanczos received a non-real projected diagonal");
   }
 
   auto projected = krylov::symmetric_tridiagonal_eigensystem(std::move(diagonal), std::move(subdiagonal), true, p);

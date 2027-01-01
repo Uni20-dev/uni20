@@ -126,6 +126,47 @@ class SymmetricBMetricOps {
 
     void matvec(Vector& y, Vector const& x) { op_ops_.matvec(y, x); }
 
+    // Only a negative square needs extra products. The absolute sum of
+    // the dot-product terms is bounded by ||x|| ||Bx||. Near the kernel
+    // of B, cancellation in Bx itself can dominate that bound. Even
+    // the rounding noise in Bx can point almost along the kernel, so
+    // allow a few power iterations to reveal the scale of B.
+    bool negative_square_is_roundoff(Vector const& x, make_real_t<Scalar> const& square)
+    {
+      using R = make_real_t<Scalar>;
+      auto length = [&](Vector const& v) {
+        return inner_product_norm<Scalar>(op_ops_, v, op_ops_.inner_product(v, v));
+      };
+      auto const nx = length(x);
+      if (!nx || *nx == 0) return true;
+
+      // The fallback has just formed Bx in scratch. A fused product
+      // needs an explicit application only on this diagnostic path.
+      if constexpr (MetricInnerProductOps<MetricOps, Vector, Scalar>) b_ops_.matvec(*scratch_, x);
+      auto const ny = length(*scratch_);
+      if (!ny || *ny == 0) return true;
+
+      // Compare square roots to avoid forming ||x||^2 or ||x|| ||Bx||.
+      R const relative = R{16} * static_cast<R>(this->problem_dimension()) * numeric_limits<R>::epsilon(square);
+      R const threshold = math::sqrt(relative);
+      R const negative = math::sqrt(-square) / *nx;
+      if (negative <= threshold * (math::sqrt(*ny) / math::sqrt(*nx))) return true;
+
+      Vector image = b_ops_.allocate_like(x);
+      Vector* direction = &*scratch_;
+      Vector* output = &image;
+      auto scale = ny;
+      for (int i = 0; i < 3; ++i)
+      {
+        normalize<Scalar>(op_ops_, *direction, *scale);
+        b_ops_.matvec(*output, *direction);
+        scale = length(*output);
+        if (!scale || *scale == 0 || negative <= threshold * math::sqrt(*scale)) return true;
+        std::swap(direction, output);
+      }
+      return false;
+    }
+
     void normalize_start(Vector& start, Precision p)
     {
       // The metric norm may fit even when the Euclidean norm overflows.
@@ -472,30 +513,23 @@ make_symmetric_lanczos_result(Ops& ops, std::vector<Vector> const& basis, uni20:
   result.iteration_count = iteration_count;
   result.matvec_count = matvec_count;
 
-  std::vector<std::size_t> selected = select_symmetric_ritz_indices(projected.eigenvalues, params);
-  if (policy == SymmetricResultPolicy::ConvergedWanted)
-  {
-    std::erase_if(selected, [&](std::size_t ritz_index) {
-      Real const residual_bound =
-          residual_norm * uni20::math::abs(projected.eigenvectors[projected.eigenvectors.rows() - 1, ritz_index]);
-      return !ritz_converged(uni20::math::abs(projected.eigenvalues[ritz_index]), residual_bound, tolerance,
-                             operator_scale);
-    });
-  }
-
+  auto const selected = select_symmetric_ritz_indices(projected.eigenvalues, params);
   result.eigenvalues.reserve(selected.size());
   result.residual_bounds.reserve(selected.size());
+  result.converged.reserve(selected.size());
   result.eigenvectors.reserve(params.compute_eigenvectors ? selected.size() : 0);
   for (std::size_t const ritz_index : selected)
   {
-    result.eigenvalues.push_back(projected.eigenvalues[ritz_index]);
+    Real const& value = projected.eigenvalues[ritz_index];
     Real const residual_bound =
         residual_norm * uni20::math::abs(projected.eigenvectors[projected.eigenvectors.rows() - 1, ritz_index]);
+    bool const converged = ritz_converged(uni20::math::abs(value), residual_bound, tolerance, operator_scale);
+    if (policy == SymmetricResultPolicy::ConvergedWanted && !converged) continue;
+
+    result.eigenvalues.push_back(value);
     result.residual_bounds.push_back(residual_bound);
-    if (ritz_converged(uni20::math::abs(projected.eigenvalues[ritz_index]), residual_bound, tolerance, operator_scale))
-    {
-      ++result.converged_count;
-    }
+    result.converged.push_back(converged);
+    if (converged) ++result.converged_count;
     if (params.compute_eigenvectors)
     {
       Vector vector = ops.allocate_like(basis.front());

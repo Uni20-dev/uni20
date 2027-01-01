@@ -596,11 +596,19 @@ R const u = expectation(state, 0);
 `ring_levels` diagonalizes every charge sector of the one-tensor ring whole, so
 each level comes with its multiplicity. `block_ring_levels` reads the leading
 levels of the rings of two and three tensors per charge by restarted Arnoldi,
-either at every ring momentum or at zero ring momentum only. It stops when every
-Ritz residual is at most `epsilon^(3/4)` of its level and reports the largest
-residual and whether every level converged. Where the tests and checks compare
-these levels with dense sectors, they assert both and compare at 8 times that
-stop, rounded up to a power of two times epsilon (`2^16 epsilon` in fp64). The
+either at every ring momentum or at zero ring momentum only.
+`ring_spectrum` keeps the solver's `converged` flags and relative `residuals`
+in the same descending modulus order as the returned `eigenvalues`. Each
+bound is divided by the largest modulus in the sector. A zero bound gives
+zero. A nonzero bound at zero scale has no ratio. The clock and Potts
+reader also uses this result for a dense ring, with empty residuals and
+true flags.
+
+The flag records the [solver's Ritz test](../krylov/algorithms.md) for that
+level, using the ring tolerance (by default `epsilon^(3/4)`). It can differ
+from a test against the sector maximum. The dense reference checks use
+`all_converged()` and `max_residual()` and compare at 8 times the stopping
+tolerance, rounded up to a power of two times epsilon (`2^16 epsilon` in fp64). The
 engine's default basis of 8 vectors suits the two leading levels of a sector.
 The example reads `--levels` levels with the solver's default basis,
 `max(20, 6 L + 8)`, since a basis of 8 can stop on closely spaced third and

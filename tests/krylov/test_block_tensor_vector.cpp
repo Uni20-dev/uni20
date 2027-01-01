@@ -67,6 +67,28 @@ void fill_diagonal_operator(Tensor& matrix)
   matrix.block(Key{{1, 1}})[0, 0] = 2.0;
 }
 
+#if UNI20_HAS_MPREAL
+TEST(BlockTensorVectorOpsTest, PreservesPrecisionFromSeparateBlocksAndBorrowedViews)
+{
+  using Vector =
+      uni20::BlockTensor<uni20::mpreal, uni20::Codomain<uni20::BlockSpace>, uni20::Domain<uni20::BlockSpace>, Storage>;
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  auto const q0 = uni20::symmetry::QNum::identity(symmetry);
+  uni20::BlockSpace const space(symmetry, {{q0, 1}}, "state");
+  auto const p = uni20::Precision::bits(160);
+  Vector const prototype(symmetry, uni20::Codomain{space}, uni20::Domain{space}, {Key{{0, 0}}}, p);
+  uni20::krylov::BlockTensorVectorOps<Vector> ops(prototype);
+  auto check = [&](auto const& source) {
+    auto workspace = ops.allocate_like(source);
+    EXPECT_EQ(uni20::precision_of(workspace), p);
+    ops.set_zero(workspace);
+    EXPECT_EQ((uni20::precision_of(workspace.block_by_ordinal(0)[0, 0])), p);
+  };
+  check(prototype);
+  check(ops.prototype_view(prototype));
+}
+#endif
+
 TEST(BlockTensorVectorOpsTest, FreezesStructureAndAllocatesWithoutDenseProjection)
 {
   uni20::symmetry::Symmetry const symmetry{"N:U(1)"};

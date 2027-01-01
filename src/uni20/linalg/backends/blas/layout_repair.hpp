@@ -7,6 +7,7 @@
 
 #include <uni20/config.hpp>
 #if UNI20_BACKEND_BLAS
+#include <uni20/core/runtime_precision.hpp>
 #include <uni20/linalg/backends/blas/gemm.hpp>
 #include <uni20/linalg/backends/host_matrix_scratch.hpp>
 
@@ -41,13 +42,18 @@ struct RepairOperand
     bool staged() const { return gather || scatter; }
 };
 
-template <class Matrix>
+template <class M, class S>
+concept RepairInput = blas::detail::blas_readable_mdspec<M, 2> &&
+                      blas::detail::readable_blas_mdspan_for<host_read_mdspan_t<M>, typename M::value_type> &&
+                      uni20::detail::ScalarCastableTo<typename M::value_type, S>;
+
+template <class S, class Matrix>
 KernelAttempt prepare_repair_operand(RepairOperand& operand, Matrix const& matrix, std::size_t& remaining)
 {
   if (!operand.staged()) return KernelAttempt::success;
-  auto const admission = layout_repair::admit_matrix(matrix, remaining);
+  auto const admission = layout_repair::admit_matrix<Matrix, S>(matrix, remaining);
   if (admission != KernelAttempt::success) return admission;
-  operand.metadata = blas::try_mdspan_matrix_metadata(layout_repair::compact_descriptor(matrix));
+  operand.metadata = blas::try_mdspan_matrix_metadata(layout_repair::compact_descriptor<Matrix, S>(matrix));
   return operand.metadata ? KernelAttempt::success : KernelAttempt::unsupported_layout;
 }
 
@@ -66,12 +72,13 @@ template <MutableRankedStridedMdspecLike<2> C, BlasScalar S, RankedStridedMdspec
   requires HostWritableMdspec<C> && HostReadableMdspec<A> && HostReadableMdspec<B>
 consteval auto kernel_accepts_types(LayoutRepair<BlasBackend>, gemm_op, C&, S, A&, B&, S)
 {
+  constexpr bool mixed = !std::same_as<typename A::value_type, S> || !std::same_as<typename B::value_type, S>;
   constexpr bool compact = detail::blas_backend::compact_layout<C> && detail::blas_backend::compact_layout<A> &&
                            detail::blas_backend::compact_layout<B>;
   constexpr bool conjugated = is_complex_v<S> && (mdspan_needs_conjugation_v<A> || mdspan_needs_conjugation_v<B>);
-  if constexpr ((!compact || conjugated) && blas::detail::writable_blas_mdspec_for<C, S> &&
-                blas::detail::readable_blas_mdspec_for<A, S> && blas::detail::readable_blas_mdspec_for<B, S> &&
-                detail::blas_backend::gemm_mdspan_types_compatible<C, S, A, B>())
+  if constexpr ((mixed || !compact || conjugated) && blas::detail::writable_blas_mdspec_for<C, S> &&
+                blas::detail::writable_blas_mdspan_for<host_write_mdspan_t<C>, S> &&
+                detail::blas_backend::RepairInput<A, S> && detail::blas_backend::RepairInput<B, S>)
     return kernel_types_maybe;
   else
     return kernel_types_no;
@@ -101,8 +108,11 @@ KernelAttempt with_gemm_repair(LayoutRepair<BlasBackend> repair, std::vector<Ker
   auto remaining = repair.scratch_limit_bytes;
   auto output = blas::try_mdspan_matrix_metadata(c);
   RepairOperand output_role{output, !output && beta != S{}, !output};
-  if (auto result = prepare_repair_operand(output_role, c, remaining); result != KernelAttempt::success) return result;
-  auto input_role = [&](auto const& matrix) {
+  if (auto result = prepare_repair_operand<S>(output_role, c, remaining); result != KernelAttempt::success)
+    return result;
+  auto input_role = [&]<class M>(M const& matrix) {
+    // Fixed products read each operand in the output type before multiplication.
+    if constexpr (!std::same_as<typename M::value_type, S>) return RepairOperand{std::nullopt, true, false};
     auto input = blas::try_mdspan_matrix_metadata(matrix);
     bool const gather =
         !input || !blas::detail::gemm_input_supported<S>(*output_role.metadata, *input, repair.use_native_conjugation);
@@ -115,7 +125,8 @@ KernelAttempt with_gemm_repair(LayoutRepair<BlasBackend> repair, std::vector<Ker
       !repair_gemm_pays(c.extent(0), c.extent(1), a.extent(1), output_role, lhs_role, rhs_role))
     return KernelAttempt::unsupported_instance;
 
-  for (auto result : {prepare_repair_operand(lhs_role, a, remaining), prepare_repair_operand(rhs_role, b, remaining)})
+  for (auto result :
+       {prepare_repair_operand<S>(lhs_role, a, remaining), prepare_repair_operand<S>(rhs_role, b, remaining)})
     if (result != KernelAttempt::success) return result;
   auto const metadata = blas::detail::check_gemm_layouts<S>(output_role.metadata, lhs_role.metadata, rhs_role.metadata);
   if (metadata.attempt != KernelAttempt::success) return metadata.attempt;
@@ -152,17 +163,19 @@ template <class C, class A, class B> class GemmScratch {
     void execute(GemmRepair const& repair, auto output_span, S alpha, auto lhs_span, auto rhs_span, S beta,
                  GemmSliceOptions options = {})
     {
-      auto packed_a = lhs_.span();
-      auto packed_b = rhs_.span();
+      auto input_data = []<class M>(M input, auto packed, RepairOperand const& role, bool refresh) -> S const* {
+        if constexpr (std::same_as<typename M::value_type, S>)
+          if (!role.gather) return input.data_handle();
+        if (refresh) detail::cpu_reference::copy(packed, input);
+        return packed.data_handle();
+      };
+      auto const* a = input_data(lhs_span, lhs_.span(), repair.lhs, options.gather_lhs);
+      auto const* b = input_data(rhs_span, rhs_.span(), repair.rhs, options.gather_rhs);
       auto packed_c = output_.span();
-      if (repair.lhs.gather && options.gather_lhs) detail::cpu_reference::copy(packed_a, lhs_span);
-      if (repair.rhs.gather && options.gather_rhs) detail::cpu_reference::copy(packed_b, rhs_span);
       if (repair.output.gather) detail::cpu_reference::copy(packed_c, output_span);
 
       auto const plan = blas::detail::bind_gemm<S>(
-          repair.metadata, repair.output.staged() ? packed_c.data_handle() : output_span.data_handle(),
-          repair.lhs.staged() ? packed_a.data_handle() : lhs_span.data_handle(),
-          repair.rhs.staged() ? packed_b.data_handle() : rhs_span.data_handle());
+          repair.metadata, repair.output.staged() ? packed_c.data_handle() : output_span.data_handle(), a, b);
       if (options.tile)
         blas::detail::execute_gemm(plan, alpha, beta);
       else
@@ -172,8 +185,8 @@ template <class C, class A, class B> class GemmScratch {
 
   private:
     layout_repair::MatrixScratch<C> output_;
-    layout_repair::MatrixScratch<A> lhs_;
-    layout_repair::MatrixScratch<B> rhs_;
+    layout_repair::MatrixScratch<A, typename C::value_type> lhs_;
+    layout_repair::MatrixScratch<B, typename C::value_type> rhs_;
 };
 } // namespace detail::blas_backend
 

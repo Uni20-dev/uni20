@@ -14,6 +14,56 @@ namespace
 {
 using namespace uni20::krylov;
 
+// Two steps give [[2,1],[1,2]], with both residuals 1/(4 sqrt(2)).
+// At relative tolerance 1/8 only the value 3 passes. Reverse the
+// selection order to distinguish per-value flags from a prefix count.
+template <class C, class Params, class Solve> void check_ritz_flags(Params params, Solve solve)
+{
+  using S = typename C::scalar_type;
+  S const zero = C::scalar(0), one = C::scalar(1), two = C::scalar(2), quarter = one / C::real(4);
+  DenseHostVectorOps<S> ops(3, {two, one, zero, one, two, quarter, zero, quarter, two});
+  DenseHostVector<S> start{{one, zero, zero}};
+  params.eigenvalue_count = 2;
+  params.krylov_dimension = 2;
+  params.tolerance = C::real(1) / C::real(8);
+  params.compute_eigenvectors = false;
+  for (auto spectrum : {SpectrumPart::LargestMagnitude, SpectrumPart::SmallestMagnitude})
+  {
+    params.spectrum = spectrum;
+    auto const result = solve(ops, start, params);
+    ASSERT_EQ(result.eigenvalues.size(), 2u);
+    ASSERT_EQ(result.residual_bounds.size(), 2u);
+    ASSERT_EQ(result.converged.size(), 2u);
+    EXPECT_EQ(result.converged_count, 1);
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+      EXPECT_EQ(result.converged[i], uni20::math::abs(result.eigenvalues[i]) > C::real(2));
+      expect_error_at_most(result.residual_bounds[i], C::real(1) / uni20::math::sqrt(C::real(32)),
+                           C::real(32) * C::epsilon());
+    }
+  }
+}
+
+UNI20_PRECISION_TEST_FOR(EarlyRitz, LanczosFlagsFollowSelectedValues, KrylovCases::Lanczos)
+{
+  using C = TypeParam;
+  check_ritz_flags<C>(SymmetricEigenParams<typename C::real_type>{}, [](auto& ops, auto const& start, auto params) {
+    return symmetric_lanczos_standard<typename C::scalar_type>(ops, start, params, C::precision());
+  });
+}
+
+UNI20_PRECISION_TEST_FOR(EarlyRitz, ArnoldiFlagsFollowSelectedValues, KrylovCases::Projected)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  check_ritz_flags<C>(NonsymmetricEigenParams<R>{}, [](auto& ops, auto const& start, auto params) {
+    if constexpr (C::is_complex)
+      return complex_nonsymmetric_arnoldi_standard<R>(ops, start, params);
+    else
+      return real_nonsymmetric_arnoldi_standard<R>(ops, start, params);
+  });
+}
+
 // Same eight-level diagonal spectrum as the restarted Lanczos fixture.
 template <class S, class Params, class Solve> void check_early_convergence(Params params, Solve solve)
 {
@@ -55,6 +105,7 @@ template <class S, class Params, class Solve> void check_early_convergence(Param
   ASSERT_TRUE(early.diagnostics);
   EXPECT_GT(early.diagnostics->restart_count, 0);
   ASSERT_EQ(early.converged_count, 2);
+  EXPECT_EQ(early.converged, (std::vector<bool>{true, true}));
   for (int i = 0; i < 2; ++i)
   {
     EXPECT_LT(uni20::math::abs(early.eigenvalues[i] - static_cast<R>(8 - i)),
