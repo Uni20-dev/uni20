@@ -60,6 +60,8 @@ type, key and dense-axis order.
   leg keep one block per pair in lexicographic key order.
   [`regularize_leg`](../../../docs/symmetry/block_tensor.md#regularizing-one-leg)
   explicitly packs blocks with the same charge into a single sector.
+- `block_tensor_pieces.hpp` provides [contraction in pieces](../../../docs/symmetry/block_tensor.md#contraction-in-pieces)
+  along the last input, with a regular leg in the result.
 - `block_tensor_pairs.hpp` provides [positional contraction and partial
   trace](../../../docs/symmetry/block_tensor.md#positional-contraction-and-partial-trace)
   for bosonic Abelian tensors.
