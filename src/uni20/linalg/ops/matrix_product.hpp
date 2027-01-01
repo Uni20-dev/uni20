@@ -10,6 +10,7 @@
 #include <uni20/linalg/matrix_product_shape.hpp>
 #include <uni20/linalg/ops/gemm.hpp>
 #include <uni20/mdspan/mdspan.hpp>
+#include <uni20/tensor/access.hpp>
 #include <uni20/tensor/output.hpp>
 
 #include <concepts>
@@ -39,31 +40,22 @@ void validate_matrix_product_aliasing(OutputTensor& output, LhsTensor const& lhs
            "matrix product output must not alias an input tensor");
 }
 
-// Runtime products prepare the output here and dispatch GEMM. Fixed types
-// delegate output preparation to the assign_product kernel.
+// Device kernels need the destination itself to choose placement and schedule allocation.
 template <class Output>
 using assign_product_dispatch_op =
-    std::conditional_t<has_runtime_precision_v<tensor_element_t<Output>>, gemm_op, assign_product_op>;
+    std::conditional_t<HostWritableMdspec<mutable_tensor_mdspec_t<Output>>, gemm_op, assign_product_op>;
 
-// A pending async output and a synchronous destination need the same checks
-// before allocation. Resolve all inputs, including a coefficient that could
-// refer to the old output, before calling prepare_output.
-template <class Selector, class Output, class A, class B, class Alpha>
-void assign_runtime_product(Selector&& selector, Output& output, A const& a, B const& b, Alpha const& alpha,
-                            Precision p)
+// Check the inputs before resizing either an existing tensor or a pending
+// async destination. The caller has already copied alpha out of any old storage.
+template <class Output, class A, class B, class S>
+auto prepare_product_output(Output& output, A const& a, B const& b, S const& coefficient, Precision p)
 {
-  using S = tensor_element_t<A>;
   auto shape = matrix_product_shape(a, b);
   uni20::detail::require_stored_precision<A, B>(p);
   uni20::detail::require_tensor_precision(a, p, "left operand");
   uni20::detail::require_tensor_precision(b, p, "right operand");
-  auto coefficient = product_coefficient<S>(alpha, p);
   require_coefficient_precision(coefficient, p, "assign_product alpha");
-  auto ad = uni20::detail::operand_at_precision(a, p);
-  auto bd = uni20::detail::operand_at_precision(b, p);
-  auto& result = prepare_output(output, shape, p);
-  auto out = mdspec_of(result);
-  dispatch_at_precision<S>(std::forward<Selector>(selector), gemm_op{}, p, out, coefficient, ad, bd, S{});
+  return mdspec_of(prepare_output(output, shape, p));
 }
 } // namespace detail
 
@@ -82,15 +74,16 @@ void assign_product(Selector&& selector, Output&& output, A const& a, B const& b
   detail::validate_matrix_product_aliasing(output, a, b);
   auto p = detail::product_precision<S>(a, b, requested);
   require_precision<S>(p);
-  if constexpr (has_runtime_precision_v<S>)
-    detail::assign_runtime_product(std::forward<Selector>(selector), output, a, b, alpha, p);
-  else
+  auto coefficient = detail::product_coefficient<S>(alpha, p);
+  auto ad = uni20::detail::operand_at_precision(a, p);
+  auto bd = uni20::detail::operand_at_precision(b, p);
+  if constexpr (std::same_as<detail::assign_product_dispatch_op<Output>, gemm_op>)
   {
-    auto ad = uni20::detail::operand_mdspec(a);
-    auto bd = uni20::detail::operand_mdspec(b);
-    dispatch_kernel(std::forward<Selector>(selector), assign_product_op{}, output,
-                    detail::product_coefficient<S>(alpha, p), ad, bd);
+    auto out = detail::prepare_product_output(output, a, b, coefficient, p);
+    detail::dispatch_at_precision<S>(std::forward<Selector>(selector), gemm_op{}, p, out, coefficient, ad, bd, S{});
   }
+  else
+    dispatch_kernel(std::forward<Selector>(selector), assign_product_op{}, output, coefficient, ad, bd);
 }
 
 /// \brief Apply assign_product using the storage-selected backend.

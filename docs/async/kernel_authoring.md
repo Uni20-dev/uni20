@@ -224,33 +224,20 @@ their native precision. See [generic precision](../tensor/scalar_policy.md#gener
   satisfy the selected backend. The coroutine holds the alias writer and copies
   its bound descriptor locally, preserving the parent allocation and binding.
 
-`assign_product` is an overwrite operation. For fixed scalar types:
+`assign_product` overwrites the destination. The coroutine awaits the
+operands and the writer before preparing the output. A mutable alias keeps
+its writer and supplies a local copy of its fixed bound view.
 
-- Its backend dispatch uses `assign_product_op`, which has no `beta` argument.
-- For independent values, the async front end passes the output's
-  `shared_storage<Tensor>` to dispatch, so an unconstructed output remains
-  representable at the backend boundary.
-- For mutable aliases, it passes a local copy of the bound view to the same
-  `assign_product_op` dispatch while retaining the writer. The view remains
-  fixed in shape and binding; backend layout and accessor requirements still apply.
-- The selected backend determines the required shape and any storage placement
-  requirement, then retains, resizes, constructs, or replaces the output when
-  its Tensor type supports that preparation.
-- CUDA placement requirements are expressed as `cuda::Device`; `CudaStorage`
-  resolves that device to its canonical allocation resources.
-- The CUDA backends use `try_make_output_preparation_task` to await a stream
-  when deferred output construction or replacement needs an allocation. Both
-  preparation and GEMM execution follow the [lease order](#lease-order).
-- A backend may lower the accepted operation to its GEMM provider using a zero
-  value represented in the form that provider requires.
-
-For runtime-precision host scalars, the coroutine resolves precision and
-prepares an independent output before invoking synchronous `assign_product`;
-a mutable alias instead passes its fixed bound view. That frontend dispatches
-GEMM with the resolved precision. An owning output takes that precision before
-the backend writes, while a structural view must already have it. Provider precision scopes cover
-only synchronous calls after awaits; no scope survives coroutine suspension.
-The fixed-scalar CUDA path retains its asynchronous backend dispatch.
+- On the host, the coroutine constructs or resizes an independent output in
+  `shared_storage<Tensor>` and dispatches `gemm_op` with zero `beta`.
+  Runtime-precision products pass the resolved precision to synchronous GEMM.
+  An owning output takes that precision and a structural view must already
+  have it. Provider precision scopes end before any further suspension.
+- CUDA `assign_product_op` receives the independent output storage or the
+  alias view so the backend can determine device placement. CUDA backends
+  use `try_make_output_preparation_task` to await a stream when construction
+  or replacement needs an allocation. Both preparation and GEMM execution
+  follow the [lease order](#lease-order).
 
 `add_product` is an update operation:
 

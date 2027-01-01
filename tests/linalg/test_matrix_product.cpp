@@ -1,4 +1,3 @@
-#include <uni20/async/shared_storage.hpp>
 #include <uni20/config.hpp>
 #include <uni20/core/types.hpp>
 #include <uni20/linalg/ops/matrix_product.hpp>
@@ -70,7 +69,7 @@ TEST(MatrixProductTest, AssignProductResizesAndUsesDefaultSelector)
 
 #if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
   ASSERT_EQ(events.size(), 1);
-  EXPECT_EQ(events[0].operation, "assign_product");
+  EXPECT_EQ(events[0].operation, "gemm");
   EXPECT_TRUE(events[0].succeeded());
   EXPECT_TRUE(events[0].selected_backend().has_value());
 #endif
@@ -167,7 +166,7 @@ TEST(MatrixProductTest, ExplicitCpuSelectorSupportsMixedLayoutsAndResize)
   EXPECT_DOUBLE_EQ((output[1, 1]), 154.0);
 }
 
-TEST(MatrixProductTest, CpuBackendPreparesConstructedFixedShapeStorage)
+TEST(MatrixProductTest, AssignProductWritesThroughFixedShapeView)
 {
   uni20::DenseMatrix<double> lhs(2, 3);
   uni20::DenseMatrix<double> rhs(3, 2);
@@ -175,125 +174,79 @@ TEST(MatrixProductTest, CpuBackendPreparesConstructedFixedShapeStorage)
   fill_matrix(lhs, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
   fill_matrix(rhs, {7.0, 8.0, 9.0, 10.0, 11.0, 12.0});
   auto output_view = uni20::reshape_view(parent, 2, 2);
-  auto output = uni20::async::make_shared_storage<decltype(output_view)>(output_view);
-  auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
-  auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
-
-  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::CpuReferenceBackend{}, uni20::linalg::assign_product_op{}, output,
-                                      1.0, lhs_span, rhs_span),
-            uni20::linalg::KernelAttempt::success);
+  uni20::linalg::assign_product(uni20::linalg::CpuReferenceBackend{}, output_view, lhs, rhs);
   EXPECT_DOUBLE_EQ((parent[0, 0]), 58.0);
   EXPECT_DOUBLE_EQ((parent[0, 1]), 139.0);
   EXPECT_DOUBLE_EQ((parent[0, 2]), 64.0);
   EXPECT_DOUBLE_EQ((parent[0, 3]), 154.0);
 }
 
-#if UNI20_BACKEND_BLAS
-TEST(MatrixProductTest, GeneralStrideBlasAssignmentResizesOnlyOnSuccess)
+namespace
 {
-  using strided_matrix = uni20::StridedTensor<double, 2>;
-  strided_matrix lhs(strided_matrix::extents_type{2, 2}, std::array<uni20::index_type, 2>{2, 5});
-  uni20::DenseMatrix<double> rhs(2, 2);
-  uni20::DenseMatrix<double> output(1, 1);
-  fill_matrix(lhs, {1.0, 2.0, 3.0, 4.0});
-  fill_matrix(rhs, {1.0, 0.0, 0.0, 1.0});
-  output[0, 0] = -7.0;
-  auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
-  auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
+template <class S, class A> void check_assignment_dispatch(A const& lhs, uni20::DenseMatrix<S> const& rhs, S expected)
+{
+  using namespace uni20::linalg;
+  auto const n = rhs.rows();
+  uni20::DenseMatrix<S> reference(n, n), fresh, matching(n, n), resized(1, 1);
+  matching[0, 0] = S{17};
+  resized[0, 0] = S{2};
 
-  auto attempt = uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output,
-                                           1.0, lhs_span, rhs_span);
-#if UNI20_HAS_BLIS_GEMM
-  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::success);
-#else
-  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::unsupported_layout);
-  EXPECT_EQ(output.rows(), 1);
-  EXPECT_EQ(output.cols(), 1);
-  EXPECT_DOUBLE_EQ((output[0, 0]), -7.0);
+  std::vector<dispatch_diagnostics::event> events;
+  dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+  gemm(reference, S{2}, lhs, rhs, S{});
+  add_product(reference, lhs, rhs, S{2});
+  assign_product(fresh, lhs, rhs, S{2});
+  assign_product(matching, lhs, rhs, S{2});
+  assign_product(resized, lhs, rhs, resized[0, 0]);
 
-  uni20::linalg::assign_product(output, lhs, rhs);
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS
+  ASSERT_EQ(events.size(), 5);
+  ASSERT_TRUE(events.front().selected_backend());
+  for (auto const& event : events)
+  {
+    EXPECT_EQ(event.operation, "gemm");
+    EXPECT_EQ(event.selected_backend(), events.front().selected_backend());
+  }
 #endif
-  EXPECT_EQ(output.rows(), 2);
-  EXPECT_EQ(output.cols(), 2);
-  EXPECT_DOUBLE_EQ((output[0, 0]), 1.0);
-  EXPECT_DOUBLE_EQ((output[0, 1]), 2.0);
-  EXPECT_DOUBLE_EQ((output[1, 0]), 3.0);
-  EXPECT_DOUBLE_EQ((output[1, 1]), 4.0);
+  for (auto const* output : {&fresh, &matching, &resized})
+  {
+    ASSERT_EQ(output->rows(), n);
+    ASSERT_EQ(output->cols(), n);
+    EXPECT_EQ(((*output)[0, 0]), expected);
+    for (uni20::index_type i = 0; i < n; ++i)
+      for (uni20::index_type j = 0; j < n; ++j)
+        EXPECT_EQ((S{2} * (*output)[i, j]), (reference[i, j]));
+  }
+}
+} // namespace
+
+TEST(MatrixProductTest, StridedAssignmentUsesGemmSelector)
+{
+  using namespace uni20;
+  StridedTensor<double, 2> a(dextents<index_type, 2>{8, 8}, {2, 16});
+  DenseMatrix<double> b(8, 8);
+  a[0, 1] = 3;
+  b[1, 0] = 5;
+  check_assignment_dispatch(a, b, 30.);
 }
 
-TEST(MatrixProductTest, GeneralStrideBlasAssignmentConstructsDeferredOutputOnlyOnSuccess)
+TEST(MatrixProductTest, MixedAssignmentUsesOutputArithmeticAndGemmSelector)
 {
-  using strided_matrix = uni20::StridedTensor<double, 2>;
-  using output_matrix = uni20::DenseMatrix<double>;
-  strided_matrix lhs(strided_matrix::extents_type{2, 2}, std::array<uni20::index_type, 2>{2, 5});
-  output_matrix rhs(2, 2);
-  fill_matrix(lhs, {1.0, 2.0, 3.0, 4.0});
-  fill_matrix(rhs, {1.0, 0.0, 0.0, 1.0});
-  auto output = uni20::async::make_unconstructed_shared_storage<output_matrix>();
-  auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
-  auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
-
-  auto attempt = uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output,
-                                           1.0, lhs_span, rhs_span);
-#if UNI20_HAS_BLIS_GEMM
-  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::success);
-  ASSERT_TRUE(output.constructed());
-  ASSERT_EQ(output->rows(), 2);
-  ASSERT_EQ(output->cols(), 2);
-  for (int i = 0; i < 2; ++i)
-    for (int j = 0; j < 2; ++j)
-      EXPECT_EQ(((*output)[i, j]), (lhs[i, j]));
-#else
-  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::unsupported_layout);
-  EXPECT_FALSE(output.constructed());
-#endif
+  uni20::DenseMatrix<float> a(8, 8);
+  uni20::DenseMatrix<double> b(8, 8);
+  a[0, 1] = 3;
+  b[1, 0] = 1.0 + 0x1p-40;
+  check_assignment_dispatch(uni20::assume_exact(a), b, 6.0 * (1.0 + 0x1p-40));
 }
 
-TEST(MatrixProductTest, BlasEmptyInnerDeclineLeavesWrongShapedOutputUntouched)
+TEST(MatrixProductTest, ConjugatedAssignmentUsesGemmSelector)
 {
-  uni20::DenseMatrix<double> lhs(2, 0);
-  uni20::DenseMatrix<double> rhs(0, 3);
-  uni20::DenseMatrix<double> output(1, 1);
-  output[0, 0] = -7.0;
-  auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
-  auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
-
-  EXPECT_EQ(uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{}, output, 1.0,
-                                      lhs_span, rhs_span),
-            uni20::linalg::KernelAttempt::unsupported_instance);
-  EXPECT_EQ(output.rows(), 1);
-  EXPECT_EQ(output.cols(), 1);
-  EXPECT_DOUBLE_EQ((output[0, 0]), -7.0);
+  using S = uni20::complex<double>;
+  uni20::DenseMatrix<S> a(8, 8), b(8, 8);
+  a[0, 1] = S{2, 1};
+  b[1, 0] = S{3, 1};
+  check_assignment_dispatch(uni20::conj(a), b, S{14, -2});
 }
-
-TEST(MatrixProductTest, BlasChecksConjugationBeforeResizingOutput)
-{
-  using scalar_type = uni20::complex<double>;
-  uni20::DenseMatrix<scalar_type> lhs(1, 1);
-  uni20::DenseMatrix<scalar_type> rhs(1, 1);
-  uni20::DenseMatrix<scalar_type> output(2, 2);
-  lhs[0, 0] = scalar_type{2.0, 1.0};
-  rhs[0, 0] = scalar_type{3.0, 1.0};
-  fill_matrix(output, {scalar_type{-7.0}, scalar_type{-7.0}, scalar_type{-7.0}, scalar_type{-7.0}});
-  auto conjugated = uni20::conj(lhs);
-  auto lhs_span = uni20::mdspec_of(std::as_const(conjugated));
-  auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
-
-  auto const attempt = uni20::linalg::try_kernel(uni20::linalg::BlasBackend{}, uni20::linalg::assign_product_op{},
-                                                 output, scalar_type{1.0}, lhs_span, rhs_span);
-#if UNI20_HAS_ZGEMM_CONJ_NO_TRANS
-  ASSERT_EQ(attempt, uni20::linalg::KernelAttempt::success);
-  EXPECT_EQ(output.rows(), 1);
-  EXPECT_EQ(output.cols(), 1);
-  EXPECT_EQ((output[0, 0]), (scalar_type{7, -1}));
-#else
-  EXPECT_EQ(attempt, uni20::linalg::KernelAttempt::unsupported_transform);
-  EXPECT_EQ(output.rows(), 2);
-  EXPECT_EQ(output.cols(), 2);
-  EXPECT_EQ((output[0, 0]), scalar_type{-7.0});
-#endif
-}
-#endif
 
 TEST(MatrixProductTest, AlphaZeroDoesNotReadProductOperands)
 {

@@ -132,7 +132,8 @@ program.
 For [host block tensors](../symmetry/block_tensor_prototype.md#working-precision),
 `contract(assume_exact(a), b)` uses the stored `float` digits of `a` at the
 `double` precision of `b`, while `contract(a, at_precision<float>(b))` works
-in `float`.
+in `float`. This also holds for asynchronous host blocks. Conversion runs in
+the read epoch of each source block.
 
 If two tensors have different finite precisions and you pass none, you get an
 error, although one of them could be rounded. Otherwise a whole calculation

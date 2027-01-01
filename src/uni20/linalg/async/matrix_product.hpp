@@ -58,35 +58,26 @@ async::AsyncTask co_assign_product(BackendSelector const selector, async::WriteB
   using scalar_type = uni20::tensor_element_t<OutputTensor>;
   auto p = product_precision<scalar_type>(lhs_value, rhs_value, requested);
   require_precision<scalar_type>(p);
-#if UNI20_HAS_MPREAL
-  if constexpr (has_runtime_precision_v<scalar_type>)
-  {
+  decltype(auto) destination = [&]() -> decltype(auto) {
     if constexpr (async::is_async_alias_v<OutputTensor>)
-    {
-      auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
-      assign_runtime_product(selector, output_value, lhs_value, rhs_value, alpha_value, p);
-    }
+      return uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
     else
-      assign_runtime_product(selector, std::get<0>(awaited), lhs_value, rhs_value, alpha_value, p);
+      return (std::get<0>(awaited));
+  }();
+  auto const coefficient = product_coefficient<scalar_type>(alpha_value, p);
+  auto ad = uni20::detail::operand_at_precision(lhs_value, p);
+  auto bd = uni20::detail::operand_at_precision(rhs_value, p);
+  if constexpr (std::same_as<assign_product_dispatch_op<OutputTensor>, gemm_op>)
+  {
+    auto out = prepare_product_output(destination, lhs_value, rhs_value, coefficient, p);
+    auto const beta = scalar_type{};
+    if constexpr (has_runtime_precision_v<scalar_type>)
+      dispatch_at_precision<scalar_type>(selector, gemm_op{}, p, out, coefficient, ad, bd, beta);
+    else
+      co_await co_dispatch_kernel(selector, gemm_op{}, out, coefficient, ad, bd, beta);
   }
   else
-#endif
-  {
-    auto lhs_descriptor = uni20::detail::operand_mdspec(lhs_value);
-    auto rhs_descriptor = uni20::detail::operand_mdspec(rhs_value);
-    auto const alpha_scalar = product_coefficient<scalar_type>(alpha_value, p);
-    if constexpr (async::is_async_alias_v<OutputTensor>)
-    {
-      auto output_value = uni20::detail::mutable_async_tensor_value<OutputTensor>(std::get<0>(awaited));
-      co_await co_dispatch_kernel(selector, assign_product_op{}, output_value, alpha_scalar, lhs_descriptor,
-                                  rhs_descriptor);
-    }
-    else
-    {
-      auto& storage = std::get<0>(awaited);
-      co_await co_dispatch_kernel(selector, assign_product_op{}, storage, alpha_scalar, lhs_descriptor, rhs_descriptor);
-    }
-  }
+    co_await co_dispatch_kernel(selector, assign_product_op{}, destination, coefficient, ad, bd);
   co_return;
 }
 

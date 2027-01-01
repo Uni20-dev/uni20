@@ -808,21 +808,6 @@ template <class S> void check_general_stride_gemm()
             KernelAttempt::success);
 #endif
   EXPECT_EQ(cv, expected);
-
-  DenseMatrix<S> resized(1, 1);
-  auto assigned = try_kernel(BlasBackend{}, uni20::linalg::assign_product_op{}, resized, S(2), lhs, b);
-#if UNI20_HAS_BLIS_GEMM
-  ASSERT_EQ(assigned, KernelAttempt::success);
-  ASSERT_EQ(resized.rows(), 3);
-  ASSERT_EQ(resized.cols(), 2);
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 2; ++j)
-      EXPECT_EQ((resized[i, j]), expected[cm(i, j)] + S(19));
-#else
-  EXPECT_EQ(assigned, KernelAttempt::unsupported_layout);
-  EXPECT_EQ(resized.rows(), 1);
-  EXPECT_EQ(resized.cols(), 1);
-#endif
 }
 
 TEST(LinalgGemmDispatchTest, GeneralStrideInputsAndOutputPreservePadding)
@@ -1063,30 +1048,7 @@ TEST(LinalgGemmDispatchTest, CpuReferenceAcquiresHostTensorAccess)
   EXPECT_DOUBLE_EQ((c[1, 1]), 50.0);
 }
 
-TEST(LinalgGemmDispatchTest, BlasAssignProductDeclineDoesNotAcquireInputAccess)
-{
-  using host_gemm_test::AccessCounts;
-  using host_gemm_test::DeferredMatrix;
-  using tensor_type = DeferredMatrix::tensor_type;
-
-  tensor_type lhs(2, 0);
-  tensor_type rhs(0, 2);
-  tensor_type output(1, 1);
-  AccessCounts lhs_access;
-  AccessCounts rhs_access;
-  DeferredMatrix deferred_lhs(lhs, lhs_access);
-  DeferredMatrix deferred_rhs(rhs, rhs_access);
-  auto lhs_descriptor = uni20::mdspec_of(std::as_const(deferred_lhs));
-  auto rhs_descriptor = uni20::mdspec_of(std::as_const(deferred_rhs));
-
-  EXPECT_EQ(uni20::linalg::try_kernel(BlasBackend{}, uni20::linalg::assign_product_op{}, output, 1.0, lhs_descriptor,
-                                      rhs_descriptor),
-            KernelAttempt::unsupported_instance);
-  EXPECT_EQ(lhs_access.reads, 0);
-  EXPECT_EQ(rhs_access.reads, 0);
-}
-
-TEST(LinalgGemmDispatchTest, BlasAssignProductAcquiresInputsOnceAfterSuccessfulProbe)
+TEST(LinalgGemmDispatchTest, BlasAssignProductAcquiresInputsOnce)
 {
   using host_gemm_test::AccessCounts;
   using host_gemm_test::DeferredMatrix;
@@ -1101,12 +1063,7 @@ TEST(LinalgGemmDispatchTest, BlasAssignProductAcquiresInputsOnceAfterSuccessfulP
   DeferredMatrix deferred_rhs(rhs, rhs_access);
   fill_matrix(lhs, {1.0, 2.0, 3.0, 4.0});
   fill_matrix(rhs, {5.0, 6.0, 7.0, 8.0});
-  auto lhs_descriptor = uni20::mdspec_of(std::as_const(deferred_lhs));
-  auto rhs_descriptor = uni20::mdspec_of(std::as_const(deferred_rhs));
-
-  EXPECT_EQ(uni20::linalg::try_kernel(BlasBackend{}, uni20::linalg::assign_product_op{}, output, 1.0, lhs_descriptor,
-                                      rhs_descriptor),
-            KernelAttempt::success);
+  uni20::linalg::assign_product(BlasBackend{}, output, deferred_lhs, deferred_rhs);
   EXPECT_EQ(lhs_access.reads, 1);
   EXPECT_EQ(rhs_access.reads, 1);
   EXPECT_EQ(output.rows(), 2);

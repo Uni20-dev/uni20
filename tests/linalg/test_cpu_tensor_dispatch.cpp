@@ -141,22 +141,6 @@ TEST(CpuGemmDispatchTest, DescriptorProbeRejectsIncompatibleResolvedMdspan)
   EXPECT_EQ(descriptor_acceptance, uni20::linalg::KernelTypeAcceptance::no);
 }
 
-TEST(CpuAssignProductDispatchTest, RetainsTensorOutputAndNormalizesFixedInputs)
-{
-  uni20::DenseMatrix<double> output(2, 2);
-  uni20::DenseMatrix<double> lhs(2, 2);
-  uni20::DenseMatrix<double> rhs(2, 2);
-  auto lhs_span = uni20::mdspec_of(std::as_const(lhs));
-  auto rhs_span = uni20::mdspec_of(std::as_const(rhs));
-
-  EXPECT_EQ(uni20::linalg::probe_dispatch_kernel(uni20::linalg::CpuReferenceBackend{},
-                                                 uni20::linalg::assign_product_op{}, output, 1.0, lhs_span, rhs_span),
-            uni20::linalg::KernelTypeAcceptance::yes);
-  EXPECT_EQ(uni20::linalg::probe_dispatch_kernel(uni20::linalg::CpuReferenceBackend{},
-                                                 uni20::linalg::assign_product_op{}, output, 1.0, lhs, rhs),
-            uni20::linalg::KernelTypeAcceptance::no);
-}
-
 TEST(CpuGemvDispatchTest, NormalizedMdspansAreKernelDispatchOperands)
 {
   uni20::Tensor<double, 1> output(2);

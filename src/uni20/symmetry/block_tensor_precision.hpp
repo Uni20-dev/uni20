@@ -2,11 +2,14 @@
 
 #include <uni20/core/runtime_precision.hpp>
 #include <uni20/symmetry/block_tensor_concepts.hpp>
+#include <uni20/tensor/async.hpp>
 #include <uni20/tensor/output.hpp>
 #include <uni20/tensor/precision.hpp>
 
+#include <memory>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <type_traits>
 
 namespace uni20
@@ -56,15 +59,17 @@ template <class Source> class StoredBlocks {
     auto stored_block_count() const { return source_.stored_block_count(); }
     auto stored_keys() const { return source_.stored_keys(); }
     auto const& stored_source() const { return source_; }
-    auto block_by_ordinal(std::size_t ordinal) const
+    auto block_by_ordinal(std::size_t ordinal) const { return stored_descriptor(source_.block_by_ordinal(ordinal)); }
+    auto block(key_type const& key) const { return stored_descriptor(source_.block(key)); }
+    auto async_block_by_ordinal(std::size_t ordinal) const
+      requires AsyncBlockTensorView<Base>
     {
-      auto block = source_.block_by_ordinal(ordinal);
-      return assume_exact(block);
+      return uni20::assume_exact(source_.async_block_by_ordinal(ordinal));
     }
-    auto block(key_type const& key) const
+    auto async_block(key_type const& key) const
+      requires AsyncBlockTensorView<Base>
     {
-      auto block = source_.block(key);
-      return assume_exact(block);
+      return uni20::assume_exact(source_.async_block(key));
     }
     auto precision_source() const
     {
@@ -80,6 +85,31 @@ template <class Source> class StoredBlocks {
     Source source_;
 };
 
+template <class Lhs, class Rhs> constexpr bool same_block_tensor_object(Lhs const& lhs, Rhs const& rhs) noexcept
+{
+  if constexpr (requires { rhs.stored_source(); })
+    return same_block_tensor_object(lhs, rhs.stored_source());
+  else if constexpr (std::same_as<block_tensor_type_t<Lhs>, block_tensor_type_t<Rhs>>)
+    return std::addressof(lhs) == std::addressof(rhs);
+  else
+    return false;
+}
+
+// Check the dense tensor (or its stored-digits alias) yielded by the read buffer.
+template <AsyncBlockTensorView Input>
+using async_block_value_t =
+    typename std::remove_cvref_t<decltype(std::declval<block_tensor_type_t<Input> const&>().async_block_by_ordinal(
+        0))>::value_type;
+
+template <class S, class Input>
+concept BlockPrecisionConversion = PrecisionConversion<S, block_tensor_const_block_t<Input>> ||
+                                   (AsyncBlockTensorView<Input> && PrecisionConversion<S, async_block_value_t<Input>>);
+
+template <class S, class Input>
+concept BlockInputFor =
+    std::same_as<S, block_tensor_value_t<Input>> ||
+    (FixedFloating<S> && FixedFloating<block_tensor_value_t<Input>> && BlockPrecisionConversion<S, Input>);
+
 template <BlockTensorView Input> void require_block_precision(Input const& input, Precision p)
 {
   if constexpr (AssumedExactTensor<block_tensor_const_block_t<Input>>)
@@ -88,8 +118,26 @@ template <BlockTensorView Input> void require_block_precision(Input const& input
     return require_rounding(native_precision<block_tensor_value_t<Input>>(), p, "block tensor");
   else if constexpr (requires { input.default_precision_if_set(); })
     if (auto declared = input.default_precision_if_set()) return require_rounding(*declared, p, "block tensor");
-  for (std::size_t i = 0; i < input.stored_block_count(); ++i)
-    require_tensor_precision(input.block_by_ordinal(i), p, "block tensor");
+  if constexpr (!AsyncBlockTensorView<Input>)
+    for (std::size_t i = 0; i < input.stored_block_count(); ++i)
+      require_tensor_precision(input.block_by_ordinal(i), p, "block tensor");
+}
+
+// Async separate storage constructs the output tensor when it allocates
+// the block table. Access it and validate unlabelled inputs under their epochs.
+template <class Operation, class Output, class... Inputs>
+async::AsyncTask co_write_block(Operation operation, std::optional<Precision> p, async::WriteBuffer<Output> output,
+                                async::ReadBuffer<Inputs>... inputs)
+{
+  auto storage = output.storage();
+  auto awaited = co_await async::all(storage, inputs...);
+  std::apply(
+      [&](auto& destination, auto const&... values) {
+        if (!destination.constructed()) throw async::buffer_write_uninitialized{};
+        if (p) (require_tensor_precision(values, *p, "block tensor"), ...);
+        operation(*destination, values...);
+      },
+      awaited);
 }
 
 // Native complex operators require matching component types. Deduce the
@@ -173,11 +221,14 @@ template <MutableBlockTensorView Output> void declare_block_output_precision(Out
 } // namespace detail
 
 /// \brief Read a host block tensor at a later operation's finite precision.
+/// \details For asynchronous blocks the mark shares the source read queue.
 /// \pre The source and its numerical storage outlive the view. A temporary
 ///      borrowed descriptor may be passed directly.
-template <ImmediateBlockTensorView Input>
-  requires HostReadableMdspec<tensor_mdspec_t<block_tensor_const_block_t<Input>>> &&
-           (std::is_lvalue_reference_v<Input &&> || BorrowedBlockTensorView<Input>)
+template <BlockTensorView Input>
+  requires((ImmediateBlockTensorView<Input> &&
+            HostReadableMdspec<tensor_mdspec_t<block_tensor_const_block_t<Input>>>) ||
+           AsyncBlockTensorView<Input>) &&
+          (std::is_lvalue_reference_v<Input &&> || BorrowedBlockTensorView<Input>)
 [[nodiscard]] auto assume_exact(Input&& input)
 {
   using Source = std::conditional_t<std::is_lvalue_reference_v<Input&&>, block_tensor_type_t<Input> const&,

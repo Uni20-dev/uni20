@@ -197,7 +197,7 @@ void assign_product(Async<Matrix>& output,
                     Async<Matrix> const& rhs,
                     auto&& alpha)
 {
-  auto selector = select_backend_for<Matrix, Matrix, Matrix>(assign_product_op{});
+  auto selector = select_backend_for<Matrix, Matrix, Matrix>(detail::assign_product_dispatch_op<Matrix>{});
   validate_obvious_queue_alias(output, lhs, rhs);
   schedule(assign_product_task(std::move(selector), output.write(), lhs.read(),
                                rhs.read(), async::read(alpha)));
@@ -233,10 +233,10 @@ a whole `Async<Tensor>` output cannot use it until its writer epoch is active.
 
 The implemented matrix-product distinction is:
 
-- `assign_product` is an overwrite dispatched as `assign_product_op`. It
-  passes the output's potentially unconstructed `shared_storage<Tensor>` to
-  backend dispatch. The selected backend determines the required shape and
-  storage placement before constructing, resizing, or replacing the output.
+- `assign_product` overwrites its output. The host coroutine prepares the
+  destination before dispatching `gemm_op` with zero `beta`. On CUDA,
+  `assign_product_op` passes the potentially unconstructed `shared_storage<Tensor>`
+  to the backend for device placement and construction.
 - `add_product` is an update. The output must already be constructed and have
   the correct shape because its old values participate in the result.
 
