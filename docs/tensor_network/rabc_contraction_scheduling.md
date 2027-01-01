@@ -69,9 +69,32 @@ A serial executor needs at most one buffer. A parallel executor caps the
 count at both the scheduler's batch concurrency at preparation and the
 number of output blocks with sums.
 
-Independent intermediates and outputs use the output storage's synchronous
-block-batch policy. When the batch has more than one participant at
-preparation, the schedule orders outputs by decreasing estimated cost.
+The default CUDA selector can issue a single cuBLAS grouped batch for all
+independent `B transpose(C)` products, followed by one batch for the first
+term of each output, one for each second term, and so on. No two products
+in a batch write the same output. One stream orders the batches and each
+output retains its original term order, including the initial overwrite and
+subsequent additions. The preparation lives with the schedule, which spans
+one bond in DMRG. Each application acquires the current buffers, updates
+the pointer lists, and uploads them together. Blocks sharing a packed
+allocation use a common access guard. A single completion covers the
+submitted work.
+
+This optimization requires the typed float or double routine, compact
+column-major CUDA blocks with direct access, one CUDA resource set,
+stream-ordered allocation and at least four distinct first products.
+Four was the smallest group tested in the spin-half Heisenberg example.
+At its end bonds, grouping these four products and twelve output updates
+reduced the median time per application on both GV100 and Blackwell.
+The joined environment update, custom selectors, incompatible views and
+outputs with no contributing terms continue through individual contractions.
+The same applies if input and output would require conflicting access
+guards on one allocation.
+
+For individual contractions, independent intermediates and outputs use
+the output storage's synchronous block-batch policy. When the batch has
+more than one participant at preparation, the schedule orders outputs by
+decreasing estimated cost.
 With one participant it keeps ordinal order and skips the cost calculation.
 When several outputs must reuse a buffer, each batch participant keeps
 its buffer and takes the next available output. With TBB, even a batch

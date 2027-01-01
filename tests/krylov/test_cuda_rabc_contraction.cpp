@@ -169,6 +169,98 @@ TEST_F(CudaRabcContractionTest, PreparedRightFirstContractionStaysInCudaStorage)
   }
 }
 
+TEST_F(CudaRabcContractionTest, PreparedWavesRebindPackedBlocksAndPreserveAccumulationOrder)
+{
+  auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
+  uni20::cuda::ScopedDevice scoped_device(0);
+  uni20::symmetry::Symmetry const symmetry{"N:U(1)"};
+  std::vector<uni20::BlockSector> sectors;
+  for (int i = 0; i < 12; ++i)
+    sectors.push_back(
+        {uni20::symmetry::make_qnum(symmetry, {{"N", uni20::symmetry::U1{i}}}), static_cast<std::size_t>(2 + i / 4)});
+  uni20::BlockSpace const space(symmetry, sectors, "packed");
+  auto a = make_matrix_blocks<host_storage>(symmetry, space);
+  auto b = make_matrix_blocks<host_storage>(symmetry, space);
+  auto c = make_matrix_blocks<host_storage>(symmetry, space);
+  auto expected = make_matrix_blocks<host_storage>(symmetry, space);
+  auto actual = make_matrix_blocks<host_storage>(symmetry, space);
+  std::vector<key_type> const keys(a.stored_keys().begin(), a.stored_keys().end());
+  std::vector<term_type> terms;
+  for (std::size_t i = 0; i < keys.size(); ++i)
+  {
+    auto const next = i + 1;
+    terms.push_back({i, i, i, i, 2.0});
+    // The next output reuses this first product. Unequal output lengths
+    // leave just a subset of destinations in the second and third waves.
+    if (i % 4 != 3) terms.push_back({i, next, next, next, -0.5});
+    if (i % 4 == 0) terms.push_back({i, i + 2, i + 2, i + 2, 0.25});
+    auto const factor = static_cast<double>(i + 1);
+    set_identity(a.block_by_ordinal(i), factor);
+    auto right = c.block_by_ordinal(i);
+    set_identity(right, 1.0);
+    right[0, 1] = factor;
+  }
+  plan_type const plan(keys, keys, keys, keys, std::move(terms));
+  auto da = make_matrix_blocks<cuda_storage>(symmetry, space);
+  auto dc = make_matrix_blocks<cuda_storage>(symmetry, space);
+  copy_blocks(da, a);
+  copy_blocks(dc, c);
+  auto b0 = make_matrix_blocks<cuda_storage>(symmetry, space);
+  auto b1 = make_matrix_blocks<cuda_storage>(symmetry, space);
+  auto r0 = make_matrix_blocks<cuda_storage>(symmetry, space);
+  auto r1 = make_matrix_blocks<cuda_storage>(symmetry, space);
+  auto prepared = uni20::tensor_network::prepare_rabc_contract(r0, plan, da, b0, dc);
+  EXPECT_EQ(prepared.intermediate_count(), keys.size());
+  for (int pass = 0; pass < 3; ++pass)
+  {
+    auto& db = pass == 1 ? b1 : b0;
+    auto& result = pass == 1 ? r1 : r0;
+    for (std::size_t i = 0; i < keys.size(); ++i)
+    {
+      auto block = b.block_by_ordinal(i);
+      set_identity(block, 1.0 + pass);
+      block[1, 0] = static_cast<double>(i) - pass;
+    }
+    copy_blocks(db, b);
+    uni20::tensor_network::rabc_contract(expected, plan, a, b, c);
+    std::vector<uni20::linalg::dispatch_diagnostics::event> events;
+    {
+      uni20::linalg::dispatch_diagnostics::scoped_sink capture([&](auto const& event) { events.push_back(event); });
+      prepared(result, da, db, dc);
+    }
+#if UNI20_ENABLE_DISPATCH_DIAGNOSTICS && UNI20_CUBLAS_HAS_DGEMM_GROUPED_BATCHED
+    if (runtime.device_resources(0).device().capabilities().memory_pools_supported)
+    {
+      EXPECT_TRUE(selected_backend(events, "contract").empty());
+    }
+#endif
+    copy_blocks(actual, result);
+    for (std::size_t i = 0; i < keys.size(); ++i)
+    {
+      auto ref = expected.block_by_ordinal(i);
+      auto got = actual.block_by_ordinal(i);
+      for (uni20::index_type col = 0; col < ref.extent(1); ++col)
+        for (uni20::index_type row = 0; row < ref.extent(0); ++row)
+          EXPECT_DOUBLE_EQ((got[row, col]), (ref[row, col])) << pass << " block " << i;
+    }
+  }
+
+  // An output without terms must be cleared even when there are enough
+  // independent products for a batch. Reuse a populated output to check it.
+  std::vector<term_type> partial;
+  for (std::size_t i = 0; i + 1 < keys.size(); ++i)
+    partial.push_back({i, i, i, i, 1.0});
+  plan_type const missing(keys, keys, keys, keys, std::move(partial));
+  auto fallback = uni20::tensor_network::prepare_rabc_contract(r0, missing, da, b0, dc);
+  fallback(r0, da, b0, dc);
+  copy_blocks(actual, r0);
+  auto last = actual.block_by_ordinal(keys.size() - 1);
+  for (uni20::index_type col = 0; col < last.extent(1); ++col)
+    for (uni20::index_type row = 0; row < last.extent(0); ++row)
+      EXPECT_DOUBLE_EQ((last[row, col]), 0.0);
+  EXPECT_DOUBLE_EQ((actual.block_by_ordinal(0)[0, 0]), 3.0);
+}
+
 TEST_F(CudaRabcContractionTest, FixedStepDmrgLanczosKeepsLocalVectorsAndMatvecsOnCuda)
 {
   auto runtime = uni20::cuda::initialize({.device_ordinals = {0}, .streams_per_device = 4});
