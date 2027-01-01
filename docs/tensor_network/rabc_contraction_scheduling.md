@@ -76,9 +76,12 @@ in a batch write the same output. One stream orders the batches and each
 output retains its original term order, including the initial overwrite and
 subsequent additions. The preparation lives with the schedule, which spans
 one bond in DMRG. Each application acquires the current buffers, updates
-the pointer lists, and uploads them together. Blocks sharing a packed
-allocation use a common access guard. A single completion covers the
-submitted work.
+the pointer lists, and uploads them together. Each packed block has its
+own logical CUDA buffer. Repeated uses of a block share its access guard.
+The stream waits for the buffers' producers before the pointer upload.
+The host waits for that upload to finish, so it also waits for those
+producers. The products then run asynchronously and share a single
+completion.
 
 This optimization requires the typed float or double routine, compact
 column-major CUDA blocks with direct access, one CUDA resource set,
@@ -89,7 +92,7 @@ reduced the median time per application on both GV100 and Blackwell.
 The joined environment update, custom selectors, incompatible views and
 outputs with no contributing terms continue through individual contractions.
 The same applies if input and output would require conflicting access
-guards on one allocation.
+guards on the same logical buffer.
 
 For individual contractions, independent intermediates and outputs use
 the output storage's synchronous block-batch policy. When the batch has

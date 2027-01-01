@@ -37,8 +37,8 @@ template <cublas::GroupedGemmScalar S> class GroupedRabc<S> {
     std::vector<std::size_t> order_;
     std::vector<S const*> pointers_;
 
-    // Packed blocks can share a ledger. Acquire each buffer once and hold
-    // the write guard for every intermediate across both phases.
+    // Repeated uses of a block share one access guard. Hold each
+    // intermediate's write guard across both phases.
     struct Bindings
     {
         cuda::DeviceResources& resources;
