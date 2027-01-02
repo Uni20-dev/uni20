@@ -9,8 +9,7 @@ the difference from a registered reference energy when one is available.
 cuSOLVER backends also supports `--execution=cuda`. The MPS, environments,
 two-site centers, Krylov vectors, and selected factors then remain on the selected
 device; the MPO coefficients and compact singular-value selection data remain
-on the host. CUDA DMRG currently supports real `float` or `double`, and this
-example uses `double`.
+on the host. On CUDA this example supports only real `double`.
 
 The default four-site calculation can verify the exact open-chain energy
 
