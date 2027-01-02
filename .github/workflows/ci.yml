@@ -366,6 +366,77 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  # Runs on pushes to main and on manual runs, not on pull requests. It is not a
+  # required check, so ci-result does not list it. See "macOS CI job" in
+  # docs/development/testing.md.
+  macos-release:
+    if: github.event_name != 'pull_request'
+    name: macOS Release
+    runs-on: macos-26
+    timeout-minutes: 120
+
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        timeout-minutes: 25
+        run: brew install llvm@20 openblas googletest
+
+      - name: Select Homebrew Clang 20, OpenBLAS and the SDK
+        run: |
+          # Homebrew links neither of them into its default prefix. The nested
+          # builds of the CMake tests read the same variables. SDKROOT is for
+          # clang-scan-deps, which CMake runs on C++20 sources that are scanned
+          # for modules: unlike clang++, it does not read the Homebrew
+          # configuration file that names the SDK.
+          llvm="$(brew --prefix llvm@20)"
+          {
+            echo "CC=$llvm/bin/clang"
+            echo "CXX=$llvm/bin/clang++"
+            echo "CMAKE_PREFIX_PATH=$(brew --prefix openblas)"
+            echo "SDKROOT=$(xcrun --show-sdk-path)"
+          } >> "$GITHUB_ENV"
+          "$llvm/bin/clang++" --version
+          cmake --version
+          ninja --version
+
+      - name: Configure
+        run: |
+          # The model programs need UNI20_BUILD_CLI. The runner has 7 GB of memory,
+          # so their sources compile one at a time.
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUNI20_BUILD_CLI=ON \
+            -DUNI20_ENABLE_MPREAL=OFF \
+            -DUNI20_BLAS_VENDOR=OpenBLAS \
+            -DUNI20_BUILD_COMBINED_TESTS=OFF \
+            -DUNI20_BUILD_BENCH=OFF \
+            -DUNI20_BUILD_ASM=OFF \
+            -DUNI20_BUILD_PYTHON=OFF \
+            -DUNI20_MODEL_COMPILE_JOBS=1 \
+            -DUNI20_USE_SYSTEM_TBB=OFF \
+            -DUNI20_USE_SYSTEM_FMT=OFF \
+            -DUNI20_USE_SYSTEM_GTEST=ON \
+            -DUNI20_FETCHCONTENT_SOURCE=OFF
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
   ci-result:
     name: CI result
     needs: [changes, ubuntu-debug, standard-mdspan, ubuntu-release, ubuntu-mplapack-binary128, ubuntu-clang-debug]

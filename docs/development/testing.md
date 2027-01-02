@@ -80,7 +80,8 @@ The Docs PR workflow runs for every pull request, including one stacked on
 another PR's branch. The CI workflow runs only for pull requests based on
 `main`.
 Add each new CI job to the aggregate job's `needs` list so its failures reach
-the required check. Give each new build job the same `timeout-minutes` as the
+the required check. The [macOS job](#macos-ci-job) is the one exception. Give
+each new build job the same `timeout-minutes` as the
 others, 120. The wide-scalar jobs take longest and have 180, because a slow
 GitHub runner can need more than two hours for them. Install packages with
 `scripts/ci-apt-install.sh PACKAGE...` in a step limited to 25 minutes, as the
@@ -121,6 +122,43 @@ skipped jobs pass the check. A failure or cancellation fails it.
 A new push to a pull request cancels that pull request's previous CI run. Pushes
 to `main` are never cancelled or replaced by a later push. Each merge commit
 therefore gets a complete result of its own.
+
+## macOS CI job
+
+The job `macOS Release` builds and tests Uni20 on macOS. Every other CI job
+runs on Ubuntu with libstdc++, so this is the job that finds code which
+libstdc++ accepts and libc++ rejects.
+
+| Setting | Value |
+|---------|-------|
+| Runner | `macos-26`: Apple silicon (arm64), 3 cores, 7 GB of memory |
+| Compiler | Homebrew Clang 20 (`llvm@20`) with its libc++ headers |
+| BLAS and LAPACK | OpenBLAS from Homebrew |
+| Build type | Release |
+
+- **When it runs:** on pushes to `main` and on manual runs of the CI workflow,
+  not on pull requests. To test a branch on macOS before it is merged, start a
+  manual run on it: `gh workflow run CI --ref BRANCH`.
+- **Not a required check:** `CI result` does not list the job in `needs`. A
+  failure marks the run on `main` as failed and blocks no pull request.
+- **What it builds and tests:** the library, every example, including the model
+  programs that need `UNI20_BUILD_CLI=ON`, and every test program. Then it runs
+  the whole CTest suite.
+- **What it leaves out:** `mpreal`, the binary128 family, MPLAPACK, the Python
+  bindings, the benchmarks, the assembly dumps, the combined test program, CUDA
+  and MPI. The float80 family is absent as well: `long double` has 64 bits on
+  arm64. So is C++23 `<stacktrace>`, which libc++ 20 does not provide.
+- **Memory:** the model sources compile one at a time
+  (`UNI20_MODEL_COMPILE_JOBS=1`), everything else with two jobs.
+- **Packages:** `brew install` takes the place of `scripts/ci-apt-install.sh`.
+  Homebrew links neither `llvm@20` nor `openblas` into its default prefix, so
+  the job sets `CC`, `CXX` and `CMAKE_PREFIX_PATH` in the environment. The
+  nested builds of the CMake integration tests inherit them.
+- **SDK path:** the job also sets `SDKROOT`. Homebrew's `clang++` reads the SDK
+  path from a configuration file, and its `clang-scan-deps` does not. CMake
+  runs `clang-scan-deps` on C++20 sources that it scans for modules, as some
+  nested builds do. Without `SDKROOT` that scan does not find the system
+  headers.
 
 ## Header self-containment
 
