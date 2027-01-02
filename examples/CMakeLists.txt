@@ -80,7 +80,9 @@ uni20_add_example(native_exponential_math_example common/native_exponential_math
 add_test(NAME NativeExponentialMathExample COMMAND native_exponential_math_example)
 
 uni20_add_example(buildinfo_example common/buildinfo_example.cpp fmt::fmt uni20_core uni20_common)
-uni20_add_example(gtest_floating_eq_example common/gtest_floating_eq_example.cpp gtest fmt::fmt uni20_common)
+if(TARGET GTest::gtest)
+  uni20_add_example(gtest_floating_eq_example common/gtest_floating_eq_example.cpp fmt::fmt uni20_common GTest::gtest)
+endif()
 uni20_add_example(trace_example common/trace_example.cpp fmt::fmt uni20_common)
 uni20_add_example(stacktrace_frame_probe common/stacktrace_frame_probe.cpp uni20_common uni20_tbb)
 target_compile_definitions(stacktrace_frame_probe PRIVATE UNI20_FRAME_PROBE_WITH_TBB=1)
