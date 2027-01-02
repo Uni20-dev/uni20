@@ -62,6 +62,9 @@ int main(int argc, char** argv)
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
+  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization")
+      ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
+      ->capture_default_str();
   flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
       ->check(CLI::IsMember({"pairs", "global"}))
       ->capture_default_str();
@@ -162,6 +165,7 @@ int main(int argc, char** argv)
       metadata.group("model", "Clock and Potts model");
       if (o.update_piece_size && !o.check) metadata.add("model", "update_piece_size", *o.update_piece_size);
       metadata.add("model", "mode", o.check ? "check" : "flow");
+      if (!o.check) metadata.add("model", "gram_cut", o.gram_cut);
       if (!o.check && o.symmetry == "none")
       {
         metadata.add("model", "symmetry", o.symmetry);

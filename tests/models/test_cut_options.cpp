@@ -110,9 +110,13 @@ TEST(CutOptions, ScheduleOfTheOptions)
   EXPECT_FALSE(global.rule.allowed(group.qnum(2)));
   ASSERT_EQ(global.moves.size(), 1u);
   EXPECT_EQ(global.moves[0].at(group.qnum(-1)), 1u);
+  EXPECT_EQ(global.rule.method, hotrg::gram_cut::svd);
   auto const pairs = make_schedule({.bond = 4}, group, {});
   EXPECT_EQ(pairs.rule.kind, hotrg::cut_kind::conjugate_pairs);
   EXPECT_FALSE(pairs.rule.allowed);
+  EXPECT_EQ(make_schedule({.bond = 4, .gram_cut = "eigh"}, group, {}).rule.method, hotrg::gram_cut::eigh);
+  EXPECT_EQ(make_schedule({.bond = 4, .gram_cut = "selected-eigh"}, group, {}).rule.method,
+            hotrg::gram_cut::selected_eigh);
   EXPECT_EQ(cluster_mode("split"), linalg::ClusterMode::Split);
 }
 } // namespace

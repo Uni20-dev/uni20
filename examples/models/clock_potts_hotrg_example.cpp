@@ -36,7 +36,8 @@ int run_flow(options const& o, outputs& out, uni20::Precision precision, Place p
                                               .clusters = o.clusters,
                                               .bond = o.bond,
                                               .gap_window = o.gap_window,
-                                              .max_distance = o.max_distance},
+                                              .max_distance = o.max_distance,
+                                              .gram_cut = o.gram_cut},
                                              group, requested);
   schedule.rule.update_piece_size = o.update_piece_size;
   auto const exact = exact_lnz<R>(o.model, o.q, K);
@@ -107,6 +108,7 @@ template <class R> int run_without_symmetry(options const& o, outputs& out, uni2
   auto energy = with_empty_symmetry(
       potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h), precision);
   hotrg::cut_rule const rule{.total = static_cast<idx>(o.bond),
+                             .method = cut_options::factorization(o.gram_cut),
                              .clusters = cut_options::cluster_mode(o.clusters),
                              .gap_window = o.gap_window,
                              .update_piece_size = o.update_piece_size};

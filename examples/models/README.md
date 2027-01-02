@@ -955,6 +955,7 @@ energy per site; see
 | `--bond=D` | Target bond dimension (the global rule and a run without symmetry keep a tied cluster by default). |
 | `--rounds=N` | Number of y/x blocking rounds. |
 | `--update-piece-size=N` | Split each sector of the new right bond into [pieces](../../docs/tensor_network/abelian_hotrg.md#update-in-pieces) of at most `N` states. `N` must be positive. The default update forms both halves in full. |
+| `--gram-cut=svd\|eigh\|selected-eigh` | The factorization of each Gram sector: all singular vectors, all eigenpairs, or the leading eigenpairs only (default). |
 | `--rule`, `--clusters`, `--max-distance`, `--counts`, `--write-counts` | The cut, below. |
 | `--levels=L`, `--rings=M,...` | Levels per charge to print, and the ring sizes (1, 2 or 3 tensors), all three by default. `fp80` and `mpreal` read the ring of one tensor only: it is their default, and another size is refused. |
 | `--krylov-dimension=B` | Arnoldi basis size of the rings of two and three tensors. The default `0` takes the solver's `max(20, 6 L + 8)` for `L` levels, enough for closely spaced levels; a nonzero `B` is used as given, at least `L + 2`. |
@@ -978,6 +979,8 @@ the program evaluates the Onsager value with 400000 quadrature points, which in
 `cuts` table gives the `D_q` of each move, and `levels` the leading levels of each
 ring size in each charge with `X = (m / 2 pi) ln |λ_0 / λ|`, against the largest
 charge-0 level of that ring. The `gram_spectrum` table is in the record only.
+With `--gram-cut=selected-eigh` it lists the computed candidates and not the rest
+of the discarded tail. The other two methods list every state.
 
 Read `converged` for each level. Arnoldi can resolve the leading levels while
 a smaller one in the same charge sector remains unconverged. All returned
@@ -1007,6 +1010,15 @@ tensors has circumference `m × 2^log2_width`.
 | `--gap-window=F` | Move the cut to a [wide gap](../../docs/tensor/operations.md#moving-the-cut-to-a-wide-gap) between `D` and `(1 + F) D` states with `keep`, or between `(1 - F) D` and `D` with `drop`. Zero by default; refused with `split`. |
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
 | `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters`, `--gap-window` and `--max-distance` say. Moves beyond the file fall back to these options. |
+
+The three factorizations of `--gram-cut` agree to rounding while the cut lies in
+a gap of the spectrum. If it splits degenerate states, each method can keep a
+different combination of them, and the discarded weights of later cuts can then
+differ. `selected-eigh` computes the eigenpairs that the cut can keep and looks
+past the bond only as far as a tie at the cut requires. It computes the whole
+spectrum with `--gap-window`, and with `--max-distance` under the global rule
+unless `--clusters=split` is set. The [XY example](#the-cut-rule) gives its
+candidates per charge.
 
 With Z(q), `--clusters` and `--gap-window` apply to the global rule only and are
 refused with the pairs rule. The run without symmetry uses the global rule and
@@ -1056,7 +1068,7 @@ gives the conventions.
 
 | Options | `--symmetry` |
 | --- | --- |
-| `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--update-piece-size`, `--precision`, `--bits`, `--record` and the output options | both |
+| `--model`, `--q`, `--temperature`, `--bond`, `--rounds`, `--gram-cut`, `--update-piece-size`, `--precision`, `--bits`, `--record` and the output options | both |
 | `--field` other than zero | `none` |
 | `--clusters`, `--gap-window` | `none`; `zq` with `--rule=global` |
 | `--rule`, `--max-distance`, `--counts`, `--write-counts`, `--levels`, `--rings`, `--krylov-dimension`, `--execution=cuda`, `--cuda-device` | `zq`; refused with `none` |
