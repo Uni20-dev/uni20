@@ -15,6 +15,7 @@
 #include <uni20/symmetry/block_tensor_contract.hpp>
 #include <uni20/tensor_network/dmrg_lanczos.hpp>
 #include <uni20/tensor_network/environment_cache.hpp>
+#include <uni20/tensor_network/two_site_density.hpp>
 #include <uni20/tensor_network/two_site_effective_hamiltonian.hpp>
 #include <uni20/tensor_network/two_site_split.hpp>
 
@@ -32,6 +33,14 @@
 namespace uni20::tensor_network
 {
 
+/// \brief Factorization used to truncate the optimized two-site center.
+enum class DmrgTruncationMethod
+{
+  Automatic,  ///< Try a density matrix on CUDA where the discarded weight permits it.
+  Svd,        ///< Compute the Schmidt spectrum by direct SVD.
+  Eigensolver ///< Project with the directional density matrix, even for very small discarded weights.
+};
+
 /// \brief Numerical policies for one finite-chain two-site DMRG update.
 /// \details The local solve performs a fixed amount of work and installs the
 ///          resulting smallest Ritz vector without requiring local convergence.
@@ -41,10 +50,16 @@ template <uni20::Real Real> struct TwoSiteDmrgOptions
 {
     /// \brief Fixed-work Lanczos policy for each local solve.
     DmrgLanczosOptions<Real> local_solver = {};
-    /// \brief Global block-SVD state-selection policy for each updated bond.
+    /// \brief Global Schmidt state-selection policy for each updated bond.
     linalg::SvdTruncationPolicy<Real> truncation = {
         .minimum_retained_extent = 1,
     };
+    /// \brief Choose between direct SVD and a density-matrix projection.
+    DmrgTruncationMethod truncation_method = DmrgTruncationMethod::Automatic;
+    /// \brief An explicit driver forces SVD in automatic mode and conflicts with Eigensolver.
+    /// \details Without an override the SVD uses divide and conquer for supported host centers
+    ///          and the default driver elsewhere.
+    std::optional<linalg::SvdDriver> svd_driver = {};
 };
 
 /// \brief Policies for an alternating finite-chain two-site DMRG run.
@@ -77,6 +92,8 @@ enum class TwoSiteDmrgPerformanceEvent
   krylov_reduction,
   block_svd,
   svd_sector_batch,
+  block_density,
+  density_sector_batch,
   state_selection,
   factor_materialization,
   environment_update,
@@ -88,7 +105,7 @@ using TwoSiteDmrgPerformanceMeasurements =
     performance::DurationMeasurements<TwoSiteDmrgPerformanceEvent,
                                       static_cast<std::size_t>(TwoSiteDmrgPerformanceEvent::count)>;
 
-/// \brief Detailed DMRG measurements including per-sector block-SVD batch timings.
+/// \brief Detailed DMRG measurements including per-sector factorization batch timings.
 using DetailedTwoSiteDmrgPerformanceMeasurements =
     performance::DetailedMeasurements<TwoSiteDmrgPerformanceEvent,
                                       static_cast<std::size_t>(TwoSiteDmrgPerformanceEvent::count)>;
@@ -125,6 +142,10 @@ two_site_dmrg_performance_event_name(TwoSiteDmrgPerformanceEvent event) noexcept
       return "block SVD";
     case svd_sector_batch:
       return "SVD sector batch";
+    case block_density:
+      return "block density eigensolver";
+    case density_sector_batch:
+      return "density sector batch";
     case state_selection:
       return "state selection";
     case factor_materialization:
@@ -145,7 +166,7 @@ template <uni20::Real Real> struct TwoSiteDmrgSweepSummary
     std::size_t sweep_index;
     /// \brief Direction visited by this sweep.
     MpsSweepDirection direction;
-    /// \brief Local Ritz value from the terminal bond before its SVD.
+    /// \brief Local Ritz value from the terminal bond before truncation.
     Real terminal_local_energy;
     /// \brief Terminal-bond normalized discarded squared norm.
     Real terminal_discarded_weight;
@@ -186,7 +207,7 @@ template <uni20::Real Real, class InstalledBond> struct TwoSiteDmrgStepResult
     std::size_t first_site;
     /// \brief Direction in which the canonical center moved.
     MpsSweepDirection direction;
-    /// \brief Lowest local Ritz value before SVD truncation.
+    /// \brief Lowest local Ritz value before bond truncation.
     Real local_energy;
     /// \brief Residual bound reported for the installed Ritz vector.
     Real residual_bound;
@@ -196,6 +217,8 @@ template <uni20::Real Real, class InstalledBond> struct TwoSiteDmrgStepResult
     int matvec_count;
     /// \brief Selected Schmidt spectrum and truncation diagnostics.
     InstalledBond bond;
+    /// \brief Method that supplied the installed factors, including an automatic retry.
+    DmrgTruncationMethod truncation_method;
 };
 
 namespace detail
@@ -352,8 +375,25 @@ inline void validate_two_site_dmrg_direction(MpsSweepDirection direction)
     throw std::invalid_argument("two-site DMRG received an invalid sweep direction");
 }
 
+template <class CenterStorage, class Scalar>
+constexpr linalg::SvdDriver dmrg_svd_driver(std::optional<linalg::SvdDriver> requested)
+{
+  using enum linalg::SvdDriver;
+  constexpr bool supports_dc = ImmediateLocalBlockStorageFor<CenterStorage, Scalar, 4, 2> && LapackScalar<Scalar>;
+  auto const driver = requested.value_or(supports_dc ? DivideAndConquer : Default);
+  if (driver != Default && !(supports_dc && driver == DivideAndConquer))
+    throw std::invalid_argument("unsupported SVD driver for the two-site DMRG center");
+  return driver;
+}
+
 template <uni20::Real Real> void validate_two_site_dmrg_options(TwoSiteDmrgOptions<Real> const& options)
 {
+  using enum DmrgTruncationMethod;
+  if (options.truncation_method != Automatic && options.truncation_method != Svd &&
+      options.truncation_method != Eigensolver)
+    throw std::invalid_argument("two-site DMRG received an invalid truncation method");
+  if (options.truncation_method == Eigensolver && options.svd_driver)
+    throw std::invalid_argument("two-site density truncation cannot use an SVD driver");
   if (options.local_solver.matvec_iterations == 0)
     throw std::invalid_argument("two-site DMRG requires at least one local matvec iteration");
 }
@@ -373,6 +413,14 @@ inline auto opposite_dmrg_direction(MpsSweepDirection direction) -> MpsSweepDire
                                                        : MpsSweepDirection::left_to_right;
 }
 
+// A density eigenvalue can round to zero for a nonzero Schmidt value.
+template <uni20::Real R>
+bool preserves_terminal_state(DmrgTruncationMethod method, linalg::SvdTruncationInfo<R> const& cut)
+{
+  return cut.discarded_weight == R{} &&
+         (method == DmrgTruncationMethod::Svd || cut.retained_rank == cut.available_rank);
+}
+
 template <uni20::Real Real> auto terminal_energies_converged(Real previous, Real current, Real tolerance) -> bool
 {
   // The user specifies the threshold by its stored value at any precision.
@@ -381,6 +429,132 @@ template <uni20::Real Real> auto terminal_energies_converged(Real previous, Real
                                                       : Real{100} * uni20::numeric_limits<Real>::epsilon(p);
   Real const scale = std::max({Real{1}, uni20::math::abs(previous), uni20::math::abs(current)});
   return uni20::math::abs(current - previous) <= effective_tolerance * scale;
+}
+
+// The example can opt in to waiting for queued work at phase boundaries.
+// Keep waits outside the noexcept duration recorder so a device failure
+// propagates through the same path as a failure in the measured operation.
+template <class Measurements, class Function>
+decltype(auto) measure_dmrg_phase(Measurements& measurements, TwoSiteDmrgPerformanceEvent event, Function&& function)
+{
+  if constexpr (performance::measurement_level_v<Measurements> == performance::MeasurementLevel::detailed &&
+                requires { measurements.synchronize_phase(); })
+  {
+    measurements.synchronize_phase();
+    return performance::measure_duration(measurements, event, [&]() -> decltype(auto) {
+      if constexpr (std::is_void_v<std::invoke_result_t<Function>>)
+      {
+        std::invoke(std::forward<Function>(function));
+        measurements.synchronize_phase();
+      }
+      else
+      {
+        decltype(auto) result = std::invoke(std::forward<Function>(function));
+        measurements.synchronize_phase();
+        return result;
+      }
+    });
+  }
+  else
+    return performance::measure_duration(measurements, event, std::forward<Function>(function));
+}
+
+template <uni20::Real R> auto density_weight_limit(Precision p) -> R
+{
+  return scalar_at_precision<R>(4096, p) * uni20::numeric_limits<R>::epsilon(p);
+}
+
+template <class Center, class R>
+bool should_try_density(TwoSiteDmrgOptions<R> const& options, std::size_t old_extent, R const& distance_bound,
+                        R const& limit)
+{
+  if (options.truncation_method != DmrgTruncationMethod::Automatic)
+    return options.truncation_method == DmrgTruncationMethod::Eigensolver;
+  if (options.svd_driver || ImmediateBlockTensorView<Center>) return false;
+
+  // The initial center fits the old bond, so the best rank-capped approximation
+  // can do at least as well as its closest multiple. A smaller rank chosen with
+  // a weight budget meets that budget unless Drop removes part of the spectrum.
+  auto const& policy = options.truncation;
+  bool const tight_budget = policy.maximum_discarded_weight && *policy.maximum_discarded_weight < limit;
+  if (old_extent <= policy.maximum_retained_extent && policy.clusters.mode != linalg::ClusterMode::Drop &&
+      (tight_budget || !linalg::detail::svd_rank_needs_values(policy)) &&
+      R{4} * distance_bound * distance_bound < limit)
+    return false;
+  return true;
+}
+
+// An unlimited reduced SVD retains every paired state. An active value
+// cutoff can request a smaller rank, unless another rule already needs all.
+template <class R>
+bool density_cut_possible(linalg::SvdTruncationPolicy<R> const& policy, std::size_t available, R const& limit)
+{
+  if (policy.minimum_retained_extent >= available) return false;
+  if (policy.maximum_retained_extent < available) return true;
+  if (policy.maximum_discarded_weight && *policy.maximum_discarded_weight < limit) return false;
+  if (policy.singular_value_cutoff && *policy.singular_value_cutoff == R{}) return false;
+  if (policy.normalized_squared_singular_value_cutoff && *policy.normalized_squared_singular_value_cutoff == R{})
+    return false;
+  return linalg::detail::svd_rank_needs_values(policy);
+}
+
+template <class Mps, class Center, class R, class Measurements>
+auto truncate_dmrg_bond(Mps& mps, std::size_t first_site, Center const& center, R const& distance_bound,
+                        MpsSweepDirection direction, TwoSiteDmrgOptions<R> const& options, linalg::SvdDriver driver,
+                        Measurements& measurements)
+{
+  using event = TwoSiteDmrgPerformanceEvent;
+  auto const& old_bond = mps.site(first_site).domain().template space<0>();
+  auto const& label = old_bond.label();
+  auto select = [&](auto const& decomposition) {
+    return measure_dmrg_phase(measurements, event::state_selection,
+                              [&] { return select_svd_states(decomposition.spectrum(), options.truncation); });
+  };
+  auto const limit = density_weight_limit<R>(precision_of(center));
+  if (should_try_density<Center>(options, old_bond.total_dim(), distance_bound, limit))
+  {
+    if constexpr (ImmediateBlockTensorView<Center> &&
+                  !uni20::detail::has_host_sector_eigh<block_tensor_value_t<Center>, false>())
+      throw std::invalid_argument("no host density eigensolver for the two-site DMRG scalar");
+    else
+    {
+      auto matrix = repartition<MorphismSide::Codomain, BoundaryEnd::Right>(center);
+      auto inputs = uni20::detail::svd_sector_inputs(matrix, {});
+      std::size_t available = 0;
+      for (auto const& input : inputs)
+        available += std::min(input.domain.flattened_extent, input.codomain.flattened_extent);
+
+      bool const forced = options.truncation_method == DmrgTruncationMethod::Eigensolver;
+      if (forced || density_cut_possible(options.truncation, available, limit))
+      {
+        auto density = measure_dmrg_phase(measurements, event::block_density, [&] {
+          return decompose_density(matrix, inputs, direction, measurements, event::density_sector_batch);
+        });
+        auto selection = select(density);
+        // At a requested tolerance the actual tail will generally be just below it.
+        // A hard rank cap can instead discard more weight than requested.
+        if (forced || options.truncation.maximum_discarded_weight >= limit ||
+            selection.truncation().discarded_weight >= limit)
+          return measure_dmrg_phase(measurements, event::factor_materialization, [&] {
+            auto split = materialize_density_split<typename Mps::storage_policy>(std::move(density), selection,
+                                                                                 direction, label);
+            return std::pair{install_two_site_split(mps, first_site, std::move(split)),
+                             DmrgTruncationMethod::Eigensolver};
+          });
+      }
+    }
+    // Release the rejected eigensystem before assembling any SVD workspace.
+  }
+
+  auto decomposition = measure_dmrg_phase(measurements, event::block_svd, [&] {
+    return decompose_two_site_center(center, {.driver = driver}, measurements, event::svd_sector_batch);
+  });
+  auto selection = select(decomposition);
+  return measure_dmrg_phase(measurements, event::factor_materialization, [&] {
+    return std::pair{
+        replace_two_site_from_svd(mps, first_site, decomposition, selection, direction, {.bond_label = label}),
+        DmrgTruncationMethod::Svd};
+  });
 }
 
 template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
@@ -440,8 +614,8 @@ template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
 
     void matvec(tensor_type& output, tensor_type const& input)
     {
-      performance::measure_duration(measurements_, TwoSiteDmrgPerformanceEvent::effective_hamiltonian_application,
-                                    [&] { ops_.matvec(output, input); });
+      measure_dmrg_phase(measurements_, TwoSiteDmrgPerformanceEvent::effective_hamiltonian_application,
+                         [&] { ops_.matvec(output, input); });
     }
 
   private:
@@ -449,7 +623,7 @@ template <class Ops, class Measurements> class MeasuredDmrgKrylovOps {
     decltype(auto) measure_detailed(TwoSiteDmrgPerformanceEvent event, Function&& function) const
     {
       if constexpr (performance::measurement_level_v<Measurements> == performance::MeasurementLevel::detailed)
-        return performance::measure_duration(measurements_, event, std::forward<Function>(function));
+        return measure_dmrg_phase(measurements_, event, std::forward<Function>(function));
       else
         return std::invoke(std::forward<Function>(function));
     }
@@ -485,7 +659,7 @@ auto solve_two_site_ground_state(Center const& initial, EffectiveHamiltonian eff
 /// \brief Optimize and replace one adjacent MPS pair with a measured ground-state DMRG step.
 /// \details The operation forms the current two-site center, obtains the two
 ///          reusable environments outside the pair, solves the fixed sparse
-///          effective Hamiltonian, performs staged block-SVD truncation, and
+///          effective Hamiltonian, truncates the optimized center, and
 ///          installs the directional split. The existing internal-bond label
 ///          is preserved. After replacement, only the completed-side
 ///          environment needed by the next step is rebuilt.
@@ -500,7 +674,7 @@ auto solve_two_site_ground_state(Center const& initial, EffectiveHamiltonian eff
 /// \param cache Environment cache attached to exactly \p mps and \p mpo.
 /// \param first_site Index of the left site in the active pair.
 /// \param direction Direction in which the canonical center moves.
-/// \param options Fixed-work local solve and global SVD-truncation policies.
+/// \param options Fixed-work local solve and global bond-truncation policies.
 /// \param measurements Explicit performance measurement policy or collector.
 /// \param center_storage Stateless policy tag selecting center allocation and block execution.
 /// \return Local energy, residual and work diagnostics, and selected bond data.
@@ -519,6 +693,7 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
   using real_type = make_real_t<scalar_type>;
   detail::validate_two_site_dmrg_direction(direction);
   detail::validate_two_site_dmrg_options(options);
+  auto const driver = detail::dmrg_svd_driver<CenterStorage, scalar_type>(options.svd_driver);
   if (!cache.is_attached_to(mps, mpo))
     throw std::invalid_argument("two-site DMRG cache is attached to different chain objects");
   if (first_site >= mps.size() || first_site + 1 >= mps.size())
@@ -526,40 +701,30 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
 
   return performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::bond_update, [&] {
     static_cast<void>(center_storage);
-    auto initial = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::center_construction, [&] {
+    auto initial = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::center_construction, [&] {
       return detail::make_two_site_center<CenterStorage>(mps.site(first_site), mps.site(first_site + 1));
     });
-    auto local_solution =
-        performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::local_eigensolver, [&] {
-          auto const& left_environment = cache.left_environment(first_site);
-          auto const& right_environment = cache.right_environment(first_site + 2);
-          auto placed_left = detail::place_environment_for_center<CenterStorage>(left_environment);
-          auto placed_right = detail::place_environment_for_center<CenterStorage>(right_environment);
-          auto effective_hamiltonian =
-              TwoSiteEffectiveHamiltonian(initial, std::move(placed_left), as_block_tensor_view(mpo.site(first_site)),
-                                          as_block_tensor_view(mpo.site(first_site + 1)), std::move(placed_right));
-          return detail::solve_two_site_ground_state(initial, std::move(effective_hamiltonian), options.local_solver,
-                                                     measurements);
-        });
+    auto local_solution = detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::local_eigensolver, [&] {
+      auto const& left_environment = cache.left_environment(first_site);
+      auto const& right_environment = cache.right_environment(first_site + 2);
+      auto placed_left = detail::place_environment_for_center<CenterStorage>(left_environment);
+      auto placed_right = detail::place_environment_for_center<CenterStorage>(right_environment);
+      auto effective_hamiltonian =
+          TwoSiteEffectiveHamiltonian(initial, std::move(placed_left), as_block_tensor_view(mpo.site(first_site)),
+                                      as_block_tensor_view(mpo.site(first_site + 1)), std::move(placed_right));
+      return detail::solve_two_site_ground_state(initial, std::move(effective_hamiltonian), options.local_solver,
+                                                 measurements);
+    });
 
     real_type const local_energy = local_solution.energy;
     real_type const residual_bound = local_solution.residual_bound;
     int const iteration_count = local_solution.iteration_count;
     int const matvec_count = local_solution.matvec_count;
-    auto decomposition = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::block_svd, [&] {
-      return decompose_two_site_center(local_solution.vector, {}, measurements,
-                                       TwoSiteDmrgPerformanceEvent::svd_sector_batch);
-    });
-    auto selection = performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::state_selection, [&] {
-      return select_svd_states(decomposition.spectrum(), options.truncation);
-    });
-    auto installed =
-        performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::factor_materialization, [&] {
-          return replace_two_site_from_svd(mps, first_site, decomposition, selection, direction,
-                                           {.bond_label = mps.site(first_site).domain().template space<0>().label()});
-        });
+    auto [installed, method] =
+        detail::truncate_dmrg_bond(mps, first_site, local_solution.vector, local_solution.initial_span_distance_bound,
+                                   direction, options, driver, measurements);
 
-    performance::measure_duration(measurements, TwoSiteDmrgPerformanceEvent::environment_update, [&] {
+    detail::measure_dmrg_phase(measurements, TwoSiteDmrgPerformanceEvent::environment_update, [&] {
       if (direction == MpsSweepDirection::left_to_right)
         static_cast<void>(cache.left_environment(first_site + 1));
       else
@@ -572,7 +737,8 @@ optimize_two_site_dmrg_bond(MpsChain& mps, MpoChain const& mpo,
                                                                  .residual_bound = residual_bound,
                                                                  .iteration_count = iteration_count,
                                                                  .matvec_count = matvec_count,
-                                                                 .bond = std::move(installed)};
+                                                                 .bond = std::move(installed),
+                                                                 .truncation_method = method};
   });
 }
 
@@ -660,8 +826,9 @@ sweep_two_site_dmrg(MpsChain& mps, MpoChain const& mpo,
 /// \brief Run measured alternating directional sweeps until terminal-energy convergence.
 /// \details The terminal local Ritz value is treated as the installed global
 ///          state energy only when the terminal split has zero discarded
-///          weight. Convergence compares two consecutive such terminal
-///          energies. An invalid terminal energy clears the comparison state,
+///          weight. A density split also has to retain all paired states.
+///          Convergence compares two consecutive such terminal energies.
+///          An invalid terminal energy clears the comparison state,
 ///          so provisional local values never stop the run. Per-bond installed
 ///          spectra are summarized and released after each traversal.
 /// \throws std::invalid_argument If the chain, cache, or options are invalid.
@@ -717,7 +884,8 @@ template <class MpsChain, class MpoChain, SparseBlockStorage EnvironmentStorage,
       }
 
       real_type const terminal_discarded_weight = terminal.bond.truncation.discarded_weight;
-      bool const terminal_energy_is_global = terminal_discarded_weight == real_type{};
+      bool const terminal_energy_is_global =
+          detail::preserves_terminal_state(terminal.truncation_method, terminal.bond.truncation);
       std::optional<real_type> energy_change;
       bool converged = false;
       if (terminal_energy_is_global)

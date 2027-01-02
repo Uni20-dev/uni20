@@ -77,6 +77,14 @@ Concurrent calls require a thread-safe BLAS implementation.
   OpenMP builds follow the application’s OpenMP settings, so `OMP_NUM_THREADS=1`
   at startup requests serial calls. Uni20 skips the setter for these builds.
   In OpenBLAS 0.3.20 and 0.3.21 it also changes the calling thread’s OpenMP team size.
+  OpenBLAS 0.3.32 to 0.3.34 can give wrong results and write outside the output
+  when threads call `sgemm` with both operands transposed on a processor with
+  AVX-512. Uni20’s GEMM wrapper avoids the affected kernel, and
+  `svd_least_squares` solves wide `float` problems in `double`. Direct calls to
+  the LAPACK wrappers are not covered: `sormlq` and `sormrq` from the left,
+  `sormbr` applying P from the left, `sgels`, `sgelss`, `sgelsd` and `sgelsy`
+  can give wrong results when threads call them.
+  Setting `OPENBLAS_CORETYPE=HASWELL` before launch avoids the kernel everywhere.
 - **BLIS and AOCL-BLAS** use ordinary BLAS entry points for one-thread calls,
   including AOCL’s fast paths for small matrices. On each OS thread’s first
   Uni20 BLAS or LAPACK call, Uni20 sets the total BLIS thread count and each

@@ -120,11 +120,14 @@ same compile-time policy principle while supplying domain-specific records.
 
 `TwoSiteDmrgPerformanceMeasurements` records inclusive run, sweep, bond, center
 construction, local eigensolver, individual effective-Hamiltonian application,
-block SVD, state selection, selected-factor materialization, and
+block SVD, density eigensolver, state selection, factor materialization, and
 environment-update phases. The detailed alias
 `DetailedTwoSiteDmrgPerformanceMeasurements` also records Krylov vector
-allocation, vector-update, and reduction calls, plus every per-charge block-SVD
-batch:
+allocation, vector-update, and reduction calls, plus per-charge solves in
+`svd_sector_batch` and `density_sector_batch`. A bond that retries with SVD
+records both `block_density` and `block_svd`, two `state_selection` events and
+one `factor_materialization`. The latter includes the directional projection
+when the density solve is accepted.
 
 ```cpp
 DetailedTwoSiteDmrgPerformanceMeasurements measurements;
@@ -152,3 +155,13 @@ The registered spin-half Heisenberg DMRG example exposes these policies as
 `--measurements=off`, `--measurements=coarse`, and
 `--measurements=detailed`. The switch selects separate template instantiations
 before entering the DMRG run.
+
+A detailed DMRG collector can define `synchronize_phase()`. DMRG then calls
+it before starting each measured bond phase or Krylov operation and again
+inside the timer after the operation returns. The ordinary detailed collector
+above has no such hook. The [Heisenberg example](../../examples/models/)
+supplies one on CUDA to wait for its device streams. This measures host wall
+time through completion and reduces overlap. Use it to attribute work to
+phases, including H inside the local eigensolver. Use the whole steady sweep
+with measurements off or coarse for throughput. Those modes add no phase
+waits, so queued work can finish during a later phase.

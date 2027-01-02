@@ -128,8 +128,26 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, StopsAtExactInvariantSubspaceBreakdown
   EXPECT_EQ(result.matvec_count, 1);
   expect_equal(result.energy, R{2});
   expect_equal(result.residual_bound, R{0});
+  expect_equal(result.initial_span_distance_bound, R{0});
   ASSERT_EQ(result.vector.values.size(), 3U);
   expect_error_at_most(uni20::math::abs(result.vector.values[0]), R{1}, R{8} * C::epsilon());
+}
+
+UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, BoundsRotationFromInitialVectorWithoutExtraReductions,
+                         KrylovCases::LanczosReal)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  using Vector = uni20::krylov::DenseHostVector<R>;
+  // A diagonal two-dimensional problem rotates the initial vector to e0.
+  uni20::krylov::DenseHostVectorOps<R> ops(2, {R{1}, R{0}, R{0}, R{2}});
+  Vector const initial{{R{4}, R{1}}};
+  auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<R>(ops, initial, {}, C::precision());
+  EXPECT_EQ(ops.norm_count(), 3);
+  EXPECT_EQ(ops.inner_product_count(), 2);
+  EXPECT_EQ(result.matvec_count, 2);
+  C::expect_precision(result.initial_span_distance_bound);
+  expect_error_at_most(result.initial_span_distance_bound, C::real(1) / C::real(3), R{64} * C::epsilon());
 }
 
 UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, KeepsTheFixedBudgetForAUniformlySmallHamiltonian, KrylovCases::LanczosReal)
@@ -367,6 +385,7 @@ UNI20_PRECISION_TEST_FOR(DmrgLanczosTest, HeisenbergChainMatchesExactDiagonaliza
   auto const result = uni20::tensor_network::dmrg_lanczos_ground_state<S>(ops, start, {}, C::precision());
   ASSERT_EQ(result.matvec_count, n);
   C::expect_precision(result.energy);
+  C::expect_precision(result.initial_span_distance_bound);
   auto const [eigenvalues, eigenvectors] = uni20::linalg::eigh(uni20::linalg::LapackBackend{}, h, C::precision());
   R const tol = C::real(64) * C::epsilon();
   expect_error_at_most(result.energy, eigenvalues[0], tol);

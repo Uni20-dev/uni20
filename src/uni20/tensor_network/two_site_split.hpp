@@ -124,6 +124,28 @@ auto materialize_block_tensor_copy(Source const& source)
   return result;
 }
 
+template <SparseBlockStorage OutputStorage, class Left, class Right, class Values, class Truncation>
+auto make_two_site_split(Left const& left, Right const& right, Values values, Truncation truncation,
+                         MpsSweepDirection direction)
+{
+  auto first_site = materialize_block_tensor_copy<OutputStorage>(left);
+  auto second_view = repartition<MorphismSide::Domain, BoundaryEnd::Right>(right);
+  auto second_site = materialize_block_tensor_copy<OutputStorage>(second_view);
+  return TwoSiteMpsSplit{.first_site = std::move(first_site),
+                         .second_site = std::move(second_site),
+                         .singular_values = std::move(values),
+                         .truncation = std::move(truncation),
+                         .direction = direction};
+}
+
+template <class Mps, class Split> auto install_two_site_split(Mps& mps, std::size_t first_index, Split&& split)
+{
+  mps.replace_pair(first_index, std::move(split.first_site), std::move(split.second_site));
+  return InstalledMpsBond{.singular_values = std::move(split.singular_values),
+                          .truncation = std::move(split.truncation),
+                          .direction = split.direction};
+}
+
 } // namespace detail
 
 /// \brief Factorize a canonical two-site MPS center by its internal cut with performance measurements.
@@ -190,14 +212,9 @@ template <SparseBlockStorage OutputStorage = SeparateSparseBlockStorage<>,
   auto factors = uni20::detail::materialize_svd_with_absorption(decomposition, selection, std::move(options),
                                                                 absorb_left, absorb_right);
 
-  auto first_site = detail::materialize_block_tensor_copy<OutputStorage>(factors.left_singular_vectors);
-  auto second_view = repartition<MorphismSide::Domain, BoundaryEnd::Right>(factors.right_singular_vectors_adjoint);
-  auto second_site = detail::materialize_block_tensor_copy<OutputStorage>(second_view);
-  return TwoSiteMpsSplit{.first_site = std::move(first_site),
-                         .second_site = std::move(second_site),
-                         .singular_values = std::move(factors.singular_values),
-                         .truncation = std::move(factors.truncation),
-                         .direction = direction};
+  return detail::make_two_site_split<OutputStorage>(
+      factors.left_singular_vectors, factors.right_singular_vectors_adjoint, std::move(factors.singular_values),
+      std::move(factors.truncation), direction);
 }
 
 /// \brief Materialize and install a selected two-site split in a finite MPS.
@@ -221,10 +238,7 @@ template <typename Scalar, Space Bond, Space Physical, BlockTensorStorage SiteSt
                                              MpsSweepDirection direction, BlockSvdMaterializationOptions options = {})
 {
   auto split = materialize_two_site_mps_split<SiteStorage>(decomposition, selection, direction, std::move(options));
-  mps.replace_pair(first_index, std::move(split.first_site), std::move(split.second_site));
-  return InstalledMpsBond{.singular_values = std::move(split.singular_values),
-                          .truncation = std::move(split.truncation),
-                          .direction = direction};
+  return detail::install_two_site_split(mps, first_index, std::move(split));
 }
 
 } // namespace uni20::tensor_network

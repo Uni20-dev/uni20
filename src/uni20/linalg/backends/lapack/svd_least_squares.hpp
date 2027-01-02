@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include <uni20/backend/blas/blas_int.hpp>
+#include <uni20/backend/blas/threading.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/linalg/backends/least_squares_common.hpp>
 #include <uni20/linalg/svd_least_squares_info.hpp>
@@ -11,6 +12,12 @@
 #if UNI20_HAS_MPLAPACK_FLOAT80
 #include <uni20/backend/mplapack/binary80.hpp>
 #endif
+
+#include <algorithm>
+#include <cmath>
+#include <concepts>
+#include <limits>
+#include <span>
 
 namespace uni20::linalg
 {
@@ -35,6 +42,34 @@ template <LapackScalar S>
 std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_real_t<S>>& singular,
                          make_real_t<S> const& cutoff, std::size_t& rank)
 {
+#if UNI20_BACKEND_OPENBLAS
+  // For wide matrices SGELSS calls SORMLQ, which multiplies two transposed
+  // matrices inside OpenBLAS. Its double kernels do not have that fault.
+  if constexpr (std::same_as<S, float>)
+    if (a.extent(1) > a.extent(0) && uni20::blas::detail::sgemm_tt_has_race())
+    {
+      DenseMatrix<double> double_a(a.extent(0), a.extent(1)), double_b(b.extent(0), b.extent(1));
+      std::vector<double> double_singular(singular.size());
+      auto const to_float = [](double value) { return static_cast<float>(value); };
+      std::copy_n(a.storage().data(), a.extent(0) * a.extent(1), double_a.storage().data());
+      std::copy_n(b.storage().data(), b.extent(0) * b.extent(1), double_b.storage().data());
+      // SGELSS scales the largest element into [small, 1 / small], then drops
+      // singular values below the float safe minimum. DGELSS would keep them.
+      // The floor is relative to the largest singular value, which is at least
+      // the largest element, so it can be slightly higher than in SGELSS.
+      constexpr double safe_minimum = std::numeric_limits<float>::min();
+      constexpr double small = safe_minimum / std::numeric_limits<float>::epsilon();
+      double largest = 0;
+      for (double value : std::span(double_a.storage().data(), a.extent(0) * a.extent(1)))
+        largest = std::max(largest, std::abs(value));
+      double const floor = safe_minimum / std::clamp(largest, small, 1 / small);
+      auto const code = native_gelss(double_a, double_b, double_singular, std::max<double>(cutoff, floor), rank);
+      std::transform(double_singular.begin(), double_singular.end(), singular.begin(), to_float);
+      std::transform(double_b.storage().data(), double_b.storage().data() + b.extent(0) * b.extent(1),
+                     b.storage().data(), to_float);
+      return code;
+    }
+#endif
   auto m = uni20::blas::try_blas_int(a.extent(0)), n = uni20::blas::try_blas_int(a.extent(1));
   auto nrhs = uni20::blas::try_blas_int(b.extent(1)), ldb = uni20::blas::try_blas_int(b.extent(0));
   // MKL CGELSS can write a column of B even when NRHS is zero.

@@ -4,6 +4,12 @@
 #include <uni20/linalg/ops/svd_least_squares.hpp>
 #include <uni20/tensor/conjugate.hpp>
 
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <thread>
+#include <vector>
+
 using namespace uni20;
 using namespace uni20::linalg;
 
@@ -31,6 +37,69 @@ TEST(SvdLeastSquares, WideMinimumNormAndResiduals)
   EXPECT_LT(r.residual_norms[0], 1e-14);
   EXPECT_EQ((a[0, 1]), 2);
   EXPECT_EQ((b[0, 1]), 6);
+}
+
+TEST(SvdLeastSquares, ConcurrentWideSolvesMatchSerialOnes)
+{
+  // OpenBLAS 0.3.32 can corrupt concurrent products inside ORMLQ for more than 32 rows.
+  struct Problem
+  {
+      DenseMatrix<float> a, b, x;
+  };
+  std::vector<Problem> problems;
+  unsigned state = 1;
+  auto next = [&] { return static_cast<float>((state = state * 1664525u + 1013904223u) >> 16) / 65536.0f - 0.5f; };
+  for (auto [rows, cols, rhs] : {std::array{40, 90, 5}, {40, 101, 7}, {49, 130, 3}, {36, 75, 6}})
+  {
+    Problem p{DenseMatrix<float>(rows, cols), DenseMatrix<float>(rows, rhs), {}};
+    for (int i = 0; i < rows; ++i)
+    {
+      for (int j = 0; j < cols; ++j)
+        p.a[i, j] = next();
+      for (int j = 0; j < rhs; ++j)
+        p.b[i, j] = next();
+    }
+    p.x = svd_least_squares(p.a, p.b);
+    problems.push_back(std::move(p));
+  }
+  std::atomic<int> wrong = 0;
+  std::vector<std::thread> threads;
+  for (std::size_t id = 0; id < 8; ++id)
+    threads.emplace_back([&, id] {
+      for (std::size_t call = 0; call < 4000; ++call)
+      {
+        auto const& p = problems[(call + id) % problems.size()];
+        auto const x = svd_least_squares(p.a, p.b);
+        bool equal = true;
+        for (index_type i = 0; i < x.extent(0); ++i)
+          for (index_type j = 0; j < x.extent(1); ++j)
+            equal = equal && std::abs(x[i, j] - p.x[i, j]) < 1e-3f;
+        if (!equal) ++wrong;
+      }
+    });
+  for (auto& thread : threads)
+    thread.join();
+  EXPECT_EQ(wrong, 0);
+}
+
+TEST(SvdLeastSquares, ZeroCutoffUsesTheAbsoluteSafeMinimumOfTheElementType)
+{
+  struct Case
+  {
+      float first, second;
+      std::size_t rank;
+  };
+  for (auto [first, second, rank] : {Case{1, 1e-40f, 1}, Case{1e38f, 1, 2}, Case{1e-38f, 1e-40f, 2}})
+  {
+    DenseMatrix<float> a(2, 4), b(2, 1);
+    a[0, 0] = b[0, 0] = first;
+    a[1, 1] = b[1, 0] = second;
+    auto r = svd_least_squares_with_info(a, b, {.relative_cutoff = 0.0f});
+    ASSERT_TRUE(r.info.succeeded());
+    EXPECT_EQ(r.diagnostics->rank, rank);
+    EXPECT_NEAR(((*r.solution)[0, 0]), 1, 1e-6);
+    EXPECT_NEAR(((*r.solution)[1, 0]), rank == 2 ? 1 : 0, 1e-3);
+  }
 }
 
 TEST(SvdLeastSquares, RankDeficientInconsistentAndZeroMatrix)

@@ -60,6 +60,8 @@ enum class MpsStorageMode
   parallel_separate,
 };
 
+using uni20::tensor_network::DmrgTruncationMethod;
+
 struct Options
 {
     std::size_t sites = 4;
@@ -69,6 +71,9 @@ struct Options
     std::size_t local_matvecs = 4;
     std::size_t block_threads = 1;
     std::size_t steady_sweeps = 0;
+    DmrgTruncationMethod truncation_method = DmrgTruncationMethod::Automatic;
+    std::optional<std::string> max_discarded_weight = {};
+    std::optional<uni20::linalg::SvdDriver> svd_driver = {};
     std::size_t cuda_streams = 4;
     std::size_t cuda_submitters = 1;
     std::optional<std::size_t> cuda_cublas_handles{};
@@ -134,6 +139,18 @@ struct ReferenceEnergy
       options.block_threads = parse_size(value, "--block-threads");
     else if (auto const value = option_value(argument, "--steady-sweeps="); !value.empty())
       options.steady_sweeps = parse_size(value, "--steady-sweeps");
+    else if (auto const value = option_value(argument, "--truncation="); value == "auto")
+      options.truncation_method = DmrgTruncationMethod::Automatic;
+    else if (auto const value = option_value(argument, "--truncation="); value == "svd")
+      options.truncation_method = DmrgTruncationMethod::Svd;
+    else if (auto const value = option_value(argument, "--truncation="); value == "eigensolver")
+      options.truncation_method = DmrgTruncationMethod::Eigensolver;
+    else if (auto const value = option_value(argument, "--max-discarded-weight="); !value.empty())
+      options.max_discarded_weight = value;
+    else if (auto const value = option_value(argument, "--svd="); value == "svd")
+      options.svd_driver = uni20::linalg::SvdDriver::Default;
+    else if (auto const value = option_value(argument, "--svd="); value == "dc-svd")
+      options.svd_driver = uni20::linalg::SvdDriver::DivideAndConquer;
     else if (auto const value = option_value(argument, "--cuda-streams="); !value.empty())
       options.cuda_streams = parse_size(value, "--cuda-streams");
     else if (auto const value = option_value(argument, "--cuda-submitters="); !value.empty())
@@ -181,8 +198,12 @@ struct ReferenceEnergy
     throw std::invalid_argument("--block-threads exceeds the scheduler concurrency range");
   if (options.check && options.steady_sweeps != 0)
     throw std::invalid_argument("--check cannot be combined with --steady-sweeps");
+  if (options.truncation_method == DmrgTruncationMethod::Eigensolver && options.svd_driver)
+    throw std::invalid_argument("--truncation=eigensolver cannot be combined with --svd");
   if (options.execution == ExecutionMode::cuda && options.complex_scalar)
     throw std::invalid_argument("CUDA DMRG currently supports --scalar=real only");
+  if (options.execution == ExecutionMode::cuda && options.svd_driver == uni20::linalg::SvdDriver::DivideAndConquer)
+    throw std::invalid_argument("--svd=dc-svd requires --execution=cpu");
   if (options.execution == ExecutionMode::cuda && options.precision != uni20::ScalarPrecision::fp64)
     throw std::invalid_argument("CUDA DMRG currently supports --precision=fp64 only");
   if (options.cuda_cublas_handles && *options.cuda_cublas_handles > options.cuda_streams)
@@ -225,33 +246,37 @@ template <class Measurements> void print_performance_measurements(Measurements c
 
   if constexpr (uni20::performance::measurement_level_v<Measurements> == MeasurementLevel::detailed)
   {
-    auto const batches = measurements.batches(event::svd_sector_batch);
-    std::size_t requested_items = 0;
-    std::size_t started_items = 0;
-    std::size_t completed_items = 0;
-    std::size_t peak_concurrency = 0;
-    uni20::performance::Duration total_item_duration = uni20::performance::Duration::zero();
-    uni20::performance::Duration maximum_item_duration = uni20::performance::Duration::zero();
-    uni20::performance::Duration maximum_finish_spread = uni20::performance::Duration::zero();
-    uni20::performance::Duration total_return_tail = uni20::performance::Duration::zero();
-    for (auto const& batch : batches)
+    for (auto const phase : {event::svd_sector_batch, event::density_sector_batch})
     {
-      requested_items += batch.requested_items;
-      started_items += batch.started_items;
-      completed_items += batch.completed_items;
-      peak_concurrency = std::max(peak_concurrency, batch.peak_concurrency);
-      total_item_duration += batch.total_item_duration;
-      maximum_item_duration = std::max(maximum_item_duration, batch.maximum_item_duration);
-      maximum_finish_spread = std::max(maximum_finish_spread, batch.item_finish_spread);
-      total_return_tail += batch.return_after_last_finish;
+      auto const batches = measurements.batches(phase);
+      if (batches.empty()) continue;
+      std::size_t requested_items = 0;
+      std::size_t started_items = 0;
+      std::size_t completed_items = 0;
+      std::size_t peak_concurrency = 0;
+      uni20::performance::Duration total_item_duration = uni20::performance::Duration::zero();
+      uni20::performance::Duration maximum_item_duration = uni20::performance::Duration::zero();
+      uni20::performance::Duration maximum_finish_spread = uni20::performance::Duration::zero();
+      uni20::performance::Duration total_return_tail = uni20::performance::Duration::zero();
+      for (auto const& batch : batches)
+      {
+        requested_items += batch.requested_items;
+        started_items += batch.started_items;
+        completed_items += batch.completed_items;
+        peak_concurrency = std::max(peak_concurrency, batch.peak_concurrency);
+        total_item_duration += batch.total_item_duration;
+        maximum_item_duration = std::max(maximum_item_duration, batch.maximum_item_duration);
+        maximum_finish_spread = std::max(maximum_finish_spread, batch.item_finish_spread);
+        total_return_tail += batch.return_after_last_finish;
+      }
+      std::cout << (phase == event::svd_sector_batch ? "SVD" : "density") << " batch detail"
+                << "  batches=" << batches.size() << "  requested=" << requested_items << "  started=" << started_items
+                << "  completed=" << completed_items << "  peak-overlap=" << peak_concurrency
+                << "  item-total=" << std::chrono::duration<double>(total_item_duration).count()
+                << "  max-item=" << std::chrono::duration<double>(maximum_item_duration).count()
+                << "  max-finish-spread=" << std::chrono::duration<double>(maximum_finish_spread).count()
+                << "  return-tail-total=" << std::chrono::duration<double>(total_return_tail).count() << " seconds\n";
     }
-    std::cout << "SVD batch detail" << "  batches=" << batches.size() << "  requested=" << requested_items
-              << "  started=" << started_items << "  completed=" << completed_items
-              << "  peak-overlap=" << peak_concurrency
-              << "  item-total=" << std::chrono::duration<double>(total_item_duration).count()
-              << "  max-item=" << std::chrono::duration<double>(maximum_item_duration).count()
-              << "  max-finish-spread=" << std::chrono::duration<double>(maximum_finish_spread).count()
-              << "  return-tail-total=" << std::chrono::duration<double>(total_return_tail).count() << " seconds\n";
   }
 }
 
@@ -268,24 +293,24 @@ opposite_direction(uni20::tensor_network::MpsSweepDirection direction) -> uni20:
              : uni20::tensor_network::MpsSweepDirection::left_to_right;
 }
 
-struct SweepObservation
+template <class Real> struct SweepObservation
 {
-    double terminal_energy;
-    double maximum_discarded_weight;
+    Real terminal_energy;
+    Real maximum_discarded_weight;
     std::size_t maximum_bond_dimension;
 };
 
-template <class Steps> [[nodiscard]] auto observe_sweep(Steps const& steps) -> SweepObservation
+template <class Steps> [[nodiscard]] auto observe_sweep(Steps const& steps)
 {
-  SweepObservation result{
-      .terminal_energy = static_cast<double>(steps.back().local_energy),
-      .maximum_discarded_weight = 0.0,
+  using Real = std::remove_cvref_t<decltype(steps.back().local_energy)>;
+  SweepObservation<Real> result{
+      .terminal_energy = steps.back().local_energy,
+      .maximum_discarded_weight = Real{},
       .maximum_bond_dimension = 0,
   };
   for (auto const& step : steps)
   {
-    result.maximum_discarded_weight =
-        std::max(result.maximum_discarded_weight, static_cast<double>(step.bond.truncation.discarded_weight));
+    result.maximum_discarded_weight = std::max(result.maximum_discarded_weight, step.bond.truncation.discarded_weight);
     result.maximum_bond_dimension = std::max(result.maximum_bond_dimension, step.bond.truncation.retained_rank);
   }
   return result;
@@ -332,6 +357,18 @@ template <class MpsStorage> void synchronize_execution()
     uni20::cuda::device_resources().streams().synchronize();
 #endif
 }
+
+template <class MpsStorage>
+struct DetailedMeasurements : uni20::tensor_network::DetailedTwoSiteDmrgPerformanceMeasurements
+{
+#if UNI20_BACKEND_CUDA
+    void synchronize_phase() const
+      requires std::same_as<typename MpsStorage::leaf_storage_policy, uni20::CudaStorage>
+    {
+      synchronize_execution<MpsStorage>();
+    }
+#endif
+};
 
 template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage>
 [[nodiscard]] auto make_initial_mps(Options const& run, uni20::models::SpinHalfU1Site const& local)
@@ -383,12 +420,31 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
   options.energy_tolerance = uni20::parse_real<real_type>(run.energy_tolerance);
   options.bond_options.local_solver.matvec_iterations = run.local_matvecs;
   options.bond_options.truncation.maximum_retained_extent = run.maximum_states;
+  if (run.max_discarded_weight)
+  {
+    auto const weight = uni20::parse_real<real_type>(*run.max_discarded_weight);
+    if (!uni20::isfinite(weight) || weight < real_type{0} || weight > real_type{1})
+      throw std::invalid_argument("--max-discarded-weight must be between zero and one");
+    options.bond_options.truncation.maximum_discarded_weight = weight;
+  }
+  options.bond_options.truncation_method = run.truncation_method;
+  options.bond_options.svd_driver = run.svd_driver;
   // The steady benchmark requires exactly the target dimension, including at a tie.
   if (run.steady_sweeps != 0) options.bond_options.truncation.clusters.mode = uni20::linalg::ClusterMode::Split;
   auto execute = [&]<class Measurements>(Measurements& measurements) {
     std::cout << "scalar=" << (uni20::Complex<Scalar> ? "complex" : "real") << '\n';
     std::cout << "precision=" << uni20::scalar_precision_name(run.precision) << '\n';
     std::cout << "execution=" << (run.execution == ExecutionMode::cpu ? "cpu" : "cuda") << '\n';
+    if (run.truncation_method == DmrgTruncationMethod::Eigensolver)
+      std::cout << "truncation=eigensolver\n";
+    else
+    {
+      bool const automatic = run.truncation_method == DmrgTruncationMethod::Automatic && !run.svd_driver;
+      std::cout << "truncation=" << (automatic ? "auto" : "svd") << '\n';
+      auto const driver = uni20::tensor_network::detail::dmrg_svd_driver<center_storage, Scalar>(run.svd_driver);
+      std::cout << "svd=" << (driver == uni20::linalg::SvdDriver::DivideAndConquer ? "dc-svd" : "svd") << '\n';
+    }
+    if (run.max_discarded_weight) std::cout << "max-discarded-weight=" << *run.max_discarded_weight << '\n';
     std::cout << "mps-storage=" << mps_storage_name<MpsStorage>() << '\n';
     std::cout << "block-threads=" << run.block_threads << '\n';
     if (run.execution == ExecutionMode::cuda)
@@ -411,7 +467,7 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
       std::size_t const growth_sweep_limit = expected_growth_sweeps + 2;
       std::size_t growth_sweeps = 0;
       double growth_elapsed = 0.0;
-      double final_energy = 0.0;
+      real_type final_energy{};
       bool reached_requested_dimension = false;
       uni20::performance::NoMeasurements growth_measurements;
 
@@ -426,9 +482,10 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
         auto const observation = observe_sweep(steps);
         final_energy = observation.terminal_energy;
         std::cout << "growth-sweep " << growth_sweeps << "  " << direction_name(direction)
-                  << "  energy=" << observation.terminal_energy << "  max-m=" << observation.maximum_bond_dimension
-                  << "  max-discarded=" << observation.maximum_discarded_weight << "  elapsed=" << elapsed
-                  << " seconds\n";
+                  << "  energy=" << uni20::format_real(observation.terminal_energy)
+                  << "  max-m=" << observation.maximum_bond_dimension
+                  << "  max-discarded=" << uni20::format_real(observation.maximum_discarded_weight)
+                  << "  elapsed=" << elapsed << " seconds\n";
         ++growth_sweeps;
         direction = opposite_direction(direction);
         if (observation.maximum_bond_dimension >= run.maximum_states)
@@ -459,9 +516,10 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
         auto const observation = observe_sweep(steps);
         final_energy = observation.terminal_energy;
         std::cout << "steady-sweep " << sweep << "  " << direction_name(direction)
-                  << "  energy=" << observation.terminal_energy << "  max-m=" << observation.maximum_bond_dimension
-                  << "  max-discarded=" << observation.maximum_discarded_weight << "  elapsed=" << elapsed
-                  << " seconds\n";
+                  << "  energy=" << uni20::format_real(observation.terminal_energy)
+                  << "  max-m=" << observation.maximum_bond_dimension
+                  << "  max-discarded=" << uni20::format_real(observation.maximum_discarded_weight)
+                  << "  elapsed=" << elapsed << " seconds\n";
         direction = opposite_direction(direction);
       }
 
@@ -475,8 +533,9 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
       auto const reference = reference_energy(run.sites);
       if (reference)
       {
-        double const reference_value = static_cast<double>(uni20::parse_real<real_type>(reference->value));
-        std::cout << "reference=" << reference->value << "  difference=" << final_energy - reference_value
+        real_type const reference_value = uni20::parse_real<real_type>(reference->value);
+        std::cout << "reference=" << reference->value
+                  << "  difference=" << uni20::format_real(final_energy - reference_value)
                   << "  source=" << reference->source << '\n';
       }
       return 0;
@@ -543,7 +602,7 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
     }
     case MeasurementMode::detailed:
     {
-      uni20::tensor_network::DetailedTwoSiteDmrgPerformanceMeasurements measurements;
+      DetailedMeasurements<MpsStorage> measurements;
       return execute(measurements);
     }
   }
@@ -551,6 +610,7 @@ template <uni20::RealOrComplex Scalar, uni20::BlockTensorStorage MpsStorage> int
 }
 
 int main(int argc, char** argv)
+try
 {
   Options const options = parse_options(argc, argv);
   if (options.execution == ExecutionMode::cuda)
@@ -597,4 +657,9 @@ int main(int argc, char** argv)
       std::unreachable();
     }
   });
+}
+catch (std::invalid_argument const& error)
+{
+  std::cerr << error.what() << '\n';
+  return 1;
 }

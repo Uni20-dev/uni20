@@ -30,7 +30,7 @@ static_assert(!CanSweep<mpreal>);
 static_assert(!CanSweep<uni20::complex<mpreal>>);
 #endif
 
-template <class C, class Storage = PackedSparseBlockStorage<>, class Center = Storage> void check_sweeps()
+template <class C, class Storage, class Center> void check_sweeps(DmrgTruncationMethod method)
 {
   using S = typename C::scalar_type;
   using R = typename C::real_type;
@@ -44,6 +44,7 @@ template <class C, class Storage = PackedSparseBlockStorage<>, class Center = St
 
   TwoSiteDmrgRunOptions<R> options;
   options.maximum_sweeps = 12;
+  options.bond_options.truncation_method = method;
   if constexpr (C::runtime && C::digits() == 128)
     options.energy_tolerance = (R{100} * C::epsilon()).at(Precision::bits(64));
   options.bond_options.truncation.maximum_retained_extent = 4;
@@ -73,6 +74,12 @@ template <class C, class Storage = PackedSparseBlockStorage<>, class Center = St
   auto const& expectation = cache.left_environment(4);
   EXPECT_EQ(precision_of(expectation), p);
   EXPECT_LE((math::abs(expectation.block_by_ordinal(0)[0, 0] - S{energy})), tolerance);
+}
+
+template <class C, class Storage = PackedSparseBlockStorage<>, class Center = Storage> void check_sweeps()
+{
+  check_sweeps<C, Storage, Center>(DmrgTruncationMethod::Svd);
+  check_sweeps<C, Storage, Center>(DmrgTruncationMethod::Eigensolver);
 }
 
 #if UNI20_HAS_MPLAPACK_FLOAT80

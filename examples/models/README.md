@@ -7,10 +7,9 @@ the difference from a registered reference energy when one is available.
 
 `--execution=cpu` is the default. A CUDA build with the CUDA, cuBLAS, and
 cuSOLVER backends also supports `--execution=cuda`. The MPS, environments,
-two-site centers, Krylov vectors, and SVD factors then remain on the selected
+two-site centers, Krylov vectors, and selected factors then remain on the selected
 device; the MPO coefficients and compact singular-value selection data remain
-on the host. CUDA DMRG currently supports real `float` or `double`, and this
-example uses `double`.
+on the host. On CUDA this example supports only real `double`.
 
 The default four-site calculation can verify the exact open-chain energy
 
@@ -54,6 +53,30 @@ BlockTensor DMRG path with `uni20::float128` or
 `uni20::complex<uni20::float128>` storage. Precision selection does not change
 the symmetry or block-sparse model.
 
+Use `--truncation=auto|svd|eigensolver` to choose the bond split.
+The default `auto` uses SVD on the CPU. On CUDA it accepts a density
+projection when the requested or observed discarded fraction is at least
+4096 working epsilons. Below that limit it uses SVD, which can require a
+retry after the density solve. For accurate small Schmidt values use
+`--truncation=svd`. To force the density projection on every bond use
+`--truncation=eigensolver` and omit `--svd`.
+
+`--max-discarded-weight=VALUE` requests a relative squared-norm loss in
+`[0,1]`. The state cap and cluster policy can change the selected rank.
+For example, `--execution=cuda --max-discarded-weight=1e-12` allows the
+density method even on bonds with smaller measured losses. See the
+[automatic rule](../../docs/tensor_network/two_site_dmrg_sweeps.md#choosing-the-bond-truncation).
+A weight cutoff can keep the rank below the target of a fixed-dimension
+benchmark. Omit the weight option to measure a rank limit alone.
+
+`--svd=svd` and `--svd=dc-svd` both select direct SVD, including in
+automatic mode. The host default for fp32, fp64 and fp128 is divide and
+conquer (`dc-svd`). Sectors whose `gesdd` workspace exceeds the LAPACK
+integer range use `gesvd` directly. A nonconverged sector retries with
+`gesvd` once. Use `--svd=svd` for `gesvd` throughout. CUDA accepts only
+`--svd=svd`. The example prints the truncation policy and, when applicable,
+the SVD driver used for direct solves.
+
 `--block-threads=N` installs a `TbbScheduler` with concurrency `N`. Sparse
 environments use `ParallelPackedSparseBlockStorage`; transient two-site centers
 and their Krylov vectors use `ParallelPackedCompleteBlockStorage`. Independent
@@ -81,12 +104,18 @@ unchanged, so these modes isolate MPS-site storage and execution effects.
 CUDA execution currently selects parallel packed CUDA storage for the MPS,
 environments, and transient centers independently of `--mps-storage`.
 
-`--measurements=coarse` records and prints inclusive DMRG phase wall times.
-`--measurements=detailed` additionally times every per-charge block-SVD item
-and reports aggregate overlap and scheduler-tail fields. The default is
-`--measurements=off`, which selects the compile-time disabled library path.
-Detailed measurements intentionally perturb fine-grained work and should be
-used for attribution, not final benchmark numbers.
+The default `--measurements=off` disables library timing.
+`--measurements=coarse` records inclusive wall times without adding waits.
+On CUDA a phase can return with work still queued. For example, the H timer
+may measure submission while the next Krylov reduction waits for the products.
+The steady sweep elapsed time includes the final stream synchronization.
+
+For attribution, `--measurements=detailed` waits for the CUDA streams before
+and after each measured bond phase and Krylov operation. It also reports
+per-charge SVD and density batch overlap and scheduling overhead. These extra waits
+change the amount of overlap. Compare performance using whole sweeps with
+measurements off or coarse. H time is included in the local eigensolver
+and should be counted only once when summing phases.
 
 In an energy-convergence run, `--max-states` sets the target. The bond can grow
 past it to keep a degenerate Schmidt cluster. `--steady-sweeps=N` selects

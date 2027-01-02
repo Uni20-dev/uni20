@@ -82,6 +82,15 @@ synchronized buffer access and enqueue the provider call. Column- and row-major
 outputs are supported. For zero inner dimension the adapter handles
 `C = beta*C` without acquiring a cuBLAS handle, including for batches.
 
+The cuBLAS backend also exposes a prepared grouped GEMM for independent
+products with different shapes, transpose flags, leading dimensions and
+scales. CMake checks each of `cublasSgemmGroupedBatched` and
+`cublasDgemmGroupedBatched` against the selected headers and library.
+The caller supplies device pointer arrays for the current matrices.
+The [right-first R/A/B/C schedule](../tensor_network/rabc_contraction_scheduling.md)
+uses this operation for eligible CUDA blocks. Complex products and builds
+without the matching routine retain their existing contraction path.
+
 The Tensor-level GEMM conformance suite applies one shared semantic matrix to
 every statically eligible host backend and to cuBLAS. It covers all four
 ordinary scalar families, canonical and mixed row/column layouts, padded
