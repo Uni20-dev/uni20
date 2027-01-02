@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <concepts>
-#include <cstdint>
 
 namespace uni20::linalg
 {
@@ -40,6 +39,24 @@ template <LapackScalar S>
 std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_real_t<S>>& singular,
                          make_real_t<S> const& cutoff, std::size_t& rank)
 {
+#if UNI20_BACKEND_OPENBLAS
+  // For wide matrices SGELSS calls SORMLQ, which multiplies two transposed
+  // matrices inside OpenBLAS. Its double kernels do not have that fault.
+  if constexpr (std::same_as<S, float>)
+    if (a.extent(1) > a.extent(0) && uni20::blas::detail::sgemm_tt_has_race())
+    {
+      DenseMatrix<double> double_a(a.extent(0), a.extent(1)), double_b(b.extent(0), b.extent(1));
+      std::vector<double> double_singular(singular.size());
+      auto const to_float = [](double value) { return static_cast<float>(value); };
+      std::copy_n(a.storage().data(), a.extent(0) * a.extent(1), double_a.storage().data());
+      std::copy_n(b.storage().data(), b.extent(0) * b.extent(1), double_b.storage().data());
+      auto const code = native_gelss(double_a, double_b, double_singular, double{cutoff}, rank);
+      std::transform(double_singular.begin(), double_singular.end(), singular.begin(), to_float);
+      std::transform(double_b.storage().data(), double_b.storage().data() + b.extent(0) * b.extent(1),
+                     b.storage().data(), to_float);
+      return code;
+    }
+#endif
   auto m = uni20::blas::try_blas_int(a.extent(0)), n = uni20::blas::try_blas_int(a.extent(1));
   auto nrhs = uni20::blas::try_blas_int(b.extent(1)), ldb = uni20::blas::try_blas_int(b.extent(0));
   // MKL CGELSS can write a column of B even when NRHS is zero.
@@ -61,18 +78,6 @@ std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_
   lapack::detail::check_invalid_argument("gelss", code);
   if (code > 0) return std::size_t(code);
   auto length = lapack_detail::workspace_size(query);
-#if UNI20_BACKEND_OPENBLAS
-  // GELSS solves wide problems through ORMLQ, which multiplies two transposed
-  // matrices. With one word less than that path needs it takes another one.
-  if constexpr (std::same_as<S, float>)
-    if (m > 2 && n > m && uni20::blas::detail::sgemm_tt_has_race())
-    {
-      std::int64_t const rows = m;
-      std::int64_t const path =
-          4 * rows + rows * rows + std::max<std::int64_t>({rows, 2 * rows - 4, nrhs, n - 3 * rows});
-      length = static_cast<blas_int>(std::min<std::int64_t>(length, path - 1));
-    }
-#endif
   std::vector<S> work(std::size_t(length), S{});
   code = call(work.data(), length);
   lapack::detail::check_invalid_argument("gelss", code);
