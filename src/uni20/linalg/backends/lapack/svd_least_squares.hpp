@@ -14,8 +14,10 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <limits>
+#include <span>
 
 namespace uni20::linalg
 {
@@ -51,9 +53,17 @@ std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_
       auto const to_float = [](double value) { return static_cast<float>(value); };
       std::copy_n(a.storage().data(), a.extent(0) * a.extent(1), double_a.storage().data());
       std::copy_n(b.storage().data(), b.extent(0) * b.extent(1), double_b.storage().data());
-      // DGELSS would keep singular values that are zero for SGELSS.
-      double const float_cutoff = std::max(cutoff, std::numeric_limits<float>::min());
-      auto const code = native_gelss(double_a, double_b, double_singular, float_cutoff, rank);
+      // SGELSS scales the largest element into [small, 1 / small], then drops
+      // singular values below the float safe minimum. DGELSS would keep them.
+      // The floor is relative to the largest singular value, which is at least
+      // the largest element, so it can be slightly higher than in SGELSS.
+      constexpr double safe_minimum = std::numeric_limits<float>::min();
+      constexpr double small = safe_minimum / std::numeric_limits<float>::epsilon();
+      double largest = 0;
+      for (double value : std::span(double_a.storage().data(), a.extent(0) * a.extent(1)))
+        largest = std::max(largest, std::abs(value));
+      double const floor = safe_minimum / std::clamp(largest, small, 1 / small);
+      auto const code = native_gelss(double_a, double_b, double_singular, std::max<double>(cutoff, floor), rank);
       std::transform(double_singular.begin(), double_singular.end(), singular.begin(), to_float);
       std::transform(double_b.storage().data(), double_b.storage().data() + b.extent(0) * b.extent(1),
                      b.storage().data(), to_float);

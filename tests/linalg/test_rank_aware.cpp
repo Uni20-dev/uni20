@@ -82,16 +82,24 @@ TEST(SvdLeastSquares, ConcurrentWideSolvesMatchSerialOnes)
   EXPECT_EQ(wrong, 0);
 }
 
-TEST(SvdLeastSquares, ZeroCutoffStillDropsValuesBelowTheSafeMinimum)
+TEST(SvdLeastSquares, ZeroCutoffUsesTheAbsoluteSafeMinimumOfTheElementType)
 {
-  DenseMatrix<float> a(2, 4), b(2, 1);
-  a[0, 0] = b[0, 0] = b[1, 0] = 1;
-  a[1, 1] = 1e-40f;
-  auto r = svd_least_squares_with_info(a, b, {.relative_cutoff = 0.0f});
-  ASSERT_TRUE(r.info.succeeded());
-  EXPECT_EQ(r.diagnostics->rank, 1);
-  EXPECT_NEAR(((*r.solution)[0, 0]), 1, 1e-6);
-  EXPECT_NEAR(((*r.solution)[1, 0]), 0, 1e-6);
+  struct Case
+  {
+      float first, second;
+      std::size_t rank;
+  };
+  for (auto [first, second, rank] : {Case{1, 1e-40f, 1}, Case{1e38f, 1, 2}, Case{1e-38f, 1e-40f, 2}})
+  {
+    DenseMatrix<float> a(2, 4), b(2, 1);
+    a[0, 0] = b[0, 0] = first;
+    a[1, 1] = b[1, 0] = second;
+    auto r = svd_least_squares_with_info(a, b, {.relative_cutoff = 0.0f});
+    ASSERT_TRUE(r.info.succeeded());
+    EXPECT_EQ(r.diagnostics->rank, rank);
+    EXPECT_NEAR(((*r.solution)[0, 0]), 1, 1e-6);
+    EXPECT_NEAR(((*r.solution)[1, 0]), rank == 2 ? 1 : 0, 1e-3);
+  }
 }
 
 TEST(SvdLeastSquares, RankDeficientInconsistentAndZeroMatrix)
