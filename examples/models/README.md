@@ -918,7 +918,10 @@ field as an expectation value.
 
 Build the executable with `UNI20_BUILD_EXAMPLES=ON` and `UNI20_BUILD_CLI=ON`. It
 installs a `TbbScheduler` with oneTBB's default concurrency, as the XY example
-does, and has no `--block-threads` option.
+does. On the CPU, the Z(q) flow and its rings use
+`ParallelPackedSparseBlockStorage<>`, so independent blocks run in parallel on
+this scheduler. There is no `--block-threads` option. The CPU affinity of the
+process limits the concurrency, for example `taskset -c 0-3`.
 
 `--execution=cuda` runs the Z(q) flow and its rings on one CUDA device, in `fp32`
 or `fp64`, with the requirements, `--cuda-device` and exit status 77 of the
