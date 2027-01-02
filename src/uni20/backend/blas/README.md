@@ -84,7 +84,9 @@ Concurrent calls require a thread-safe BLAS implementation.
   the LAPACK wrappers are not covered: `sormlq` and `sormrq` from the left,
   `sormbr` applying P from the left, `sgels`, `sgelss`, `sgelsd` and `sgelsy`
   can give wrong results when threads call them.
-  Setting `OPENBLAS_CORETYPE=HASWELL` before launch avoids the kernel everywhere.
+  If OpenBLAS was built with `DYNAMIC_ARCH`, as in Ubuntu’s packages, setting
+  `OPENBLAS_CORETYPE=HASWELL` before launch avoids the kernel everywhere. Other
+  builds ignore this variable.
 - **BLIS and AOCL-BLAS** use ordinary BLAS entry points for one-thread calls,
   including AOCL’s fast paths for small matrices. On each OS thread’s first
   Uni20 BLAS or LAPACK call, Uni20 sets the total BLIS thread count and each
