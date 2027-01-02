@@ -129,6 +129,10 @@ def clock_potts():
         assert {row["m"] for row in levels} == {1, 2, 3}
         assert all(row["converged"] for row in levels), levels
 
+    # The default takes the leading eigenpairs only. The other factorizations list the whole spectrum.
+    for cut in ("svd", "eigh"):
+        flow(without_levels, *models[0], "--bond=12", "--rounds=3", "--levels=0", "--gram-cut=" + cut)
+
     # A counts file written on the CPU gives the same sectors on the device.
     with tempfile.TemporaryDirectory() as directory:
         counts = Path(directory) / "counts"
