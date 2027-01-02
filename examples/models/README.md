@@ -1011,8 +1011,10 @@ tensors has circumference `m × 2^log2_width`.
 | `--max-distance=R` | Either rule, restricted to charges with `min(k, q - k) <= R`. |
 | `--counts=FILE` | Explicit `D_k`: one line per move, `k:count k:count ...`, moves in the order y, x, y, x. A listed move is taken as written, whatever `--rule`, `--bond`, `--clusters`, `--gap-window` and `--max-distance` say. Moves beyond the file fall back to these options. |
 
-The three factorizations of `--gram-cut` keep the same states and agree to
-rounding. `selected-eigh` computes the eigenpairs that the cut can keep and looks
+The three factorizations of `--gram-cut` agree to rounding while the cut lies in
+a gap of the spectrum. If it splits degenerate states, each method can keep a
+different combination of them, and the discarded weights of later cuts can then
+differ. `selected-eigh` computes the eigenpairs that the cut can keep and looks
 past the bond only as far as a tie at the cut requires. It computes the whole
 spectrum with `--gap-window`, and with `--max-distance` under the global rule
 unless `--clusters=split` is set. The [XY example](#the-cut-rule) gives its
