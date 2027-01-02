@@ -33,6 +33,7 @@ add_test_module(krylov_block_tensor
     test_mpo_environment.cpp
     test_environment_products.cpp
     test_rabc_contraction.cpp
+    test_two_site_density.cpp
     test_two_site_dmrg_slice.cpp
     test_two_site_dmrg_sweep.cpp
     test_two_site_split.cpp
@@ -48,6 +49,7 @@ if(TARGET uni20_backend_cublas AND TARGET uni20_backend_cusolver)
     SOURCES
       test_cuda_environment_products.cpp
       test_cuda_rabc_contraction.cpp
+      test_cuda_two_site_density.cpp
     LIBS
       uni20_tensor_network
       uni20_backend_cuda

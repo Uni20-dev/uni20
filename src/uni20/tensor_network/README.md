@@ -9,7 +9,9 @@ An MPS site maps its right bond to its left bond and physical output. Two adjace
 sites compose directly into a center with outputs `(left, p1, p2)` and input
 `right`. Across the bond between the sites, the SVD gives the first site from
 `U` and the second from `V†`. The sweep direction determines which site absorbs
-the singular values. An MPO environment maps the ket bond to the bra bond and
+the singular values. A directional density split obtains one isometry from
+the reduced density matrix and projects the original center onto that basis
+to form the other site. An MPO environment maps the ket bond to the bra bond and
 auxiliary factor. Its dense blocks have bra rows and ket columns.
 
 Current entry points:
@@ -24,6 +26,8 @@ Current entry points:
   with exact revision-based invalidation.
 - `two_site_split.hpp`: staged two-site block-SVD, directional singular-value
   absorption, canonical site materialization, and finite-MPS replacement.
+- `two_site_density.hpp` implements the per-charge density projection for
+  [bond truncation](../../../docs/tensor_network/two_site_dmrg_sweeps.md#choosing-the-bond-truncation).
 - `dmrg_lanczos.hpp`: lightweight fixed-step local Lanczos projection used by
   DMRG instead of a convergence-seeking generic eigensolver.
 - `two_site_dmrg.hpp`: fixed-work local ground-state updates, directional
@@ -66,8 +70,9 @@ contraction-order or placement decision.
 
 A [single-device CUDA sweep](../../../docs/tensor_network/two_site_dmrg_sweeps.md)
 keeps the MPS, cached environments, center, local Lanczos vectors and selected
-site factors on the device. The MPO coefficients, projected eigensolve and
-global truncation selection stay on the host.
+site factors on the device. Density matrices and their eigenvectors also
+stay on the device. The MPO coefficients, projected Lanczos eigensolve and
+global state selection use the host.
 
 The corresponding contracts and implementation status are indexed in the
 [tensor-network documentation](../../../docs/tensor_network/).

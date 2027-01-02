@@ -39,7 +39,8 @@ path for changing numerical values without changing tensor-network structure.
 Adjacent MPS replacement preserves the pair's two external bonds and both
 physical spaces, but may replace the shared internal bond. Both replacement
 sites are validated before either chain position changes. This is the
-structural operation needed after a two-site SVD chooses a new bond space.
+structural operation used when a [two-site split](two_site_splitting.md)
+chooses a new bond space by SVD or density projection.
 
 Each successful replacement increments the affected site revision. Mutable
 site references are deliberately absent: dependent caches use these revisions

@@ -504,6 +504,38 @@ template <BlockTensorView Tensor> auto svd_sector_inputs(Tensor const& tensor, l
   return sector_inputs;
 }
 
+// Give the scheduler large rectangular sector problems first while keeping the result in charge order.
+template <class Policy, class Inputs, class Measurements, class Event, class Factorize>
+auto factorize_matrix_sectors(Policy policy, Inputs const& sector_inputs, Measurements& measurements, Event batch_event,
+                              Factorize factorize_sector)
+{
+  using sector_type = std::invoke_result_t<Factorize&, std::size_t>;
+  std::vector<std::optional<sector_type>> sector_results(sector_inputs.size());
+  std::vector<std::size_t> sector_order(sector_inputs.size());
+  std::iota(sector_order.begin(), sector_order.end(), 0);
+  auto estimated_cost = [&](std::size_t sector) {
+    std::size_t const rows = sector_inputs[sector].codomain.flattened_extent;
+    std::size_t const columns = sector_inputs[sector].domain.flattened_extent;
+    return rows * columns * std::min(rows, columns);
+  };
+  std::ranges::stable_sort(sector_order,
+                           [&](std::size_t lhs, std::size_t rhs) { return estimated_cost(lhs) > estimated_cost(rhs); });
+
+  performance::measure_batch(
+      measurements, batch_event, sector_order.size(),
+      [&](auto& function) { detail::execute_sector_batch(policy, sector_order.size(), function); },
+      [&](std::size_t task) {
+        auto const sector = sector_order[task];
+        sector_results[sector].emplace(factorize_sector(sector));
+      });
+
+  std::vector<sector_type> sectors;
+  sectors.reserve(sector_results.size());
+  for (auto& sector : sector_results)
+    sectors.push_back(std::move(sector).value());
+  return sectors;
+}
+
 /// \brief Throw `std::invalid_argument` for a driver that BlockTensor SVD does not run.
 inline void require_block_svd_driver(linalg::SvdDriver driver)
 {
@@ -574,7 +606,6 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
   using sector_type = typename decomposition_type::Sector;
   detail::require_block_svd_driver(options.driver);
   auto sector_inputs = detail::svd_sector_inputs(tensor, options);
-  std::vector<std::optional<sector_type>> sector_results(sector_inputs.size());
   auto const p = precision_of(tensor);
   auto factorize_sector = [&](std::size_t sector) {
     auto& domain = sector_inputs[sector].domain;
@@ -603,38 +634,19 @@ template <ImmediateBlockTensorView Tensor, class Measurements, class Event, clas
       }
     };
     auto exact = detail::retain_host_svd_result(factor());
-    sector_results[sector].emplace(
-        sector_type{.charge = domain.charge,
-                    .domain_fragments = std::move(domain.fragments),
-                    .codomain_fragments = std::move(codomain.fragments),
-                    .stored_source_keys = std::move(stored_source_keys),
-                    .left_singular_vectors = std::move(exact.left_singular_vectors),
-                    .singular_values = std::move(exact.singular_values),
-                    .host_singular_values = std::move(exact.host_singular_values),
-                    .right_singular_vectors_adjoint = std::move(exact.right_singular_vectors_adjoint),
-                    .exact_driver = sector_options.driver});
+    return sector_type{.charge = domain.charge,
+                       .domain_fragments = std::move(domain.fragments),
+                       .codomain_fragments = std::move(codomain.fragments),
+                       .stored_source_keys = std::move(stored_source_keys),
+                       .left_singular_vectors = std::move(exact.left_singular_vectors),
+                       .singular_values = std::move(exact.singular_values),
+                       .host_singular_values = std::move(exact.host_singular_values),
+                       .right_singular_vectors_adjoint = std::move(exact.right_singular_vectors_adjoint),
+                       .exact_driver = sector_options.driver};
   };
 
-  std::vector<std::size_t> sector_order(sector_inputs.size());
-  std::iota(sector_order.begin(), sector_order.end(), 0);
-  auto estimated_cost = [&](std::size_t sector) {
-    std::size_t const rows = sector_inputs[sector].codomain.flattened_extent;
-    std::size_t const columns = sector_inputs[sector].domain.flattened_extent;
-    return rows * columns * std::min(rows, columns);
-  };
-  std::ranges::stable_sort(sector_order,
-                           [&](std::size_t lhs, std::size_t rhs) { return estimated_cost(lhs) > estimated_cost(rhs); });
-
-  performance::measure_batch(
-      measurements, batch_event, sector_order.size(),
-      [&](auto& function) { detail::execute_sector_batch(block_execution_policy{}, sector_order.size(), function); },
-      [&](std::size_t task) { factorize_sector(sector_order[task]); });
-
-  std::vector<sector_type> sectors;
-  sectors.reserve(sector_results.size());
-  for (auto& sector : sector_results)
-    sectors.push_back(std::move(sector).value());
-
+  auto sectors = detail::factorize_matrix_sectors(block_execution_policy{}, sector_inputs, measurements, batch_event,
+                                                  factorize_sector);
   return decomposition_type{tensor.symmetry(), tensor.codomain(), tensor.domain(), options, std::move(sectors), p};
 }
 
@@ -882,42 +894,24 @@ template <BlockTensorView Tensor, class Measurements, class Event>
   auto& resources = tensor.allocation_context();
 
   auto sector_inputs = detail::svd_sector_inputs(tensor, options);
-  std::vector<std::optional<sector_type>> sector_results(sector_inputs.size());
   auto factorize_sector = [&](std::size_t sector) {
     auto& domain = sector_inputs[sector].domain;
     auto& codomain = sector_inputs[sector].codomain;
     std::vector<typename decomposition_type::source_key_type> stored_source_keys;
     auto matrix = detail::assemble_cuda_sector(resources, tensor, domain, codomain, stored_source_keys);
     auto exact = detail::cuda_svd_resident_result(resources, matrix, options);
-    sector_results[sector].emplace(
-        sector_type{.charge = domain.charge,
-                    .domain_fragments = std::move(domain.fragments),
-                    .codomain_fragments = std::move(codomain.fragments),
-                    .stored_source_keys = std::move(stored_source_keys),
-                    .left_singular_vectors = std::move(exact.left_singular_vectors),
-                    .singular_values = std::move(exact.singular_values),
-                    .host_singular_values = std::move(exact.host_singular_values),
-                    .right_singular_vectors_adjoint = std::move(exact.right_singular_vectors_adjoint)});
+    return sector_type{.charge = domain.charge,
+                       .domain_fragments = std::move(domain.fragments),
+                       .codomain_fragments = std::move(codomain.fragments),
+                       .stored_source_keys = std::move(stored_source_keys),
+                       .left_singular_vectors = std::move(exact.left_singular_vectors),
+                       .singular_values = std::move(exact.singular_values),
+                       .host_singular_values = std::move(exact.host_singular_values),
+                       .right_singular_vectors_adjoint = std::move(exact.right_singular_vectors_adjoint)};
   };
 
-  std::vector<std::size_t> sector_order(sector_inputs.size());
-  std::iota(sector_order.begin(), sector_order.end(), 0);
-  auto estimated_cost = [&](std::size_t sector) {
-    std::size_t const rows = sector_inputs[sector].codomain.flattened_extent;
-    std::size_t const columns = sector_inputs[sector].domain.flattened_extent;
-    return rows * columns * std::min(rows, columns);
-  };
-  std::ranges::stable_sort(sector_order,
-                           [&](std::size_t lhs, std::size_t rhs) { return estimated_cost(lhs) > estimated_cost(rhs); });
-  performance::measure_batch(
-      measurements, batch_event, sector_order.size(),
-      [&](auto& function) { detail::execute_sector_batch(block_execution_policy{}, sector_order.size(), function); },
-      [&](std::size_t task) { factorize_sector(sector_order[task]); });
-
-  std::vector<sector_type> sectors;
-  sectors.reserve(sector_results.size());
-  for (auto& sector : sector_results)
-    sectors.push_back(std::move(sector).value());
+  auto sectors = detail::factorize_matrix_sectors(block_execution_policy{}, sector_inputs, measurements, batch_event,
+                                                  factorize_sector);
   return decomposition_type{tensor.symmetry(), tensor.codomain(),  tensor.domain(),
                             options,           std::move(sectors), resources};
 }
@@ -1055,66 +1049,28 @@ template <class Decomposition>
 auto make_right_singular_vectors_adjoint(Decomposition const& decomposition, SectorSelectionPlan const& plan,
                                          bool absorb_singular_values = false)
 {
-  using scalar_type = typename Decomposition::scalar_type;
-  using output_type = BlockTensor<scalar_type, Codomain<BlockSpace>, typename Decomposition::domain_type,
-                                  sector_factor_storage_t<Decomposition>, typename Decomposition::category_type>;
-  using key_type = typename output_type::key_type;
-
-  std::vector<key_type> keys;
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    for (auto const& fragment : decomposition.sectors()[sector].domain_fragments)
-    {
-      auto const coordinates =
-          concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
-      keys.emplace_back(coordinates);
-    }
-  }
-
-  auto result = [&] {
-    if constexpr (requires {
-                    output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space},
-                                decomposition.domain(), keys, decomposition.allocation_context());
-                  })
-      return output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, decomposition.domain(),
-                         std::move(keys), decomposition.allocation_context());
-    else
-      return output_type(uninitialized, decomposition.symmetry(), Codomain{plan.bond_space}, decomposition.domain(),
-                         std::move(keys), decomposition.working_precision());
-  }();
-  for (std::size_t sector = 0; sector < decomposition.sectors().size(); ++sector)
-  {
-    if (!plan.bond_coordinates[sector]) continue;
-    auto const& source = decomposition.sectors()[sector];
-    for (auto const& fragment : source.domain_fragments)
-    {
-      auto const coordinates =
-          concatenate_coordinates(std::array{*plan.bond_coordinates[sector]}, fragment.coordinates);
-      auto block = result.block(key_type{coordinates});
-      auto const& indices = plan.sector_indices[sector];
-      auto output = sector_matrix_view(block, indices.size(), fragment.flattened_extent);
-      if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
-      {
-        for (std::size_t column = 0; column < fragment.flattened_extent; ++column)
-          for (std::size_t selected_index = 0; selected_index < indices.size(); ++selected_index)
-          {
-            auto const index = indices[selected_index];
-            auto value = source.right_singular_vectors_adjoint[index, fragment.sector_offset + column];
-            if (absorb_singular_values) value *= source.host_singular_values[index];
-            output[selected_index, column] = value;
-          }
-      }
+  return make_sector_rows(
+      decomposition, plan,
+      [&](auto& output, auto const& source, auto const& fragment, std::span<std::size_t const> indices) {
+        if constexpr (ImmediateTensorView<typename Decomposition::matrix_type>)
+        {
+          for (std::size_t column = 0; column < fragment.flattened_extent; ++column)
+            for (std::size_t selected_index = 0; selected_index < indices.size(); ++selected_index)
+            {
+              auto const index = indices[selected_index];
+              auto value = source.right_singular_vectors_adjoint[index, fragment.sector_offset + column];
+              if (absorb_singular_values) value *= source.host_singular_values[index];
+              output[selected_index, column] = value;
+            }
+        }
 #if UNI20_BACKEND_CUSOLVER
-      else
-      {
-        write_cuda_svd_vectors<0>(output, source.right_singular_vectors_adjoint, source.singular_values, fragment,
-                                  indices, absorb_singular_values);
-      }
+        else
+        {
+          write_cuda_svd_vectors<0>(output, source.right_singular_vectors_adjoint, source.singular_values, fragment,
+                                    indices, absorb_singular_values);
+        }
 #endif
-    }
-  }
-  return result;
+      });
 }
 
 template <class Decomposition>
