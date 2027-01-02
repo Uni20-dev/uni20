@@ -754,10 +754,10 @@ that cost and packing each block once per contraction.
 
 ### The cut rule
 
-`--gram-cut=svd` (default) uses the left singular vectors of each Gram
-sector. `--gram-cut=eigh` computes all its eigenpairs.
-`--gram-cut=selected-eigh` starts with `D` candidates per sector and looks
-past the global cut until the boundary cluster ends. A global charge
+`--gram-cut=svd` uses the left singular vectors of each Gram sector, and
+`--dense` always does. `--gram-cut=eigh` computes all eigenpairs of each sector.
+`--gram-cut=selected-eigh` (default) starts with `D` candidates per sector and
+looks past the global cut until the boundary cluster ends. A global charge
 filter changes that boundary, so a cluster-aware cut with `--max-charge`
 uses the full spectrum. The pairs rule requests one extra state to detect a
 tie that crosses the cut. A replay uses the largest requested sector count

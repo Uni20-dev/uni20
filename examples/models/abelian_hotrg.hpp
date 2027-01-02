@@ -282,8 +282,9 @@ enum class cut_kind
 
 /// \brief How many states to keep, and in which charge sectors.
 /// \details `sector_counts`, when not empty, is the whole rule: the leading D_q states of each
-///          listed sector and nothing else, whatever `allowed` says.  A key is a charge of the
-///          tensor's symmetry; a cut refuses a table with any other key.  Otherwise `kind` chooses
+///          listed sector and nothing else, whatever `allowed` says.  Only a positive
+///          `relative_cutoff` lowers a count below the number of states in its sector.  A key is a
+///          charge of the tensor's symmetry; a cut refuses a table with any other key.  Otherwise `kind` chooses
 ///          among the sectors whose charge `allowed` admits, every sector when `allowed` is empty,
 ///          targeting `total` states. The global rule resolves ties with `clusters` and looks for a wide
 ///          gap near `total` within `gap_window`, as linalg::ClusterPolicy does.
@@ -398,8 +399,15 @@ template <uni20::Real R>
   std::map<QNum, idx> counts;
   if (!rule.sector_counts.empty())
   {
+    // Without a cutoff the counts are taken as written. An eigensolver can give a state of zero weight a small
+    // negative value, and the sign of that rounding error must not decide whether the state is kept.
     for (auto const& [q, wanted] : rule.sector_counts)
-      if (auto const count = std::min(wanted, above_floor(q)); count > 0) counts[q] = count;
+    {
+      auto const found = spectrum.find(q);
+      if (found == spectrum.end()) continue;
+      idx const available = rule.relative_cutoff > 0 ? above_floor(q) : found->second.size();
+      if (auto const count = std::min(wanted, available); count > 0) counts[q] = count;
+    }
     return counts;
   }
 

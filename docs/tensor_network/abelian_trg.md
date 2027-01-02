@@ -121,8 +121,8 @@ what they mean there. TRG uses the rule differently in four respects.
 The first cut of a model tensor has a null space: two of the four singular
 values of an Ising vertex are zero, and the SVD returns them at the order of
 epsilon or, with some libraries, as exact zeros. Later cuts can have one too.
-With a cutoff of zero a step can keep the states that are not exactly zero. A
-`relative_cutoff` above them removes them; the tests use 512 epsilon. It also
+With a cutoff of zero a rule can keep the states that are not exactly zero, and
+an explicit count is taken as written. A `relative_cutoff` above them removes them; the tests use 512 epsilon. It also
 lowers an explicit count to the number of states above it.
 
 With charge conjugation, `q` and `-q` have equal singular values. Both rules

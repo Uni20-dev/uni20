@@ -19,7 +19,7 @@ struct options
     std::string rule = "pairs";
     std::string clusters = "keep";
     double gap_window = 0;
-    std::string gram_cut = "svd";
+    std::string gram_cut = "selected-eigh"; ///< "svd", "eigh" or "selected-eigh"; "svd" with `dense`.
     std::optional<int> max_charge = {};
     std::string counts = {};
     std::size_t levels = 4;
