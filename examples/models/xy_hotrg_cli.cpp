@@ -41,9 +41,9 @@ int main(int argc, char** argv)
   flow->add_option("--rounds", o.rounds, "Number of y/x blocking rounds")
       ->check(CLI::NonNegativeNumber)
       ->capture_default_str();
-  flow->add_option("--gram-cut", o.gram_cut, "Gram factorization")
-      ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
-      ->capture_default_str();
+  auto* gram_cut = flow->add_option("--gram-cut", o.gram_cut, "Gram factorization (--dense uses svd)")
+                       ->check(CLI::IsMember({"svd", "eigh", "selected-eigh"}))
+                       ->capture_default_str();
   auto* rule = flow->add_option("--rule", o.rule, "Select states in conjugate pairs or globally")
                    ->check(CLI::IsMember({"pairs", "global"}))
                    ->capture_default_str();
@@ -121,6 +121,7 @@ int main(int argc, char** argv)
     {
       if (o.update_piece_size) throw std::invalid_argument("--update-piece-size requires the block engine");
       if (!rule->count()) o.rule = "global";
+      if (!gram_cut->count()) o.gram_cut = "svd";
       if (o.rule != "global" || o.gram_cut != "svd" || o.execution != "cpu")
         throw std::invalid_argument("--dense requires --execution=cpu, --rule=global and --gram-cut=svd");
     }

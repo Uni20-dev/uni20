@@ -97,7 +97,7 @@ def xy():
     assert len(levels) == 12
     assert {(row["m"], row["twisted"]) for row in levels} == {(2, False), (2, True), (3, False), (3, True)}
     profile = {row["phase"]: row for row in rows(device["profile"])}
-    for phase in ("gram", "cut_svd", "cut_materialization", "update", "ring_one", "arnoldi", "ring_matvec"):
+    for phase in ("gram", "cut_selected_eigh", "cut_materialization", "update", "ring_one", "arnoldi", "ring_matvec"):
         row = profile[phase]
         assert int(row["calls"]) > 0 and float(row["inclusive_seconds"]) > 0, row
 
@@ -105,7 +105,7 @@ def xy():
     _, device = flow(measures, "--window=2", "--bond=9", "--rounds=2")
     assert "profile" not in device
 
-    for cut in ("eigh", "selected-eigh"):
+    for cut in ("svd", "eigh"):
         flow(measures, "--window=2", "--bond=9", "--rounds=3", "--gram-cut=" + cut)
 
 

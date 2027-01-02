@@ -134,7 +134,8 @@ with tempfile.TemporaryDirectory() as tmp:
         run(f"--update-piece-size={size}", "--rounds=1", success=False)
     assert "--update-piece-size" in refused("--dense", "--update-piece-size=1")
 
-    for method in ("eigh", "selected-eigh"):
+    # The default takes the leading eigenpairs only. Each factorization gives the same cuts.
+    for method in ("svd", "eigh", "selected-eigh"):
         trial = tables(json.loads(run("--window=2", "--bond=9", "--rounds=3", "--temperature=0.9",
                                       "--precision=fp64", f"--gram-cut={method}", "--profile", "--format=named-json")))
         assert [r["counts"] for r in rows(trial["cuts"])] == [r["counts"] for r in cuts]
@@ -143,6 +144,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                 rel_tol=0, abs_tol=1e-10), actual
         phases = {r["phase"]: r for r in rows(trial["profile"])}
         assert int(phases["cut_" + method.replace("-", "_")]["calls"]) == len(cuts)
+        assert trial["flow"]["metadata"]["gram_cut"] == method, trial["flow"]["metadata"]
+    assert finite["flow"]["metadata"]["gram_cut"] == "selected-eigh", finite["flow"]["metadata"]
+    # The dense engine has the SVD only.
+    dense = tables(json.loads(run("--dense", "--bond=4", "--rounds=1", "--format=named-json")))
+    assert dense["flow"]["metadata"]["gram_cut"] == "svd", dense["flow"]["metadata"]
+    for method in ("eigh", "selected-eigh"):
+        assert "--gram-cut=svd" in refused("--dense", f"--gram-cut={method}")
 
     # The first global y cut at T = 0.893 bisects opposite charges except at D = 8.
     args = ("--rule=global", "--window=4", "--rounds=1", "--temperature=0.893", "--format=named-json")
@@ -162,7 +170,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert int(rows(trial["flow"])[0]["bond_y"]) == rank
     # A gap window moves the cut of six states, with every solver.
     for options, rank in (((), 7), (("--gap-window=0.5",), 8), (("--gap-window=0.5", "--clusters=drop"), 5)):
-        for engine in ((), ("--gram-cut=selected-eigh",), ("--dense",)):
+        for engine in ((), ("--gram-cut=svd",), ("--dense",)):
             trial = tables(json.loads(run(*args, "--bond=6", *options, *engine)))
             assert int(rows(trial["flow"])[0]["bond_y"]) == rank, (options, engine)
     run("--gap-window=0.5", success=False)
@@ -194,13 +202,13 @@ with tempfile.TemporaryDirectory() as tmp:
     profiled = tables(json.loads(run(*profile_args, "--format=named-json")))
     phases = rows(profiled["profile"])
     assert [row["phase"] for row in phases] == [
-        "gram", "cut_svd", "cut_selection", "cut_materialization", "update",
+        "gram", "cut_selected_eigh", "cut_selection", "cut_materialization", "update",
         "result_copy", "normalization", "ring_one", "ring_setup", "ring_matvec", "arnoldi"], phases
     summary = profiled["profile"]["summary"]
     by_phase = {row["phase"]: row for row in phases}
     for row in phases:
         assert 0 <= float(row["exclusive_seconds"]) <= float(row["inclusive_seconds"]) + 1e-9, row
-    for name in ("gram", "cut_svd", "update", "result_copy", "normalization", "ring_setup",
+    for name in ("gram", "cut_selected_eigh", "update", "result_copy", "normalization", "ring_setup",
                  "ring_matvec", "arnoldi"):
         assert int(by_phase[name]["calls"]) > 0, by_phase[name]
     assert "operands" not in summary, summary
