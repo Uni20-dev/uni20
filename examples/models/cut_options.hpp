@@ -133,6 +133,15 @@ inline linalg::ClusterMode cluster_mode(std::string_view clusters)
   return Mode::Keep;
 }
 
+/// \brief The Gram factorization of --gram-cut: "eigh", "selected-eigh", and the SVD for anything else.
+inline abelian_hotrg::gram_cut factorization(std::string_view method)
+{
+  using abelian_hotrg::gram_cut;
+  if (method == "eigh") return gram_cut::eigh;
+  if (method == "selected-eigh") return gram_cut::selected_eigh;
+  return gram_cut::svd;
+}
+
 /// \brief The options that make a cut schedule.
 struct cut_request
 {
@@ -141,11 +150,12 @@ struct cut_request
     std::size_t bond;                     ///< Target bond dimension.
     double gap_window = 0;                ///< Reach to a wide gap as a fraction of the bond.
     std::optional<int> max_distance = {}; ///< Largest retained charge distance (--max-charge or --max-distance).
+    std::string gram_cut = "svd";         ///< As factorization reads it.
 };
 
 /// \brief The engine's schedule: here the labels of the options and of the counts file become its charges.
 /// \details The keys of `requested` are labels of `group`; residues must be in range, as read_counts
-///          makes sure.  The factorization of the rule is left at its default.
+///          makes sure.
 inline abelian_hotrg::cut_schedule make_schedule(cut_request const& cut, charge_labels::charge_group const& group,
                                                  std::vector<sector_counts> const& requested)
 {
@@ -154,6 +164,7 @@ inline abelian_hotrg::cut_schedule make_schedule(cut_request const& cut, charge_
   schedule.rule.total = cut.bond;
   schedule.rule.clusters = cluster_mode(cut.clusters);
   schedule.rule.gap_window = cut.gap_window;
+  schedule.rule.method = factorization(cut.gram_cut);
   if (cut.max_distance) schedule.rule.allowed = group.within_distance(*cut.max_distance);
   for (auto const& move : requested)
     schedule.moves.push_back(group.by_charge(move));

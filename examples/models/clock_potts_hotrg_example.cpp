@@ -22,20 +22,22 @@ using hotrg::idx;
 using p::data_column;
 using p::make_data_table;
 
-// `place` takes the model's vertex in host storage and gives the tensor to run on, with the log prefactor.
-template <class R, class Place> int run_flow(options const& o, outputs& out, uni20::Precision precision, Place place)
+// `place` takes the model's vertex in `Storage` on the host and gives the tensor to run on, with the log prefactor.
+template <class R, class Storage, class Place>
+int run_flow(options const& o, outputs& out, uni20::Precision precision, Place place)
 {
   auto const labels = cut_options::count_labels::residues(o.q); // counts files and tables name residues
   auto const requested = cut_options::read_counts(o.counts, labels);
   R const K = coupling<R>(o.temperature, precision);
-  auto [t, log_prefactor] =
-      place(o.model == "potts" ? potts_model::block_vertex<R>(o.q, K) : clock_model::block_vertex<R>(o.q, K));
+  auto [t, log_prefactor] = place(o.model == "potts" ? potts_model::block_vertex<R, Storage>(o.q, K)
+                                                     : clock_model::block_vertex<R, Storage>(o.q, K));
   auto const group = charge_labels::charge_group::of(t.symmetry());
   auto schedule = cut_options::make_schedule({.rule = o.rule,
                                               .clusters = o.clusters,
                                               .bond = o.bond,
                                               .gap_window = o.gap_window,
-                                              .max_distance = o.max_distance},
+                                              .max_distance = o.max_distance,
+                                              .gram_cut = o.gram_cut},
                                              group, requested);
   schedule.rule.update_piece_size = o.update_piece_size;
   auto const exact = exact_lnz<R>(o.model, o.q, K);
@@ -106,6 +108,7 @@ template <class R> int run_without_symmetry(options const& o, outputs& out, uni2
   auto energy = with_empty_symmetry(
       potts ? potts_model::spin_energy<R>(o.q, K, h) : clock_model::spin_energy<R>(o.q, K, h), precision);
   hotrg::cut_rule const rule{.total = static_cast<idx>(o.bond),
+                             .method = cut_options::factorization(o.gram_cut),
                              .clusters = cut_options::cluster_mode(o.clusters),
                              .gap_window = o.gap_window,
                              .update_piece_size = o.update_piece_size};
@@ -154,14 +157,16 @@ int calculate(options const& o, outputs& out)
   {
     hotrg_cuda::session const session(o.cuda_device.value_or(0));
     auto on_device = [&](auto const& vertex) { return session.upload(vertex); };
-    return o.precision == "fp32" ? run_flow<float>(o, out, uni20::native_precision<float>(), on_device)
-                                 : run_flow<double>(o, out, uni20::native_precision<double>(), on_device);
+    using Storage = uni20::PackedSparseBlockStorage<>;
+    return o.precision == "fp32" ? run_flow<float, Storage>(o, out, uni20::native_precision<float>(), on_device)
+                                 : run_flow<double, Storage>(o, out, uni20::native_precision<double>(), on_device);
   }
 #endif
   if (o.execution != "cpu") throw std::logic_error("calculate: no code for --execution=" + o.execution);
   return at_precision(o, [&]<class R>(uni20::Precision p) {
     if (o.symmetry == "none") return run_without_symmetry<R>(o, out, p);
-    return run_flow<R>(o, out, p, [](auto vertex) { return vertex; });
+    // Independent blocks run on the program's scheduler.
+    return run_flow<R, uni20::ParallelPackedSparseBlockStorage<>>(o, out, p, [](auto vertex) { return vertex; });
   });
 }
 } // namespace uni20::examples::clock_potts_hotrg

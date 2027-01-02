@@ -129,10 +129,15 @@ def clock_potts():
         assert {row["m"] for row in levels} == {1, 2, 3}
         assert all(row["converged"] for row in levels), levels
 
-    # A counts file written on the CPU gives the same sectors on the device.
+    # The default takes the leading eigenpairs only. The other factorizations list the whole spectrum.
+    for cut in ("svd", "eigh"):
+        flow(without_levels, *models[0], "--bond=12", "--rounds=3", "--levels=0", "--gram-cut=" + cut)
+
+    # A counts file written on the CPU gives the same sectors on the device. With selected-eigh, the two runs would
+    # compute different numbers of candidates, so their spectra could not be compared.
     with tempfile.TemporaryDirectory() as directory:
         counts = Path(directory) / "counts"
-        args = (*models[0], "--rounds=3", "--rings=1")
+        args = (*models[0], "--rounds=3", "--rings=1", "--gram-cut=eigh")
         written = run("cpu", *args, "--bond=12", "--write-counts", str(counts))
         read = run("cuda", *args, "--bond=4", "--counts", str(counts))
         for name in ("flow", "cuts", "gram_spectrum", "levels"):

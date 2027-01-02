@@ -225,7 +225,14 @@ struct collector
 #endif
 };
 
-constinit std::mutex profile_mutex;
+// finish_profile runs from std::atexit, which can be after the destructors of
+// this file's statics. libc++ rejects a lock on a destroyed mutex, so this one
+// is never destroyed.
+std::mutex& profile_mutex()
+{
+  static auto* const value = new std::mutex;
+  return *value;
+}
 constinit collector* active = nullptr; // Owned until finish_profile detaches it under profile_mutex.
 
 void write_event(collector& state, event const& diagnostic, std::string_view path, trace_type const& trace)
@@ -449,7 +456,7 @@ void finish_profile() noexcept
 {
   std::unique_ptr<collector> completed;
   {
-    std::lock_guard lock(profile_mutex);
+    std::lock_guard lock(profile_mutex());
     completed.reset(std::exchange(active, nullptr));
   }
   finish_profile_observation();
@@ -512,7 +519,7 @@ bool start_profile(std::string_view requested)
     }
   }
   if (std::atexit(finish_profile) != 0) throw std::runtime_error("could not register the profile report");
-  std::lock_guard lock(profile_mutex);
+  std::lock_guard lock(profile_mutex());
   active = state.release();
   return true;
 }
@@ -551,7 +558,7 @@ void record_profile(event const& diagnostic, std::string_view dispatch_path) noe
   if (!profile_enabled()) return;
   try
   {
-    std::lock_guard lock(profile_mutex);
+    std::lock_guard lock(profile_mutex());
     if (!active || (active->log && !active->log->is_open())) return;
     trace_type trace;
 #if UNI20_HAS_STACKTRACE

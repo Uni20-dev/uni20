@@ -28,6 +28,8 @@ struct options
     std::string counts = {};              ///< File of D_q to read, one line per directional move; empty for none.
     std::size_t levels = 4;               ///< Levels per ring size and charge; 0 reads no ring.
     std::vector<int> rings = {1, 2, 3};   ///< Ring sizes in coarse tensors; fp80 and mpreal take 1 only.
+    /// \brief Gram factorization: "svd", "eigh" or "selected-eigh", which lists only the leading states.
+    std::string gram_cut = "selected-eigh";
     /// \brief Arnoldi basis size of the rings of two and three tensors; 0 takes the solver's default.
     /// \details The default, max(20, 6 levels + 8) within the sector, reads `levels` closely spaced
     ///          levels to the solver's tolerance.  A nonzero value is used as given, raised to

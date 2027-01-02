@@ -40,6 +40,14 @@ def labels(text):
     return dict(map(int, pair.split(":")) for pair in text.split())
 
 
+def compare_replay(first, second, exact):
+    for left, right in zip(rows(first["flow"]), rows(second["flow"]), strict=True):
+        if exact:
+            assert left["lnz_per_site"] == right["lnz_per_site"], (left, right)
+        else:
+            assert math.isclose(float(left["lnz_per_site"]), float(right["lnz_per_site"]), rel_tol=1e-13), (left, right)
+
+
 with tempfile.TemporaryDirectory() as tmp:
     record = Path(tmp) / "flow.json"
     run("--help", "--record", str(record))
@@ -109,14 +117,42 @@ with tempfile.TemporaryDirectory() as tmp:
                    for row in rows(ising["flow"])), model
     assert all(row["exact"] is None for row in rows(named("--model=clock", "--q=3", "--bond=4", "--rounds=1")["flow"]))
 
-    # Counts written by one run reproduce its flow. The levels are not compared, so the runs from here on
+    # Counts written by one run reproduce its flow. The replay can ask the default solver for fewer eigenvectors,
+    # which may round differently, so only the complete factorizations give the same bits. The levels are not compared, so the runs from here on
     # that need only the flow and the cuts skip rings 2 and 3, which take most of the time.
     counts = Path(tmp) / "counts"
-    first = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--rings=1", "--write-counts", str(counts))
-    assert len(counts.read_text().splitlines()) == 6
-    second = named("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--rings=1", "--counts", str(counts))
-    assert [row["lnz_per_site"] for row in rows(first["flow"])] == [row["lnz_per_site"] for row in rows(second["flow"])]
-    counts.unlink()
+    for method in ("eigh", "selected-eigh"):
+        args = ("--model=potts", "--q=3", "--bond=16", "--rounds=3", "--rings=1", f"--gram-cut={method}")
+        first = named(*args, "--write-counts", str(counts))
+        assert len(counts.read_text().splitlines()) == 6
+        second = named(*args, "--counts", str(counts))
+        compare_replay(first, second, exact=method == "eigh")
+        counts.unlink()
+
+    # Each factorization of the Gram keeps the same states. Only the default leaves out the discarded tail. At bond 12
+    # every cut lies in a gap, so rounding chooses no state.
+    for symmetry in ("zq", "none"):
+        found = {}
+        for method in ("svd", "eigh", "selected-eigh"):
+            options = ("--rings=1",) if symmetry == "zq" else ()
+            run(f"--symmetry={symmetry}", "--temperature=0.994972861071817", "--bond=12", "--rounds=3", *options,
+                f"--gram-cut={method}", "--record", str(record))
+            found[method] = tables(json.loads(record.read_text()))
+            assert found[method]["flow"]["metadata"]["gram_cut"] == method, found[method]["flow"]["metadata"]
+            record.unlink()
+        reference = found["svd"]
+        for data in found.values():
+            for row, expected in zip(rows(data["flow"]), rows(reference["flow"]), strict=True):
+                assert row["bond"] == expected["bond"], (row, expected)
+                for field, tolerance in (("lnz_per_site", 1e-13), ("discarded_y", 1e-12), ("discarded_x", 1e-12)):
+                    assert math.isclose(float(row[field]), float(expected[field]), rel_tol=0, abs_tol=tolerance), row
+            if symmetry == "zq":
+                assert rows(data["cuts"]) == rows(reference["cuts"])
+        if symmetry == "zq":
+            listed = {method: len(rows(data["gram_spectrum"])) for method, data in found.items()}
+            assert listed["selected-eigh"] < listed["eigh"] == listed["svd"], listed
+    assert named("--rounds=0")["flow"]["metadata"]["gram_cut"] == "selected-eigh"
+    run("--gram-cut=qr", "--rounds=1", success=False)
 
     # Z(4) lists its sectors in residue order, whatever order the engine stores them in.
     z4 = named("--model=clock", "--q=4", "--bond=16", "--rounds=2")
@@ -125,7 +161,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert keys == sorted(keys), row
     assert {row["charge"] for row in rows(z4["levels"])} == {0, 1, 2, 3}
 
-    # The replay is exact at q = 4 and 5, where the engine's sector order is not the residue order.
+    # The replay keeps the same states at q = 4 and 5, where the engine's sector order is not the residue order.
     for q in (4, 5):
         args = ("--model=clock", f"--q={q}", "--bond=10", "--rounds=3", "--rings=1")
         written = Path(tmp) / f"counts{q}"
@@ -133,8 +169,7 @@ with tempfile.TemporaryDirectory() as tmp:
         lines = written.read_text().splitlines()
         assert len(lines) == 6, lines
         replay = named(*args, "--counts", str(written))
-        assert [row["lnz_per_site"] for row in rows(first["flow"])] == \
-            [row["lnz_per_site"] for row in rows(replay["flow"])], q
+        compare_replay(first, replay, exact=False)
         assert [row["counts"] for row in rows(replay["cuts"])] == lines, q
         assert [row["counts"] for row in rows(first["cuts"])] == lines, q
 

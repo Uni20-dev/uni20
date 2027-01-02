@@ -22,7 +22,7 @@ using p::make_data_table;
 // The labels of a counts file and of the cut tables: the integer charges.
 inline constexpr auto integer_labels = cut_options::count_labels::integers();
 
-// The engine's schedule of the options, with the factorization of --gram-cut.
+// The engine's schedule of the options.
 inline hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge_group const& group,
                                          std::vector<cut_options::sector_counts> const& requested)
 {
@@ -30,11 +30,10 @@ inline hotrg::cut_schedule make_schedule(options const& o, charge_labels::charge
                                               .clusters = o.clusters,
                                               .bond = o.bond,
                                               .gap_window = o.gap_window,
-                                              .max_distance = o.max_charge},
+                                              .max_distance = o.max_charge,
+                                              .gram_cut = o.gram_cut},
                                              group, requested);
   schedule.rule.update_piece_size = o.update_piece_size;
-  if (o.gram_cut == "eigh") schedule.rule.method = hotrg::gram_cut::eigh;
-  if (o.gram_cut == "selected-eigh") schedule.rule.method = hotrg::gram_cut::selected_eigh;
   return schedule;
 }
 

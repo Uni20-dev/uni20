@@ -330,17 +330,20 @@ TYPED_TEST(LuRefinement, StagnationRetainsDiagnosedIterate)
 
 TEST(SolveDiagnostics, ResidualPrecisionControlsCancellation)
 {
+  // The error of x is below float precision. The products are exact in float,
+  // so the result does not depend on whether the compiler fuses the multiply
+  // and the add, as it does by default on arm64.
   DenseMatrix<double> a(1, 1), b(1, 1), x(1, 1);
-  a[0, 0] = 3;
+  a[0, 0] = 1;
   b[0, 0] = 1;
-  x[0, 0] = double(1.0F / 3.0F);
+  x[0, 0] = 1 + 0x1p-30;
   auto low = solve_diagnostics_with_info<float>(a, b, x, native_precision<float>());
   auto high = solve_diagnostics_with_info<double>(a, b, x, native_precision<double>());
   ASSERT_TRUE(low.info.succeeded());
   ASSERT_TRUE(high.info.succeeded());
   EXPECT_EQ(low.columns[0].residual_infinity_norm, 0);
   EXPECT_GT(high.columns[0].residual_infinity_norm, 0);
-  EXPECT_EQ(high.columns[0].residual_infinity_norm, 0x1p-25);
+  EXPECT_EQ(high.columns[0].residual_infinity_norm, 0x1p-30);
 }
 
 TEST(SolveDiagnostics, ExactDefinitionsAndZeroRows)
