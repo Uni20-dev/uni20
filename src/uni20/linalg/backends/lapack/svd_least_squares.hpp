@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <concepts>
+#include <limits>
 
 namespace uni20::linalg
 {
@@ -50,7 +51,9 @@ std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_
       auto const to_float = [](double value) { return static_cast<float>(value); };
       std::copy_n(a.storage().data(), a.extent(0) * a.extent(1), double_a.storage().data());
       std::copy_n(b.storage().data(), b.extent(0) * b.extent(1), double_b.storage().data());
-      auto const code = native_gelss(double_a, double_b, double_singular, double{cutoff}, rank);
+      // DGELSS would keep singular values that are zero for SGELSS.
+      double const float_cutoff = std::max(cutoff, std::numeric_limits<float>::min());
+      auto const code = native_gelss(double_a, double_b, double_singular, float_cutoff, rank);
       std::transform(double_singular.begin(), double_singular.end(), singular.begin(), to_float);
       std::transform(double_b.storage().data(), double_b.storage().data() + b.extent(0) * b.extent(1),
                      b.storage().data(), to_float);

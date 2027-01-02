@@ -28,7 +28,7 @@ void initialize_blas_threads();
 /// \brief Return whether concurrent small SGEMM calls with both operands transposed can corrupt memory.
 /// \details OpenBLAS 0.3.32 made an index table in its AVX-512 kernel static, so threads with
 ///          different output strides overwrite each other's table.
-///          https://github.com/OpenMathLib/OpenBLAS/pull/5683
+///          https://github.com/OpenMathLib/OpenBLAS/issues/6464
 /// \todo Add the upper version bound when a release contains the fix. Version 0.3.34 is still affected.
 bool sgemm_tt_has_race();
 #endif
