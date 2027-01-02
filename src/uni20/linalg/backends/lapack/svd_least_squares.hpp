@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include <uni20/backend/blas/blas_int.hpp>
+#include <uni20/backend/blas/threading.hpp>
 #include <uni20/backend/lapack/lapack.hpp>
 #include <uni20/linalg/backends/least_squares_common.hpp>
 #include <uni20/linalg/svd_least_squares_info.hpp>
@@ -11,6 +12,10 @@
 #if UNI20_HAS_MPLAPACK_FLOAT80
 #include <uni20/backend/mplapack/binary80.hpp>
 #endif
+
+#include <algorithm>
+#include <concepts>
+#include <cstdint>
 
 namespace uni20::linalg
 {
@@ -56,6 +61,18 @@ std::size_t native_gelss(DenseMatrix<S>& a, DenseMatrix<S>& b, std::vector<make_
   lapack::detail::check_invalid_argument("gelss", code);
   if (code > 0) return std::size_t(code);
   auto length = lapack_detail::workspace_size(query);
+#if UNI20_BACKEND_OPENBLAS
+  // GELSS solves wide problems through ORMLQ, which multiplies two transposed
+  // matrices. With one word less than that path needs it takes another one.
+  if constexpr (std::same_as<S, float>)
+    if (m > 2 && n > m && uni20::blas::detail::sgemm_tt_has_race())
+    {
+      std::int64_t const rows = m;
+      std::int64_t const path =
+          4 * rows + rows * rows + std::max<std::int64_t>({rows, 2 * rows - 4, nrhs, n - 3 * rows});
+      length = static_cast<blas_int>(std::min<std::int64_t>(length, path - 1));
+    }
+#endif
   std::vector<S> work(std::size_t(length), S{});
   code = call(work.data(), length);
   lapack::detail::check_invalid_argument("gelss", code);

@@ -79,9 +79,10 @@ Concurrent calls require a thread-safe BLAS implementation.
   In OpenBLAS 0.3.20 and 0.3.21 it also changes the calling thread’s OpenMP team size.
   OpenBLAS 0.3.32 to 0.3.34 can give wrong results and write outside the output
   when threads call `sgemm` with both operands transposed on a processor with
-  AVX-512. Uni20’s GEMM wrapper avoids the affected kernel. Products inside
-  OpenBLAS’s own LAPACK are not covered. Tests found wrong results from parallel
-  `sormlq` and `sgels` calls, but none from the QR, LQ, SVD and eigenvalue routines.
+  AVX-512. Uni20’s GEMM wrapper avoids the affected kernel, and
+  `svd_least_squares` avoids the LAPACK path that uses it for wide matrices.
+  Direct calls to the LAPACK wrappers are not covered: `sormlq` from the left,
+  `sgels`, `sgelss` and `sgelsd` can give wrong results when threads call them.
   Setting `OPENBLAS_CORETYPE=HASWELL` before launch avoids the kernel everywhere.
 - **BLIS and AOCL-BLAS** use ordinary BLAS entry points for one-thread calls,
   including AOCL’s fast paths for small matrices. On each OS thread’s first
