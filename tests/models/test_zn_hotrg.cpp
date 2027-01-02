@@ -287,6 +287,25 @@ TYPED_TEST(ZnHotrgCuts, AsymmetryComparesTheStatesBothChargesKeep)
   expect_equal(asymmetry({{0, 1}, {2, 2}}), C::real(0));
 }
 
+TYPED_TEST(ZnHotrgCuts, ExplicitCountsKeepStatesOfZeroWeight)
+{
+  using C = TypeParam;
+  using R = typename C::real_type;
+  // An eigensolver can return the zero weights of a Gram with either sign.
+  auto const g = charge_group::of(Symmetry{"Q:Z(3)"});
+  R const rounding = C::real(1) / 1000000;
+  auto const spectrum =
+      g.by_charge(std::map<int, std::vector<R>>{{0, {C::real(1), rounding}}, {1, {C::real(0)}}, {2, {-rounding}}});
+  auto const all = g.by_charge(std::map<int, idx>{{0, 2}, {1, 1}, {2, 1}});
+  hotrg::cut_rule rule{.kind = hotrg::cut_kind::global, .total = 4};
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 2}}));
+  rule.sector_counts = all;
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), all);
+  // A cutoff applies to explicit counts too.
+  rule.relative_cutoff = 1e-3;
+  EXPECT_EQ(hotrg::detail::counts_for(spectrum, rule), g.by_charge(std::map<int, idx>{{0, 1}}));
+}
+
 TYPED_TEST(ZnHotrgCuts, GlobalRuleResolvesATiedPairByClusterMode)
 {
   using C = TypeParam;

@@ -234,6 +234,15 @@ with tempfile.TemporaryDirectory() as tmp:
     run(*grid_args, "--t-step=1e-30", success=False)
     run(*grid_args, "--t-max=inf", success=False)
 
+    # Counts of an SVD flow are kept as written, although an eigensolver can give the zero weights of this complete
+    # window a negative sign.
+    complete = ("--precision=fp32", "--window=4", "--bond=81", "--rounds=1", "--format=named-json")
+    svd_counts = Path(tmp) / "svd.counts"
+    written = tables(json.loads(run(*complete, "--gram-cut=svd", "--write-counts", svd_counts)))
+    for method in ("eigh", "selected-eigh"):
+        replay = tables(json.loads(run(*complete, f"--gram-cut={method}", "--counts", svd_counts)))
+        assert [r["counts"] for r in rows(replay["cuts"])] == [r["counts"] for r in rows(written["cuts"])], method
+
     if "--fp128" in sys.argv[2:]:
         scan = tables(json.loads(run(*grid_args, "--precision=fp128", "--format=named-json",
                                      "--t-min=1", "--t-max=1.00000000000000000002", "--t-step=1e-20")))

@@ -397,7 +397,7 @@ tables are keyed by `QNum` and iterate in the library's order.
 | `global` | the leading `D` Gram eigenvalues whatever their charge; `clusters` resolves a tie at the boundary |
 | `conjugate_pairs` | the leading eigenvalues with the k-th states of a charge and its dual kept together, at most `D` |
 | `allowed` | either rule, restricted to the charges for which this function of the charge returns true; empty admits every charge |
-| `sector_counts` | explicit `D_q`, keyed by `QNum`, and nothing else: neither rule, no `D`, no `clusters`, no `gap_window` and no `allowed` applies to them; a schedule gives them per move; a key of another symmetry is refused |
+| `sector_counts` | explicit `D_q`, keyed by `QNum`, and nothing else: neither rule, no `D`, no `clusters`, no `gap_window` and no `allowed` applies to them; a sector with fewer states keeps all of them, and only a positive `relative_cutoff` keeps fewer; a schedule gives them per move; a key of another symmetry is refused |
 
 The global rule resolves a tie at the boundary with `cut_rule::clusters`, a
 `linalg::ClusterMode`, by the
@@ -725,7 +725,7 @@ precision.
 | File | Suite | Tests | Covers |
 | --- | --- | --- | --- |
 | `test_zn_hotrg.cpp` | `HotrgChargeGroup` | 6 | the charge group of `charge_labels.hpp`, its adapters to charges and what it refuses |
-| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 9 | the cut rules on given spectra |
+| `test_zn_hotrg.cpp` | `ZnHotrgCuts` | 10 | the cut rules on given spectra |
 | `test_zn_hotrg.cpp` | `ClockPottsVertex` | 1 | the example's temperature argument |
 | `test_zn_hotrg.cpp` | `ClockPottsRun` | 2 | each round of `measured_run` equals the replay of its saved steps, without symmetry and with Z(3); the example's ring reader on parallel block storage |
 | `test_model_vertices.cpp` | `ModelVertices` | 32 | the clock and Potts modules: their three forms, critical couplings and refusals; the charge vertex as the product of its weights and the bond weights as their Fourier sums; the forms in a field, the magnetization and energy impurities, the block energy impurity, and their refusals; one round in both bases against the exact torus |

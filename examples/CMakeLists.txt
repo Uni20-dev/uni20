@@ -224,6 +224,10 @@ if(UNI20_BUILD_CLI)
   add_test(NAME XyHotrgLocateFloat32
            COMMAND xy_hotrg_example --locate --precision=fp32 --window=2 --bond=9 --rounds=2 --rings=1,2
                    --t-min=0.890 --t-max=0.898 --t-step=0.004)
+  # The bond holds the whole window. Some Gram weights are zero and can come back with either sign.
+  add_test(NAME XyHotrgLocateZeroWeights
+           COMMAND xy_hotrg_example --locate --precision=fp32 --window=4 --bond=81 --rounds=1 --rings=1
+                   --t-min=0.88 --t-max=0.91 --t-step=0.01)
   if(UNI20_HAS_MPLAPACK_FLOAT128)
     add_test(NAME XyHotrgLocateFloat128
              COMMAND xy_hotrg_example --locate --precision=fp128 --window=2 --bond=9 --rounds=2 --rings=1,2
