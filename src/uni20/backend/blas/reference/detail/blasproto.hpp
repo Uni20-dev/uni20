@@ -37,6 +37,9 @@
 #include <uni20/backend/blas/blis/operations.hpp>
 #endif
 
+#include <cstddef>
+#include <type_traits>
+
 #ifndef BLASCHAR
 #error "BLASCHAR must be defined before including blasproto.hpp"
 #elif !defined(BLASTYPE)
@@ -144,6 +147,24 @@ inline void gemm(char transa, char transb, blas_int m, blas_int n, blas_int k, B
   // Only the Fortran GEMM entry point was probed for R.
   if (threads > 1 && transa != 'R' && transb != 'R')
     return blis::Operations<BLASTYPE>::gemm(threads, transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+#endif
+#if UNI20_BACKEND_OPENBLAS
+  auto const transposed = [](char trans) { return trans == 'T' || trans == 'C'; };
+  if constexpr (std::is_same_v<BLASTYPE, float32>)
+    if (m % 4 != 0 && k > 0 && transposed(transa) && transposed(transb) && detail::sgemm_tt_has_race())
+    {
+      // Only the last m % 4 rows are affected. Row i is one GEMV with column i of A.
+      blas_int const rows = m - m % 4;
+      blas_int const one = 1;
+      char const none = 'N';
+      if (rows > 0)
+        detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gemm), &transa, &transb, &rows, &n, &k, &alpha, A,
+                              &lda, B, &ldb, &beta, C, &ldc);
+      for (blas_int i = rows; i < m; ++i)
+        detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gemv), &none, &n, &k, &alpha, B, &ldb,
+                              A + static_cast<std::ptrdiff_t>(i) * lda, &one, &beta, C + i, &ldc);
+      return;
+    }
 #endif
   detail::provider_call(threads, detail::UNI20_INTERNAL_BLAS_FN(gemm), &transa, &transb, &m, &n, &k, &alpha, A, &lda, B,
                         &ldb, &beta, C, &ldc);

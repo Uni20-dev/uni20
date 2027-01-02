@@ -4,6 +4,9 @@
 #include <blis.h>
 #elif UNI20_BACKEND_OPENBLAS
 #include <uni20/backend/blas/openblas/backend_openblas.hpp>
+
+#include <array>
+#include <cstdio>
 #endif
 #if UNI20_BACKEND_MKL
 #include <mkl_service.h>
@@ -34,6 +37,20 @@ void initialize_blas_threads()
     return true;
   }();
 #endif
+}
+#endif
+
+#if UNI20_BACKEND_OPENBLAS
+bool sgemm_tt_has_race()
+{
+  // Ask the loaded library: it can differ from the one found at configure time.
+  static bool const affected = [] {
+    std::array<int, 3> version{};
+    auto const config = openblas::config();
+    return std::sscanf(config.c_str(), "OpenBLAS %d.%d.%d", &version[0], &version[1], &version[2]) == 3 &&
+           version >= std::array{0, 3, 32};
+  }();
+  return affected;
 }
 #endif
 
